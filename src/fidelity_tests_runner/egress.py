@@ -12,7 +12,7 @@ import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 
-from fidelity_tests_runner.context import CapabilityNotOffered
+from fidelity_tests_runner.behavioral.context import CapabilityNotOffered
 from fidelity_tests_runner.published import name_under_ip
 from fidelity_tests_runner.target import is_local_host
 

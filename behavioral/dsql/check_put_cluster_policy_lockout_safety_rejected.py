@@ -12,7 +12,9 @@ GROUP = "overly-permissive"
 SERVICES = ["dsql"]
 
 
-@tags("axis:rejection", "cap:c7", "concern:negative-classes", "plane:control")
+# sweep:never — if AWS ever accepts this Deny-everything policy, the cluster is locked to every
+# principal, the account's admin role included, and only AWS Support can remove it.
+@tags("axis:rejection", "cap:c7", "concern:negative-classes", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """PutClusterPolicy with a policy denying every principal all dsql actions fails with
     ValidationException and AWS's exact lockout-safety message and attaches nothing, while a normal

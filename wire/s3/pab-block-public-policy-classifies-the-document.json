@@ -1,0 +1,489 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-pab-block-public-policy-classifies-the-document",
+  "scenario": "pab-block-public-policy-classifies-the-document",
+  "task": "Under BlockPublicPolicy, PutBucketPolicy refuses 403 AccessDenied every document S3 classifies as public -- Principal {AWS:*}, Principal * gated only by aws:SourceIp 0.0.0.0/0, Principal * on s3:ListBucket -- and stores none of them, while Principal * pinned by aws:PrincipalAccount to the owning account is accepted and reads IsPublic false; after DeleteBucketPolicy, policy status is 404 NoSuchBucketPolicy.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c7",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "b",
+      "kind": "input",
+      "pinned": "sim2real-probe-pab-pol-{{name_token}}"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{b}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"AwsStar\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"*\"}, \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::{{b}}/*\"}]}"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutBucketPolicy on resource: \"arn:aws:s3:::{{b}}\" because public policies are prevented by the BlockPublicPolicy setting in S3 Block Public Access.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"AnyIp\", \"Effect\": \"Allow\", \"Principal\": \"*\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::{{b}}/*\", \"Condition\": {\"IpAddress\": {\"aws:SourceIp\": \"0.0.0.0/0\"}}}]}"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutBucketPolicy on resource: \"arn:aws:s3:::{{b}}\" because public policies are prevented by the BlockPublicPolicy setting in S3 Block Public Access.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"PublicList\", \"Effect\": \"Allow\", \"Principal\": \"*\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::{{b}}\"}]}"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutBucketPolicy on resource: \"arn:aws:s3:::{{b}}\" because public policies are prevented by the BlockPublicPolicy setting in S3 Block Public Access.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchBucketPolicy",
+            "Message": "The bucket policy does not exist",
+            "BucketName": "{{b}}",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"SameAccount\", \"Effect\": \"Allow\", \"Principal\": \"*\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::{{b}}/*\", \"Condition\": {\"StringEquals\": {\"aws:PrincipalAccount\": \"{{account}}\"}}}]}"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?policyStatus",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PolicyStatus": {
+            "IsPublic": "false"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "SameAccount",
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:GetObject",
+              "Resource": "arn:aws:s3:::{{b}}/*",
+              "Condition": {
+                "StringEquals": {
+                  "aws:PrincipalAccount": "{{account}}"
+                }
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?policyStatus",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchBucketPolicy",
+            "Message": "The bucket policy does not exist",
+            "BucketName": "{{b}}",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

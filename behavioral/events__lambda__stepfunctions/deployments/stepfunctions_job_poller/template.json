@@ -1,0 +1,288 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "Job poller: SubmitJob -> Wait -> CheckStatus -> Choice (looping back on a non-terminal status), triggered by an EventBridge cron rule. A reference-architecture job-poller estate.",
+ "Parameters": {
+  "StateMachineName": {
+   "Type": "String"
+  },
+  "SubmitFunctionName": {
+   "Type": "String"
+  },
+  "CheckStatusFunctionName": {
+   "Type": "String"
+  },
+  "RuleName": {
+   "Type": "String"
+  },
+  "LambdaRoleName": {
+   "Type": "String"
+  },
+  "StateMachineRoleName": {
+   "Type": "String"
+  },
+  "RuleRoleName": {
+   "Type": "String"
+  },
+  "WaitSeconds": {
+   "Type": "Number",
+   "Default": 30
+  },
+  "StateMachineTimeoutSeconds": {
+   "Type": "Number",
+   "Default": 300
+  }
+ },
+ "Resources": {
+  "LambdaRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "RoleName": {
+     "Ref": "LambdaRoleName"
+    }
+   }
+  },
+  "SubmitFunction": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "FunctionName": {
+     "Ref": "SubmitFunctionName"
+    },
+    "Runtime": "python3.12",
+    "Handler": "index.main",
+    "Timeout": 30,
+    "Description": "Lambda function to submit a job",
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole",
+      "Arn"
+     ]
+    },
+    "Code": {
+     "ZipFile": "def main(event, context):\n    print(\"The job is submitted successfully!\")\n    return {\"id\": event[\"id\"], \"status\": \"SUCCEEDED\"}\n"
+    }
+   }
+  },
+  "CheckStatusFunction": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "FunctionName": {
+     "Ref": "CheckStatusFunctionName"
+    },
+    "Runtime": "python3.12",
+    "Handler": "index.main",
+    "Timeout": 30,
+    "Description": "Lambda function to check job status",
+    "Role": {
+     "Fn::GetAtt": [
+      "LambdaRole",
+      "Arn"
+     ]
+    },
+    "Code": {
+     "ZipFile": "def main(event, context):\n    if event[\"status\"] == \"SUCCEEDED\":\n        return {\"status\": \"SUCCEEDED\", \"id\": event[\"id\"]}\n    else:\n        return {\"status\": \"FAILED\", \"id\": event[\"id\"]}\n"
+    }
+   }
+  },
+  "StateMachineRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "RoleName": {
+     "Ref": "StateMachineRoleName"
+    },
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "states.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "invoke",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "lambda:InvokeFunction",
+         "Resource": [
+          {
+           "Fn::GetAtt": [
+            "SubmitFunction",
+            "Arn"
+           ]
+          },
+          {
+           "Fn::GetAtt": [
+            "CheckStatusFunction",
+            "Arn"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "JobPollerStateMachine": {
+   "Type": "AWS::StepFunctions::StateMachine",
+   "Properties": {
+    "StateMachineName": {
+     "Ref": "StateMachineName"
+    },
+    "StateMachineType": "STANDARD",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "StateMachineRole",
+      "Arn"
+     ]
+    },
+    "DefinitionString": {
+     "Fn::Sub": [
+      "{\n  \"StartAt\": \"SubmitJob\",\n  \"TimeoutSeconds\": ${TimeoutSecondsSub},\n  \"States\": {\n    \"SubmitJob\": {\n      \"Type\": \"Task\",\n      \"Resource\": \"arn:aws:states:::lambda:invoke\",\n      \"OutputPath\": \"$.Payload\",\n      \"Parameters\": {\n        \"FunctionName\": \"${SubmitFunction.Arn}\",\n        \"Payload.$\": \"$\"\n      },\n      \"Retry\": [\n        {\n          \"ErrorEquals\": [\n            \"Lambda.ClientExecutionTimeoutException\",\n            \"Lambda.ServiceException\",\n            \"Lambda.AWSLambdaException\",\n            \"Lambda.SdkClientException\",\n            \"Lambda.TooManyRequestsException\"\n          ],\n          \"IntervalSeconds\": 2,\n          \"MaxAttempts\": 3,\n          \"BackoffRate\": 2\n        }\n      ],\n      \"Next\": \"Wait30Seconds\"\n    },\n    \"Wait30Seconds\": {\n      \"Type\": \"Wait\",\n      \"Seconds\": ${WaitSecondsSub},\n      \"Next\": \"CheckStatus\"\n    },\n    \"CheckStatus\": {\n      \"Type\": \"Task\",\n      \"Resource\": \"arn:aws:states:::lambda:invoke\",\n      \"OutputPath\": \"$.Payload\",\n      \"Parameters\": {\n        \"FunctionName\": \"${CheckStatusFunction.Arn}\",\n        \"Payload.$\": \"$\"\n      },\n      \"Retry\": [\n        {\n          \"ErrorEquals\": [\n            \"Lambda.ClientExecutionTimeoutException\",\n            \"Lambda.ServiceException\",\n            \"Lambda.AWSLambdaException\",\n            \"Lambda.SdkClientException\",\n            \"Lambda.TooManyRequestsException\"\n          ],\n          \"IntervalSeconds\": 2,\n          \"MaxAttempts\": 3,\n          \"BackoffRate\": 2\n        }\n      ],\n      \"Next\": \"JobComplete\"\n    },\n    \"JobComplete\": {\n      \"Type\": \"Choice\",\n      \"Choices\": [\n        {\n          \"Variable\": \"$.status\",\n          \"StringEquals\": \"FAILED\",\n          \"Next\": \"JobFailed\"\n        },\n        {\n          \"Variable\": \"$.status\",\n          \"StringEquals\": \"SUCCEEDED\",\n          \"Next\": \"GetFinalJobStatus\"\n        }\n      ],\n      \"Default\": \"Wait30Seconds\"\n    },\n    \"JobFailed\": {\n      \"Type\": \"Fail\",\n      \"Error\": \"DescribeJob returned FAILED\",\n      \"Cause\": \"AWS Batch Job Failed\"\n    },\n    \"GetFinalJobStatus\": {\n      \"Type\": \"Task\",\n      \"Resource\": \"arn:aws:states:::lambda:invoke\",\n      \"OutputPath\": \"$.Payload\",\n      \"Parameters\": {\n        \"FunctionName\": \"${CheckStatusFunction.Arn}\",\n        \"Payload.$\": \"$\"\n      },\n      \"Retry\": [\n        {\n          \"ErrorEquals\": [\n            \"Lambda.ClientExecutionTimeoutException\",\n            \"Lambda.ServiceException\",\n            \"Lambda.AWSLambdaException\",\n            \"Lambda.SdkClientException\",\n            \"Lambda.TooManyRequestsException\"\n          ],\n          \"IntervalSeconds\": 2,\n          \"MaxAttempts\": 3,\n          \"BackoffRate\": 2\n        }\n      ],\n      \"End\": true\n    }\n  }\n}",
+      {
+       "WaitSecondsSub": {
+        "Ref": "WaitSeconds"
+       },
+       "TimeoutSecondsSub": {
+        "Ref": "StateMachineTimeoutSeconds"
+       }
+      }
+     ]
+    }
+   }
+  },
+  "RuleRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "RoleName": {
+     "Ref": "RuleRoleName"
+    },
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "events.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "start",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "states:StartExecution",
+         "Resource": {
+          "Ref": "JobPollerStateMachine"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "JobPollerCronRule": {
+   "Type": "AWS::Events::Rule",
+   "Properties": {
+    "Name": {
+     "Ref": "RuleName"
+    },
+    "Description": "EventBridge rule to trigger job poller state machine on weekdays",
+    "ScheduleExpression": "cron(0 18 ? * MON-FRI *)",
+    "State": "ENABLED",
+    "Targets": [
+     {
+      "Id": "Target0",
+      "Arn": {
+       "Ref": "JobPollerStateMachine"
+      },
+      "RoleArn": {
+       "Fn::GetAtt": [
+        "RuleRole",
+        "Arn"
+       ]
+      }
+     }
+    ]
+   }
+  }
+ },
+ "Outputs": {
+  "StateMachineName": {
+   "Value": {
+    "Ref": "StateMachineName"
+   }
+  },
+  "StateMachineArn": {
+   "Value": {
+    "Ref": "JobPollerStateMachine"
+   }
+  },
+  "SubmitJobFunctionName": {
+   "Value": {
+    "Ref": "SubmitFunction"
+   }
+  },
+  "CheckStatusFunctionName": {
+   "Value": {
+    "Ref": "CheckStatusFunction"
+   }
+  },
+  "RuleName": {
+   "Value": {
+    "Ref": "JobPollerCronRule"
+   }
+  },
+  "StateMachineTimeout": {
+   "Value": {
+    "Ref": "StateMachineTimeoutSeconds"
+   }
+  }
+ }
+}

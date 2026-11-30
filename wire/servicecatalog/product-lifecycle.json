@@ -1,0 +1,781 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "servicecatalog-product-lifecycle",
+  "scenario": "product-lifecycle",
+  "task": "Create a CloudFormation-backed Service Catalog product from a template in S3, read it back as admin, update it, and delete it. Covers the two distinct rejections a malformed CreateProduct earns (no artifact info at all, and a template URL that cannot be fetched) and the not-found envelope for an unknown product id.",
+  "metadata": {
+    "source": "recorded",
+    "service": "service-catalog",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.servicecatalog"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "product_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-sc-product-0ee9c50e"
+    },
+    {
+      "name": "product_name_noinfo",
+      "kind": "input",
+      "pinned": "sim2real-probe-sc-noinfo-0ee9c50e"
+    },
+    {
+      "name": "product_name_badurl",
+      "kind": "input",
+      "pinned": "sim2real-probe-sc-badurl-0ee9c50e"
+    },
+    {
+      "name": "missing_product_id",
+      "kind": "input",
+      "pinned": "prod-zzzzzzzzzzzzz"
+    },
+    {
+      "name": "product_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.ProductViewDetail.ProductViewSummary.ProductId"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 6,
+          "path": "$.body.ProductViewDetail.ProductViewSummary.ProductId"
+        },
+        {
+          "phase": "task",
+          "step": 7,
+          "path": "$.body.ProductViewDetail.ProductViewSummary.ProductId"
+        },
+        {
+          "phase": "task",
+          "step": 11,
+          "path": "$.body"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ],
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/template.json",
+        "headers": {},
+        "body": {
+          "AWSTemplateFormatVersion": "2010-09-09",
+          "Description": "sim2real wire fixture template",
+          "Parameters": {
+            "TopicName": {
+              "Type": "String",
+              "Default": "sim2real-probe-sc-topic"
+            }
+          },
+          "Resources": {
+            "Topic": {
+              "Type": "AWS::SNS::Topic",
+              "Properties": {
+                "TopicName": {
+                  "Ref": "TopicName"
+                }
+              }
+            }
+          },
+          "Outputs": {
+            "TopicArn": {
+              "Value": {
+                "Ref": "Topic"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ETag": "\"190837ce2ae733d7b7d21fb0c0214d65\""
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "1Zteew==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "CreateProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{product_name_noinfo}}",
+          "Owner": "sim2real-probe",
+          "ProductType": "CLOUD_FORMATION_TEMPLATE",
+          "IdempotencyToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParametersException",
+          "Message": "SourceConnection (for Repo products) or ProvisioningArtifactParameters.Info cannot both be null"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "CreateProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{product_name_badurl}}",
+          "Owner": "sim2real-probe",
+          "ProductType": "CLOUD_FORMATION_TEMPLATE",
+          "IdempotencyToken": "{{$generated_uuid}}",
+          "ProvisioningArtifactParameters": {
+            "Name": "v1",
+            "Type": "CLOUD_FORMATION_TEMPLATE",
+            "Info": {
+              "LoadTemplateFromURL": "https://sim2real-probe-sc-no-such-host.example.invalid/t.json"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParametersException",
+          "Message": "Invalid templateBody. Please make sure that your template is valid"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "CreateProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{product_name}}",
+          "Owner": "sim2real-probe",
+          "Description": "wire fixture product",
+          "SupportEmail": "sim2real-probe@example.com",
+          "ProductType": "CLOUD_FORMATION_TEMPLATE",
+          "IdempotencyToken": "{{$generated_uuid}}",
+          "ProvisioningArtifactParameters": {
+            "Name": "v1",
+            "Description": "initial version",
+            "Type": "CLOUD_FORMATION_TEMPLATE",
+            "Info": {
+              "LoadTemplateFromURL": "https://{{bucket_name}}.s3.{{region}}.amazonaws.com/template.json"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProductViewDetail": {
+            "CreatedTime": "<shaped-not-asserted>",
+            "ProductARN": "<shaped-not-asserted>",
+            "ProductViewSummary": {
+              "HasDefaultPath": false,
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{product_name}}",
+              "Owner": "sim2real-probe",
+              "ProductId": "<shaped-not-asserted>",
+              "ShortDescription": "wire fixture product",
+              "SupportEmail": "sim2real-probe@example.com",
+              "Type": "CLOUD_FORMATION_TEMPLATE"
+            },
+            "Status": "CREATED"
+          },
+          "ProvisioningArtifactDetail": {
+            "Active": true,
+            "CreatedTime": "<shaped-not-asserted>",
+            "Description": "initial version",
+            "Guidance": "DEFAULT",
+            "Id": "<shaped-not-asserted>",
+            "Name": "v1",
+            "Type": "CLOUD_FORMATION_TEMPLATE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.Id",
+            "policy": "shape:regex:^prodview-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.ProductId",
+            "policy": "shape:regex:^prod-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductARN",
+            "policy": "shape:regex:^arn:aws:catalog:[a-z0-9-]+:[0-9]{12}:product/prod-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.CreatedTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.ProvisioningArtifactDetail.Id",
+            "policy": "shape:regex:^pa-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProvisioningArtifactDetail.CreatedTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeProductAsAdmin",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeProductAsAdmin",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{product_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Budgets": [],
+          "ProductViewDetail": {
+            "CreatedTime": "<shaped-not-asserted>",
+            "ProductARN": "arn:aws:catalog:{{region}}:{{account}}:product/{{product_id}}",
+            "ProductViewSummary": {
+              "HasDefaultPath": false,
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{product_name}}",
+              "Owner": "sim2real-probe",
+              "ProductId": "{{product_id}}",
+              "ShortDescription": "wire fixture product",
+              "SupportEmail": "sim2real-probe@example.com",
+              "Type": "CLOUD_FORMATION_TEMPLATE"
+            },
+            "Status": "CREATED"
+          },
+          "ProvisioningArtifactSummaries": [
+            {
+              "CreatedTime": "<shaped-not-asserted>",
+              "Description": "initial version",
+              "Id": "<shaped-not-asserted>",
+              "Name": "v1",
+              "ProvisioningArtifactMetadata": {
+                "SourceProvisioningArtifactId": "<shaped-not-asserted>"
+              }
+            }
+          ],
+          "TagOptions": [],
+          "Tags": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.Id",
+            "policy": "shape:regex:^prodview-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductARN",
+            "policy": "shape:regex:^arn:aws:catalog:[a-z0-9-]+:[0-9]{12}:product/prod-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.CreatedTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.ProvisioningArtifactSummaries[0].Id",
+            "policy": "shape:regex:^pa-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProvisioningArtifactSummaries[0].CreatedTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.ProvisioningArtifactSummaries[0].ProvisioningArtifactMetadata.SourceProvisioningArtifactId",
+            "policy": "shape:regex:^pa-[a-z0-9]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "UpdateProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.UpdateProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{product_id}}",
+          "Description": "wire fixture product updated",
+          "SupportEmail": "sim2real-probe-updated@example.com"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProductViewDetail": {
+            "CreatedTime": "<shaped-not-asserted>",
+            "ProductARN": "arn:aws:catalog:{{region}}:{{account}}:product/{{product_id}}",
+            "ProductViewSummary": {
+              "HasDefaultPath": false,
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{product_name}}",
+              "Owner": "sim2real-probe",
+              "ProductId": "{{product_id}}",
+              "ShortDescription": "wire fixture product updated",
+              "SupportEmail": "sim2real-probe-updated@example.com",
+              "Type": "CLOUD_FORMATION_TEMPLATE"
+            },
+            "Status": "CREATED"
+          },
+          "Tags": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.Id",
+            "policy": "shape:regex:^prodview-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductARN",
+            "policy": "shape:regex:^arn:aws:catalog:[a-z0-9-]+:[0-9]{12}:product/prod-[a-z0-9]+$"
+          },
+          {
+            "path": "$.ProductViewDetail.CreatedTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{missing_product_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "{{missing_product_id}} does not exist or access was denied"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListProvisioningArtifacts",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListProvisioningArtifacts",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProductId": "{{missing_product_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "Product {{missing_product_id}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DeleteProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{product_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeProductAsAdmin",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeProductAsAdmin",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{product_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "There are no local or default products with id {{product_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 12,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/template.json",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ],
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ],
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "plane:control"
+  ]
+}

@@ -1,0 +1,893 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "agent-registry-discovery-serves-approved-and-withdraws-deprecated",
+  "scenario": "discovery-serves-approved-and-withdraws-deprecated",
+  "task": "BatchGetDiscoverableRegistryRecord returns an approved record and reports a DRAFT one as a per-record RESOURCE_NOT_FOUND error, ListDiscoverableRegistryRecords lists only the approved record, and once that record is deprecated both reads withdraw it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "agent-registry",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.agentregistry"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "registry_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-arc-reg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "registry_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.registryArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    },
+    {
+      "name": "draft_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-arc-draft-",
+      "suffix_length": 8
+    },
+    {
+      "name": "draft_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.recordArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    },
+    {
+      "name": "approved_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-arc-approved-",
+      "suffix_length": 8
+    },
+    {
+      "name": "approved_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.recordArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "CreateRegistry",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/registries",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{registry_name}}"
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "registryArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.registryArn",
+            "policy": "shape:arn"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "GetRegistry",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/registries/{{registry_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "approvalConfiguration": {
+            "autoApprovalRules": []
+          },
+          "createdAt": "<shaped-not-asserted>",
+          "discoveryConfiguration": {
+            "authorizerType": "AWS_IAM"
+          },
+          "name": "{{registry_name}}",
+          "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+          "registryId": "{{registry_id}}",
+          "status": "READY",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "READY"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "CreateRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/registries/{{registry_id}}/records",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{draft_name}}",
+          "recordType": "CUSTOM",
+          "descriptors": {
+            "custom": {
+              "data": "{\"hello\":\"sim2real\"}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/z1lYn5sjUT2Q",
+          "status": "CREATING"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.recordArn",
+            "policy": "shape:regex:^arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/[a-zA-Z0-9]{12,16}/record/[a-zA-Z0-9]{12}$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "GetRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/registries/{{registry_id}}/records/{{draft_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "{{account}}",
+          "descriptors": {
+            "custom": {
+              "data": "{\"hello\":\"sim2real\"}"
+            }
+          },
+          "name": "{{draft_name}}",
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{draft_id}}",
+          "recordId": "{{draft_id}}",
+          "recordType": "CUSTOM",
+          "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+          "status": "DRAFT",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "DRAFT"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 40,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "CreateRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/registries/{{registry_id}}/records",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{approved_name}}",
+          "recordType": "CUSTOM",
+          "descriptors": {
+            "custom": {
+              "data": "{\"hello\":\"sim2real\"}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/lS4eMf5bVn4Y",
+          "status": "CREATING"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.recordArn",
+            "policy": "shape:regex:^arn:aws(-[^:]+)?:agent-registry:[a-z0-9-]+:[0-9]{12}:registry/[a-zA-Z0-9]{12,16}/record/[a-zA-Z0-9]{12}$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "GetRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/registries/{{registry_id}}/records/{{approved_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "{{account}}",
+          "descriptors": {
+            "custom": {
+              "data": "{\"hello\":\"sim2real\"}"
+            }
+          },
+          "name": "{{approved_name}}",
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{approved_id}}",
+          "recordId": "{{approved_id}}",
+          "recordType": "CUSTOM",
+          "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+          "status": "DRAFT",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "DRAFT"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 40,
+        "delay": 2
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "SubmitRegistryRecordForApproval",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/registries/{{registry_id}}/records/{{approved_id}}/submit-for-approval",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{approved_id}}",
+          "recordId": "{{approved_id}}",
+          "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+          "status": "PENDING_APPROVAL",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "agent-registry-control",
+      "operation": "UpdateRegistryRecordStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/registries/{{registry_id}}/records/{{approved_id}}/status",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "APPROVED",
+          "statusReason": "reviewed"
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{approved_id}}",
+          "recordId": "{{approved_id}}",
+          "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+          "status": "APPROVED",
+          "statusReason": "reviewed",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "agent-registry",
+      "operation": "BatchGetDiscoverableRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/discoverable-records-batch",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "entries": [
+            {
+              "registryId": "{{registry_id}}",
+              "recordIds": [
+                "{{approved_id}}",
+                "{{draft_id}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "errors": [
+            {
+              "errorCode": "RESOURCE_NOT_FOUND",
+              "recordId": "{{draft_id}}",
+              "registryId": "{{registry_id}}"
+            }
+          ],
+          "registryRecords": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "descriptors": {
+                "custom": {
+                  "data": "{\"hello\":\"sim2real\"}"
+                }
+              },
+              "name": "{{approved_name}}",
+              "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{approved_id}}",
+              "recordId": "{{approved_id}}",
+              "recordType": "CUSTOM",
+              "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+              "status": "APPROVED",
+              "updatedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.registryRecords[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.registryRecords[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.registryRecords[0].status",
+        "until": [
+          "APPROVED"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "agent-registry",
+      "operation": "ListDiscoverableRegistryRecords",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/registries/{{registry_id}}/discoverable-records-list",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "registryRecords": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "descriptorTypes": [
+                "custom"
+              ],
+              "name": "{{approved_name}}",
+              "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{approved_id}}",
+              "recordId": "{{approved_id}}",
+              "recordType": "CUSTOM",
+              "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+              "status": "APPROVED",
+              "updatedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.registryRecords[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.registryRecords[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "agent-registry-control",
+      "operation": "UpdateRegistryRecordStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/registries/{{registry_id}}/records/{{approved_id}}/status",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "DEPRECATED",
+          "statusReason": "retired"
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "recordArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}/record/{{approved_id}}",
+          "recordId": "{{approved_id}}",
+          "registryArn": "arn:aws:agent-registry:{{region}}:{{account}}:registry/{{registry_id}}",
+          "status": "DEPRECATED",
+          "statusReason": "retired",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "agent-registry",
+      "operation": "BatchGetDiscoverableRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/discoverable-records-batch",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "entries": [
+            {
+              "registryId": "{{registry_id}}",
+              "recordIds": [
+                "{{approved_id}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "errors": [
+            {
+              "errorCode": "RESOURCE_NOT_FOUND",
+              "recordId": "{{approved_id}}",
+              "registryId": "{{registry_id}}"
+            }
+          ],
+          "registryRecords": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "agent-registry",
+      "operation": "ListDiscoverableRegistryRecords",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/registries/{{registry_id}}/discoverable-records-list",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "registryRecords": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "agent-registry-control",
+      "operation": "DeleteRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/registries/{{registry_id}}/records/{{draft_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "optional": true
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "agent-registry-control",
+      "operation": "DeleteRegistryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/registries/{{registry_id}}/records/{{approved_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "optional": true
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "agent-registry-control",
+      "operation": "DeleteRegistry",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/registries/{{registry_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "status": "DELETING"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 202
+    }
+  ]
+}

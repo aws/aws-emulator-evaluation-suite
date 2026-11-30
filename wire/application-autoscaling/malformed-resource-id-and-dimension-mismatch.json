@@ -1,0 +1,661 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "application-autoscaling-malformed-resource-id-and-dimension-mismatch",
+  "scenario": "malformed-resource-id-and-dimension-mismatch",
+  "task": "RegisterScalableTarget checks the ResourceId's format per namespace before any lookup: an ECS id missing its cluster, a DynamoDB 'tables/' id, an unqualified Lambda function, an Aurora id missing 'cluster:' and a SageMaker endpoint missing its variant are each refused with 400 ValidationException 'Unsupported service namespace, resource type or scalable dimension'; PutScalingPolicy on a valid DynamoDB table id paired with an ECS dimension answers ObjectNotFoundException; and the table's one valid target is all that reads back, with no policy attached, until it is deregistered.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "application-autoscaling",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.applicationautoscaling"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-aas-ctl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-aas-absent-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "BillingMode": "PROVISIONED",
+          "ProvisionedThroughput": {
+            "ReadCapacityUnits": 1,
+            "WriteCapacityUnits": 1
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargetARN": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ScalableTargetARN",
+            "policy": "shape:regex:^arn:aws:application-autoscaling:[a-z0-9-]+:[0-9]{12}:scalable-target/[0-9a-f]{36}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "ecs",
+          "ResourceId": "service/{{absent}}",
+          "ScalableDimension": "ecs:service:DesiredCount",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Unsupported service namespace, resource type or scalable dimension"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "tables/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Unsupported service namespace, resource type or scalable dimension"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "lambda",
+          "ResourceId": "function:{{absent}}",
+          "ScalableDimension": "lambda:function:ProvisionedConcurrency",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Unsupported service namespace, resource type or scalable dimension"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "rds",
+          "ResourceId": "{{absent}}",
+          "ScalableDimension": "rds:cluster:ReadReplicaCount",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Unsupported service namespace, resource type or scalable dimension"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "sagemaker",
+          "ResourceId": "endpoint/{{absent}}",
+          "ScalableDimension": "sagemaker:variant:DesiredInstanceCount",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Unsupported service namespace, resource type or scalable dimension"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "PutScalingPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.PutScalingPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "PolicyName": "sim2real-probe-aas-pol",
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "ecs:service:DesiredCount",
+          "PolicyType": "TargetTrackingScaling",
+          "TargetTrackingScalingPolicyConfiguration": {
+            "TargetValue": 50.0,
+            "PredefinedMetricSpecification": {
+              "PredefinedMetricType": "DynamoDBReadCapacityUtilization"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ObjectNotFoundException",
+          "Message": "No scalable target registered for service namespace: dynamodb, resource ID: table/{{table_name}}, scalable dimension: ecs:service:DesiredCount"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalableTargets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalableTargets",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceIds": [
+            "table/{{table_name}}",
+            "tables/{{table_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargets": [
+            {
+              "CreationTime": 1792703423.191,
+              "MaxCapacity": 2,
+              "MinCapacity": 1,
+              "ResourceId": "table/{{table_name}}",
+              "RoleARN": "arn:aws:iam::{{account}}:role/aws-service-role/dynamodb.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_DynamoDBTable",
+              "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+              "ScalableTargetARN": "<shaped-not-asserted>",
+              "ServiceNamespace": "dynamodb",
+              "SuspendedState": {
+                "DynamicScalingInSuspended": false,
+                "DynamicScalingOutSuspended": false,
+                "ScheduledScalingSuspended": false
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ScalableTargets[0].CreationTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.ScalableTargets[0].ScalableTargetARN",
+            "policy": "shape:regex:^arn:aws:application-autoscaling:[a-z0-9-]+:[0-9]{12}:scalable-target/[0-9a-f]{36}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalingPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalingPolicies",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPolicies": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DeregisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeregisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalableTargets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalableTargets",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceIds": [
+            "table/{{table_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargets": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    }
+  ]
+}

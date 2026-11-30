@@ -1,0 +1,454 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-transact-write-items-put-list-typed-lsi-key-cancels",
+  "scenario": "transact-write-items-put-list-typed-lsi-key-cancels",
+  "task": "Setup: CreateTable with a local secondary index answers 200; DescribeTable answers 200 once polled to ACTIVE. Graded task: a TransactWriteItems Put whose item carries a List-typed value for the table's local secondary index key cancels with a ValidationError reason naming the index key type mismatch, and the item is not written; a following TransactWriteItems Put with a correctly scalar-typed index key value commits, proven by a read. Teardown: DeleteTable answers 200; DescribeTable answers 400 once polled to its terminal state.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.dynamodb",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dynamodb-txlsi-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "sk",
+              "KeyType": "RANGE"
+            }
+          ],
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            },
+            {
+              "AttributeName": "sk",
+              "AttributeType": "S"
+            },
+            {
+              "AttributeName": "lsk",
+              "AttributeType": "S"
+            }
+          ],
+          "LocalSecondaryIndexes": [
+            {
+              "IndexName": "lsi1",
+              "KeySchema": [
+                {
+                  "AttributeName": "pk",
+                  "KeyType": "HASH"
+                },
+                {
+                  "AttributeName": "lsk",
+                  "KeyType": "RANGE"
+                }
+              ],
+              "Projection": {
+                "ProjectionType": "KEYS_ONLY"
+              }
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 90,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "Put": {
+                "TableName": "{{resource_name}}",
+                "Item": {
+                  "pk": {
+                    "S": "b"
+                  },
+                  "sk": {
+                    "S": "1"
+                  },
+                  "lsk": {
+                    "L": [
+                      {
+                        "S": "x"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#TransactionCanceledException",
+          "CancellationReasons": [
+            {
+              "Code": "ValidationError",
+              "Message": "One or more parameter values were invalid: Type mismatch for Index Key lsk Expected: S Actual: L IndexName: lsi1"
+            }
+          ],
+          "Message": "Transaction cancelled, please refer cancellation reasons for specific reasons [ValidationError]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Key": {
+            "pk": {
+              "S": "b"
+            },
+            "sk": {
+              "S": "1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "Put": {
+                "TableName": "{{resource_name}}",
+                "Item": {
+                  "pk": {
+                    "S": "b"
+                  },
+                  "sk": {
+                    "S": "1"
+                  },
+                  "lsk": {
+                    "S": "ok"
+                  }
+                }
+              }
+            }
+          ],
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Key": {
+            "pk": {
+              "S": "b"
+            },
+            "sk": {
+              "S": "1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "sk": {
+              "S": "1"
+            },
+            "lsk": {
+              "S": "ok"
+            },
+            "pk": {
+              "S": "b"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    }
+  ]
+}

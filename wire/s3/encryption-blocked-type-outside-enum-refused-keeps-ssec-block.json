@@ -1,0 +1,262 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "encryption-blocked-type-outside-enum-refused-keeps-ssec-block",
+  "scenario": "encryption-blocked-type-outside-enum-refused-keeps-ssec-block",
+  "task": "A default-encryption rule may block only the NONE or SSE-C encryption types: blocking SSE-C is stored and read back, while a rule naming SSE-KMS as the blocked type is refused and leaves the stored SSE-C block in place.",
+  "metadata": {
+    "source": "aws-recording",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-blkenc-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?encryption",
+        "headers": {},
+        "body": "<ServerSideEncryptionConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault><BlockedEncryptionTypes><EncryptionType>SSE-C</EncryptionType></BlockedEncryptionTypes></Rule></ServerSideEncryptionConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ],
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?encryption",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServerSideEncryptionConfiguration": {
+            "Rule": {
+              "BucketKeyEnabled": "false",
+              "ApplyServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              },
+              "BlockedEncryptionTypes": {
+                "EncryptionType": "SSE-C"
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?encryption",
+        "headers": {},
+        "body": "<ServerSideEncryptionConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault><BlockedEncryptionTypes><EncryptionType>SSE-KMS</EncryptionType></BlockedEncryptionTypes></Rule></ServerSideEncryptionConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "MalformedXML",
+            "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?encryption",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServerSideEncryptionConfiguration": {
+            "Rule": {
+              "BucketKeyEnabled": "false",
+              "ApplyServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              },
+              "BlockedEncryptionTypes": {
+                "EncryptionType": "SSE-C"
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

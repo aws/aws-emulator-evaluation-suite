@@ -1,0 +1,362 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-bucket-metadata-and-metadata-table-configuration-management",
+  "scenario": "bucket-metadata-and-metadata-table-configuration-management",
+  "task": "Setup: CreateBucket answers 200. Graded task: CreateBucketMetadataConfiguration answers 200; GetBucketMetadataConfiguration answers 200 once polled to its terminal state; DeleteBucketMetadataConfiguration answers 204. Teardown: DeleteBucketMetadataConfiguration answers 404 MetadataConfigurationNotFound; s3tables DeleteTable answers 204; s3tables DeleteNamespace answers 204; DeleteBucket answers 204.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-s3-metadata-",
+      "suffix_length": 8
+    },
+    {
+      "name": "journal_table_bucket_arn",
+      "kind": "input",
+      "pinned": "arn:aws:s3tables:{{region}}:{{account}}:bucket/aws-s3"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{resource_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{resource_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{resource_name}}",
+          "content-length": "0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CreateBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": "<MetadataConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><JournalTableConfiguration><RecordExpiration><Expiration>ENABLED</Expiration><Days>7</Days></RecordExpiration></JournalTableConfiguration></MetadataConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "0"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.VersionId"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "poll": {
+        "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.JournalTableConfigurationResult.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 25,
+        "delay": 10
+      },
+      "input": {
+        "method": "GET",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetBucketMetadataConfigurationResult": {
+            "MetadataConfigurationResult": {
+              "InventoryTableConfigurationResult": {
+                "ConfigurationState": "DISABLED"
+              },
+              "JournalTableConfigurationResult": {
+                "RecordExpiration": {
+                  "Days": "7",
+                  "Expiration": "ENABLED"
+                },
+                "TableStatus": "ACTIVE",
+                "TableName": "journal",
+                "TableArn": "<shaped-not-asserted>"
+              },
+              "DestinationResult": {
+                "TableBucketType": "aws",
+                "TableBucketArn": "arn:aws:s3tables:{{region}}:{{account}}:bucket/aws-s3",
+                "TableNamespace": "b_{{resource_name}}"
+              },
+              "AnnotationTableConfigurationResult": {
+                "ConfigurationState": "DISABLED"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-length": "1079"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.JournalTableConfigurationResult.TableArn",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.VersionId"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "MetadataConfigurationNotFound",
+            "Message": "The metadata configuration was not found",
+            "BucketName": "{{resource_name}}",
+            "RequestId": "AAAAIDTIH17OM360",
+            "HostId": "AaAabtKT9ixyoSjDLdjgNlgsdejIUCfOIQ5dEfRaNW9Rq1OSoJL1oksy4L4RBglmggSufRa+mDh="
+          }
+        },
+        "headers": {
+          "content-length": "331",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "grade_body": true,
+      "retry_on_status": [
+        200
+      ],
+      "retry_max": 15,
+      "retry_delay": 2.0,
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/{{$urlencode:journal_table_bucket_arn}}/b_{{resource_name}}/journal",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/namespaces/{{$urlencode:journal_table_bucket_arn}}/b_{{resource_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{resource_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

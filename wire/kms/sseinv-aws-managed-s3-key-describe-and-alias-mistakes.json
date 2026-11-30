@@ -1,0 +1,447 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kms-sseinv-aws-managed-s3-key-describe-and-alias-mistakes",
+  "scenario": "sseinv-aws-managed-s3-key-describe-and-alias-mistakes",
+  "task": "DescribeKey on alias/aws/s3 reports an Enabled AWS-managed (KeyManager AWS) symmetric key with the S3 default description; ListAliases filtered by that key id returns exactly alias/aws/s3; DescribeKey by the key id agrees; 'aws/s3' without the alias/ prefix and the wrong-case alias/aws/S3 are refused with their own messages.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "kms",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kms-s3key-",
+      "suffix_length": 8
+    },
+    {
+      "name": "s3key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.KeyMetadata.KeyId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/sim2real-probe-kms-s3key-trigger.txt",
+        "headers": {
+          "x-amz-server-side-encryption": "aws:kms"
+        },
+        "body": "trigger the AWS-managed S3 key into existence"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "aws:kms",
+          "x-amz-server-side-encryption-aws-kms-key-id": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kms",
+      "operation": "DescribeKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.DescribeKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "alias/aws/s3"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "KeyMetadata": {
+            "AWSAccountId": "{{account}}",
+            "Arn": "<shaped-not-asserted>",
+            "CreationDate": 0,
+            "CurrentKeyMaterialId": "<shaped-not-asserted>",
+            "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "Description": "Default key that protects my S3 objects when no other key is defined",
+            "Enabled": true,
+            "EncryptionAlgorithms": [
+              "SYMMETRIC_DEFAULT"
+            ],
+            "KeyId": "<shaped-not-asserted>",
+            "KeyManager": "AWS",
+            "KeySpec": "SYMMETRIC_DEFAULT",
+            "KeyState": "Enabled",
+            "KeyUsage": "ENCRYPT_DECRYPT",
+            "MultiRegion": false,
+            "Origin": "AWS_KMS"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.KeyMetadata.CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.KeyMetadata.CurrentKeyMaterialId",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.KeyMetadata.KeyId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.KeyMetadata.Arn",
+            "policy": "shape:regex:^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kms",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.ListAliases",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "{{s3key}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AliasCount": 1,
+          "Aliases": [
+            {
+              "AliasArn": "arn:aws:kms:{{region}}:{{account}}:alias/aws/s3",
+              "AliasName": "alias/aws/s3",
+              "CreationDate": 0,
+              "LastUpdatedDate": 0,
+              "TargetKeyId": "{{s3key}}"
+            }
+          ],
+          "Truncated": false
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Aliases[0].CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.Aliases[0].LastUpdatedDate",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kms",
+      "operation": "DescribeKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.DescribeKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "{{s3key}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "KeyMetadata": {
+            "AWSAccountId": "{{account}}",
+            "Arn": "arn:aws:kms:{{region}}:{{account}}:key/{{s3key}}",
+            "CreationDate": 0,
+            "CurrentKeyMaterialId": "<shaped-not-asserted>",
+            "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "Description": "Default key that protects my S3 objects when no other key is defined",
+            "Enabled": true,
+            "EncryptionAlgorithms": [
+              "SYMMETRIC_DEFAULT"
+            ],
+            "KeyId": "{{s3key}}",
+            "KeyManager": "AWS",
+            "KeySpec": "SYMMETRIC_DEFAULT",
+            "KeyState": "Enabled",
+            "KeyUsage": "ENCRYPT_DECRYPT",
+            "MultiRegion": false,
+            "Origin": "AWS_KMS"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.KeyMetadata.CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.KeyMetadata.CurrentKeyMaterialId",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kms",
+      "operation": "DescribeKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.DescribeKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "aws/s3"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "NotFoundException",
+          "message": "Invalid keyId 'aws/s3'"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kms",
+      "operation": "DescribeKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.DescribeKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "alias/aws/S3"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "NotFoundException",
+          "message": "Alias arn:aws:kms:{{region}}:{{account}}:alias/aws/S3 is not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/sim2real-probe-kms-s3key-trigger.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

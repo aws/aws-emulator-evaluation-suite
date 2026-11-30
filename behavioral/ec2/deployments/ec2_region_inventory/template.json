@@ -1,0 +1,105 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One region's slice of the ec2-multiregion inventory estate: a VPC with a single public subnet and one running t3.micro instance. Carved from the scenario's ec2_ls9fuhb52 CDK stack, which is deployed once per region and whose whole content is a VPC with one public subnet plus one instance with a public IP. Every physical name is CloudFormation-generated; ImageId and AvailabilityZone are PARAMETERS because both must be derived per region by the caller (an AMI id is region-scoped and rotates; a zone name is a per-account alias for a different physical zone, and not every zone offers t3.micro).",
+  "Parameters": {
+    "Token": {
+      "Type": "String",
+      "Description": "The caller's ctx.unique_name token, applied as the sim2real-probe tag on every resource so a prefix-based cleanup can find anything this stack leaks.",
+      "MinLength": "8"
+    },
+    "ImageId": {
+      "Type": "AWS::EC2::Image::Id",
+      "Description": "Derived by the caller from DescribeImages in THIS region."
+    },
+    "AvailabilityZone": {
+      "Type": "AWS::EC2::AvailabilityZone::Name",
+      "Description": "Derived by the caller as the intersection of DescribeInstanceTypeOfferings and available DescribeAvailabilityZones."
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.99.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "InternetGatewayId": {"Ref": "InternetGateway"}
+      }
+    },
+    "PublicSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "CidrBlock": "10.99.1.0/24",
+        "AvailabilityZone": {"Ref": "AvailabilityZone"},
+        "MapPublicIpOnLaunch": true,
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {
+        "RouteTableId": {"Ref": "PublicRouteTable"},
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {"Ref": "InternetGateway"}
+      }
+    },
+    "SubnetRouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "RouteTableId": {"Ref": "PublicRouteTable"}
+      }
+    },
+    "InstanceSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "sim2real ec2-multiregion inventory slice: no inbound rules",
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "WebServerInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {"Ref": "ImageId"},
+        "InstanceType": "t3.micro",
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "SecurityGroupIds": [{"Ref": "InstanceSecurityGroup"}],
+        "Tags": [
+          {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+          {"Key": "Name", "Value": {"Ref": "Token"}}
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "VpcId": {"Value": {"Ref": "Vpc"}},
+    "PublicSubnetId": {"Value": {"Ref": "PublicSubnet"}},
+    "SecurityGroupId": {"Value": {"Ref": "InstanceSecurityGroup"}},
+    "InstanceId": {"Value": {"Ref": "WebServerInstance"}},
+    "InstancePrivateIp": {"Value": {"Fn::GetAtt": ["WebServerInstance", "PrivateIp"]}},
+    "NumEc2Running": {"Value": "1"}
+  }
+}

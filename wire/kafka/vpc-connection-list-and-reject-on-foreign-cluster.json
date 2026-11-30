@@ -1,0 +1,170 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kafka-vpc-connection-list-and-reject-on-foreign-cluster",
+  "scenario": "vpc-connection-list-and-reject-on-foreign-cluster",
+  "task": "Setup: sts GetCallerIdentity answers 200. Graded task: RejectClientVpcConnection answers 403 AccessDeniedException; ListClientVpcConnections answers 400 BadRequestException.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "kafka",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kafka"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "resource_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-kafka-ghostcluster-d2d92467"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "{{caller_arn}}",
+              "UserId": "[REDACTED:aws-access-key]",
+              "Account": "{{account}}"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "kafka",
+      "operation": "RejectClientVpcConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/v1/clusters/arn%3Aaws%3Akafka%3A{{region}}%3A000000000000%3Acluster%2F{{resource_name}}%2F00000000-0000-0000-0000-{{account}}-1/client-vpc-connection",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vpcConnectionArn": "arn:aws:kafka:{{region}}:{{account}}:vpc-connection/{{resource_name}}-conn/00000000-0000-0000-0000-{{account}}-1"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "User: {{caller_arn}} is not authorized to perform: kafka:RejectClientVpcConnection on resource: arn:aws:kafka:{{region}}:000000000000:cluster/{{resource_name}}/00000000-0000-0000-0000-{{account}}-1 because no resource-based policy allows the kafka:RejectClientVpcConnection action"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "354",
+          "x-amzn-errortype": "AccessDeniedException"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kafka",
+      "operation": "ListClientVpcConnections",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v1/clusters/not-a-valid-cluster-arn-{{resource_name}}/client-vpc-connections",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "invalidParameter": "clusterArn",
+          "message": "The specified cluster ARN isn’t valid. Specify a valid cluster ARN, and try again."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "130",
+          "x-amzn-errortype": "BadRequestException"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

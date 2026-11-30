@@ -1,0 +1,79 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A CloudFront log estate: one versioned log bucket that is also the origin, and a distribution with standard logging into it.",
+  "Parameters": {
+    "BucketName": {"Type": "String", "Description": "Log bucket name, supplied from ctx.unique_name"}
+  },
+  "Resources": {
+    "LogBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BucketName": {"Ref": "BucketName"},
+        "VersioningConfiguration": {"Status": "Enabled"},
+        "BucketEncryption": {"ServerSideEncryptionConfiguration": [
+          {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]},
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true, "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true, "RestrictPublicBuckets": true},
+        "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerPreferred"}]}
+      }
+    },
+    "OriginIdentity": {
+      "Type": "AWS::CloudFront::CloudFrontOriginAccessIdentity",
+      "Properties": {
+        "CloudFrontOriginAccessIdentityConfig": {"Comment": "sim2real log estate origin identity"}
+      }
+    },
+    "LogBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {"Ref": "LogBucket"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Sid": "OriginIdentityRead",
+            "Effect": "Allow",
+            "Principal": {"CanonicalUser": {"Fn::GetAtt": ["OriginIdentity", "S3CanonicalUserId"]}},
+            "Action": "s3:GetObject",
+            "Resource": {"Fn::Join": ["", [{"Fn::GetAtt": ["LogBucket", "Arn"]}, "/*"]]}
+          }]
+        }
+      }
+    },
+    "Distribution": {
+      "Type": "AWS::CloudFront::Distribution",
+      "DependsOn": ["LogBucketPolicy"],
+      "Properties": {
+        "DistributionConfig": {
+          "Enabled": true,
+          "Comment": "sim2real log estate distribution",
+          "Origins": [{
+            "Id": "log-bucket-origin",
+            "DomainName": {"Fn::GetAtt": ["LogBucket", "RegionalDomainName"]},
+            "S3OriginConfig": {"OriginAccessIdentity": {"Fn::Join": ["", [
+              "origin-access-identity/cloudfront/", {"Ref": "OriginIdentity"}]]}}
+          }],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "log-bucket-origin",
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+            "Compress": true
+          },
+          "HttpVersion": "http2",
+          "IPV6Enabled": true,
+          "Logging": {
+            "Bucket": {"Fn::GetAtt": ["LogBucket", "RegionalDomainName"]},
+            "IncludeCookies": false
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {"Value": {"Ref": "LogBucket"}},
+    "BucketRegionalDomainName": {"Value": {"Fn::GetAtt": ["LogBucket", "RegionalDomainName"]}},
+    "DistributionId": {"Value": {"Ref": "Distribution"}}
+  }
+}

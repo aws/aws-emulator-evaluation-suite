@@ -1,0 +1,377 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sqs-change-visibility-batch-malformed-queue-url-rejection",
+  "scenario": "change-visibility-batch-malformed-queue-url-rejection",
+  "task": "Receive a message under a ten-minute visibility timeout, then release it with ChangeMessageVisibilityBatch: addressed to a URL whose account segment is not an account id the batch is refused as an invalid address naming the endpoint; addressed to the queue's own URL it succeeds and the message is received a second time.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sqs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sqs"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "jobs_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-cmvbaddr-",
+      "suffix_length": 8
+    },
+    {
+      "name": "jobs_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "first_handle",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.Messages[0].ReceiptHandle"
+      }
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.Messages[0].MessageId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{jobs_name}}",
+          "Attributes": {
+            "VisibilityTimeout": "600"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{jobs_url}}",
+          "MessageBody": "resize thumbnail 7"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{jobs_url}}",
+          "MaxNumberOfMessages": 1,
+          "WaitTimeSeconds": 10,
+          "MessageSystemAttributeNames": [
+            "ApproximateReceiveCount"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "ApproximateReceiveCount": "1"
+              },
+              "Body": "resize thumbnail 7",
+              "MD5OfBody": "4d55d79fbf2684f43edb7b40b52b0228",
+              "MessageId": "<shaped-not-asserted>",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.Messages[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ChangeMessageVisibilityBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ChangeMessageVisibilityBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "https://sqs.{{region}}.amazonaws.com/queue-owner/{{jobs_name}}",
+          "Entries": [
+            {
+              "Id": "release-1",
+              "ReceiptHandle": "{{first_handle}}",
+              "VisibilityTimeout": 0
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "__type": "com.amazonaws.sqs#InvalidAddress",
+          "message": "The address https://sqs.{{region}}.amazonaws.com/ is not valid for this endpoint."
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidAddress;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ChangeMessageVisibilityBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ChangeMessageVisibilityBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{jobs_url}}",
+          "Entries": [
+            {
+              "Id": "release-1",
+              "ReceiptHandle": "{{first_handle}}",
+              "VisibilityTimeout": 0
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Successful": [
+            {
+              "Id": "release-1"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{jobs_url}}",
+          "MaxNumberOfMessages": 1,
+          "WaitTimeSeconds": 10,
+          "MessageSystemAttributeNames": [
+            "ApproximateReceiveCount"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "ApproximateReceiveCount": "2"
+              },
+              "Body": "resize thumbnail 7",
+              "MD5OfBody": "4d55d79fbf2684f43edb7b40b52b0228",
+              "MessageId": "{{job_id}}",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{jobs_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -1,0 +1,745 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3w-precondition-chain",
+  "scenario": "precondition-chain",
+  "task": "One key walked through S3's conditional-request chain: a create-only-if-absent write succeeds and then refuses to clobber (412), If-Match with the fresh ETag rotates it and the now-stale ETag is refused on PUT, GET, CopyObject's copy-source and DeleteObject (412 each, object unchanged), If-None-Match with the current ETag is 304, and the fresh-ETag conditional delete is 204 followed by NoSuchKey.",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3w-precond-",
+      "suffix_length": 8
+    },
+    {
+      "name": "etag_v1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$headers.etag"
+      }
+    },
+    {
+      "name": "etag_v2",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$headers.etag"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "Content-Type": "text/plain",
+          "If-None-Match": "*"
+        },
+        "body": "precondition-chain-v1"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ETag": "\"3abc326fe2d17f6f976ecaaa2e107a36\""
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "sIlLwg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "Content-Type": "text/plain",
+          "If-None-Match": "*"
+        },
+        "body": "precondition-chain-clobber"
+      },
+      "output": {
+        "status": 412,
+        "body": {
+          "Error": {
+            "Code": "PreconditionFailed",
+            "Message": "At least one of the pre-conditions you specified did not hold",
+            "Condition": "If-None-Match",
+            "RequestId": "A00A88HZLIK79A5X",
+            "HostId": "AaAA+BtJEdyExwpvoGCt75P795f0hMNzbzO1pnAj+i0imRI3lPgiEg6bqF3ICVAmaMgIMB00KuD/uegh2SuQSUBUBWjdPI5Q"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 412
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "precondition-chain-v1",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "Thu, 01 Oct 2026 19:56:16 GMT",
+          "etag": "<shaped-not-asserted>",
+          "content-type": "text/plain",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "Content-Type": "text/plain",
+          "If-Match": "{{etag_v1}}"
+        },
+        "body": "precondition-chain-v2"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ETag": "\"a61d7624ecd07e99f2669206fc18737b\""
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "KYAaeA==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "Content-Type": "text/plain",
+          "If-Match": "{{etag_v1}}"
+        },
+        "body": "precondition-chain-v3-stale"
+      },
+      "output": {
+        "status": 412,
+        "body": {
+          "Error": {
+            "Code": "PreconditionFailed",
+            "Message": "At least one of the pre-conditions you specified did not hold",
+            "Condition": "If-Match",
+            "RequestId": "A00AIMRQEJ9QH6SQ",
+            "HostId": "AAaacVOjply9OavK0UNWvj/b+RXzzmNrja3oGNAFVgHJDcxPlrNd6MnboxAJOsVrGJdxopc9iflW34OBPycLfy/R5OP1aHdU"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 412
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "If-None-Match": "{{etag_v2}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 304,
+        "body": {
+          "ETag": "\"a61d7624ecd07e99f2669206fc18737b\""
+        },
+        "headers": {
+          "last-modified": "Thu, 01 Oct 2026 19:56:16 GMT",
+          "etag": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 304
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "If-None-Match": "{{etag_v1}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "precondition-chain-v2",
+        "headers": {
+          "last-modified": "Thu, 01 Oct 2026 19:56:16 GMT",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-type": "text/plain",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "If-Match": "{{etag_v1}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 412,
+        "body": {
+          "Error": {
+            "Code": "PreconditionFailed",
+            "Message": "At least one of the pre-conditions you specified did not hold",
+            "Condition": "If-Match",
+            "RequestId": "A00AQ91EMMALVQGQ",
+            "HostId": "aAa0VlpS4b7BK5fNWyi4205MusLS9P0JODSQSqo5GAL1Wa4sxA0tL4dej0nKRdmfLlNMomjT1+qqs1aE4ZN5IJAEZN2zK5QK"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 412
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/copy.txt",
+        "headers": {
+          "x-amz-copy-source": "/{{bucket}}/doc.txt",
+          "x-amz-copy-source-if-match": "{{etag_v1}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 412,
+        "body": {
+          "Error": {
+            "Code": "PreconditionFailed",
+            "Message": "At least one of the pre-conditions you specified did not hold",
+            "Condition": "x-amz-copy-source-If-Match",
+            "RequestId": "A00ABADPGS8RBE0V",
+            "HostId": "aAaAj1b7abinVC41hoWadISkIs49DBZ6WVuL3X/L4PM/eLkI/oUDG28dsJvdl5yLCYChBYgSFOvRvc3rY7Ms7A4FxpNwO5lo"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 412
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/copy.txt",
+        "headers": {
+          "x-amz-copy-source": "/{{bucket}}/doc.txt",
+          "x-amz-copy-source-if-match": "{{etag_v2}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyObjectResult": {
+            "LastModified": "2026-10-01T19:56:16.000Z",
+            "ETag": "\"a61d7624ecd07e99f2669206fc18737b\"",
+            "ChecksumCRC32": "KYAaeA==",
+            "ChecksumType": "FULL_OBJECT"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CopyObjectResult.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "If-Match": "{{etag_v1}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 412,
+        "body": {
+          "Error": {
+            "Code": "PreconditionFailed",
+            "Message": "At least one of the pre-conditions you specified did not hold",
+            "Condition": "If-Match",
+            "RequestId": "A00AIEGJHAIWMQCP",
+            "HostId": "AaAABmx9ztaiwxjUXJsebHRmJ/HmzY2Cm3RQUBntdcSWGnKYYSQzmvFdlo1616foe7RMT9cs37dL5yT9qmHtl4XGY0EBn7LA"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 412
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "precondition-chain-v2",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "Thu, 01 Oct 2026 19:56:16 GMT",
+          "etag": "<shaped-not-asserted>",
+          "content-type": "text/plain",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {
+          "If-Match": "{{etag_v2}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "doc.txt",
+            "RequestId": "A00ABOZ924AY49CG",
+            "HostId": "aAaaUiXiaiSQY0AmhsTOyG7fPzZJ2uS1IVhcJxGXkWTyYe8j9kZRhT/TSF4t3BpLX1xkDtQO3oOr66o3CGrNNXoJFMU41LlI"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/copy.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/doc.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    }
+  ]
+}

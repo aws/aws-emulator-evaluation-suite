@@ -1,0 +1,55 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Build network for an EC2 Image Builder pipeline: one public subnet with an internet gateway route and a security group with the default all-egress rule. Stands in for the default VPC, default-for-AZ subnet and default security group the task's solve looks up. No NAT gateway.",
+  "Parameters": {
+    "NamePrefix": {"Type": "String", "Description": "per-run prefix applied as a Name tag"}
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.80.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [{"Key": "Name", "Value": {"Ref": "NamePrefix"}}]
+      }
+    },
+    "Igw": {"Type": "AWS::EC2::InternetGateway",
+            "Properties": {"Tags": [{"Key": "Name", "Value": {"Ref": "NamePrefix"}}]}},
+    "IgwAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {"VpcId": {"Ref": "Vpc"}, "InternetGatewayId": {"Ref": "Igw"}}
+    },
+    "PublicSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "CidrBlock": "10.80.1.0/24",
+        "AvailabilityZone": {"Fn::Select": [0, {"Fn::GetAZs": ""}]},
+        "MapPublicIpOnLaunch": true,
+        "Tags": [{"Key": "Name", "Value": {"Ref": "NamePrefix"}}]
+      }
+    },
+    "RouteTable": {"Type": "AWS::EC2::RouteTable", "Properties": {"VpcId": {"Ref": "Vpc"}}},
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "IgwAttachment",
+      "Properties": {"RouteTableId": {"Ref": "RouteTable"}, "DestinationCidrBlock": "0.0.0.0/0",
+                     "GatewayId": {"Ref": "Igw"}}
+    },
+    "SubnetRouteTable": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {"SubnetId": {"Ref": "PublicSubnet"}, "RouteTableId": {"Ref": "RouteTable"}}
+    },
+    "BuildSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {"GroupDescription": "Image Builder build instances: egress only",
+                     "VpcId": {"Ref": "Vpc"}}
+    }
+  },
+  "Outputs": {
+    "VpcId": {"Value": {"Ref": "Vpc"}},
+    "SubnetId": {"Value": {"Ref": "PublicSubnet"}},
+    "SecurityGroupId": {"Value": {"Fn::GetAtt": ["BuildSecurityGroup", "GroupId"]}}
+  }
+}

@@ -1,0 +1,357 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A 0/1/0 Auto Scaling group whose launch template encrypts the root volume under a DISABLED customer key. Public subnets, NAT gateway and the escrow bucket are left out.",
+  "Parameters": {
+    "ImageId": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    },
+    "AvailabilityZone": {
+      "Type": "String"
+    },
+    "LaunchTemplateName": {
+      "Type": "String"
+    },
+    "AutoScalingGroupName": {
+      "Type": "String"
+    },
+    "EnvironmentId": {
+      "Type": "String"
+    }
+  },
+  "Resources": {
+    "CustomerVpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.0.0.0/16",
+        "EnableDnsHostnames": true,
+        "EnableDnsSupport": true,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "app-service-vpc-${EnvironmentId}"
+            }
+          }
+        ]
+      }
+    },
+    "PrivateSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "CustomerVpc"
+        },
+        "CidrBlock": "10.0.2.0/24",
+        "AvailabilityZone": {
+          "Ref": "AvailabilityZone"
+        },
+        "MapPublicIpOnLaunch": false
+      }
+    },
+    "PlatformSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Platform-managed security group for helper instances",
+        "VpcId": {
+          "Ref": "CustomerVpc"
+        },
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "-1",
+            "CidrIp": "0.0.0.0/0",
+            "Description": "Allow all outbound traffic by default"
+          }
+        ]
+      }
+    },
+    "CustomerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Customer-provided security group",
+        "VpcId": {
+          "Ref": "CustomerVpc"
+        },
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "-1",
+            "CidrIp": "0.0.0.0/0",
+            "Description": "Allow all outbound traffic by default"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Type",
+            "Value": "Customer-SG"
+          }
+        ]
+      }
+    },
+    "HelperInstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "Description": "IAM role for helper EC2 instances",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "HelperS3",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:ListBucket"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "HelperInstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "HelperInstanceRole"
+          }
+        ]
+      }
+    },
+    "CrossAccountAmiEncryptionKey": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Description": {
+          "Fn::Sub": "cross-account-ami-encryption-key-${EnvironmentId} (INTENTIONALLY DISABLED)"
+        },
+        "Enabled": false,
+        "EnableKeyRotation": false,
+        "PendingWindowInDays": 7,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    },
+    "HelperLaunchTemplate": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateName": {
+          "Ref": "LaunchTemplateName"
+        },
+        "LaunchTemplateData": {
+          "ImageId": {
+            "Ref": "ImageId"
+          },
+          "InstanceType": "t3.micro",
+          "IamInstanceProfile": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "HelperInstanceProfile",
+                "Arn"
+              ]
+            }
+          },
+          "SecurityGroupIds": [
+            {
+              "Fn::GetAtt": [
+                "PlatformSecurityGroup",
+                "GroupId"
+              ]
+            },
+            {
+              "Fn::GetAtt": [
+                "CustomerSecurityGroup",
+                "GroupId"
+              ]
+            }
+          ],
+          "UserData": {
+            "Fn::Base64": "#!/bin/bash"
+          },
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/xvda",
+              "Ebs": {
+                "VolumeSize": 100,
+                "VolumeType": "gp2",
+                "Encrypted": true,
+                "KmsKeyId": {
+                  "Fn::GetAtt": [
+                    "CrossAccountAmiEncryptionKey",
+                    "Arn"
+                  ]
+                },
+                "DeleteOnTermination": true
+              }
+            }
+          ],
+          "TagSpecifications": [
+            {
+              "ResourceType": "instance",
+              "Tags": [
+                {
+                  "Key": "AppVersion",
+                  "Value": "2"
+                },
+                {
+                  "Key": "ClusterArn",
+                  "Value": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:cluster/app-cluster-${EnvironmentId}"
+                  }
+                },
+                {
+                  "Key": "InstanceGroupName",
+                  "Value": "group1"
+                },
+                {
+                  "Key": "Customer-Subnet",
+                  "Value": {
+                    "Ref": "PrivateSubnet"
+                  }
+                },
+                {
+                  "Key": "Customer-SG",
+                  "Value": {
+                    "Fn::GetAtt": [
+                      "CustomerSecurityGroup",
+                      "GroupId"
+                    ]
+                  }
+                },
+                {
+                  "Key": "EnvironmentId",
+                  "Value": {
+                    "Ref": "EnvironmentId"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "HelperAsg": {
+      "Type": "AWS::AutoScaling::AutoScalingGroup",
+      "Properties": {
+        "AutoScalingGroupName": {
+          "Ref": "AutoScalingGroupName"
+        },
+        "MinSize": "0",
+        "MaxSize": "1",
+        "DesiredCapacity": "0",
+        "LaunchTemplate": {
+          "LaunchTemplateId": {
+            "Ref": "HelperLaunchTemplate"
+          },
+          "Version": {
+            "Fn::GetAtt": [
+              "HelperLaunchTemplate",
+              "LatestVersionNumber"
+            ]
+          }
+        },
+        "VPCZoneIdentifier": [
+          {
+            "Ref": "PrivateSubnet"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "VpcId": {
+      "Value": {
+        "Ref": "CustomerVpc"
+      }
+    },
+    "CustomerSubnetId": {
+      "Value": {
+        "Ref": "PrivateSubnet"
+      }
+    },
+    "PlatformSecurityGroupId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "PlatformSecurityGroup",
+          "GroupId"
+        ]
+      }
+    },
+    "CustomerSecurityGroupId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "CustomerSecurityGroup",
+          "GroupId"
+        ]
+      }
+    },
+    "InstanceRoleName": {
+      "Value": {
+        "Ref": "HelperInstanceRole"
+      }
+    },
+    "KmsKeyId": {
+      "Value": {
+        "Ref": "CrossAccountAmiEncryptionKey"
+      }
+    },
+    "KmsKeyArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "CrossAccountAmiEncryptionKey",
+          "Arn"
+        ]
+      }
+    },
+    "LaunchTemplateId": {
+      "Value": {
+        "Ref": "HelperLaunchTemplate"
+      }
+    },
+    "LaunchTemplateName": {
+      "Value": {
+        "Ref": "LaunchTemplateName"
+      }
+    },
+    "AutoScalingGroupName": {
+      "Value": {
+        "Ref": "HelperAsg"
+      }
+    }
+  }
+}

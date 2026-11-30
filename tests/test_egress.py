@@ -7,9 +7,9 @@ import urllib.request
 import pytest
 
 from fidelity_tests_runner import egress
-from fidelity_tests_runner import run as run_module
-from fidelity_tests_runner.context import FIXED_CREDS, CapabilityNotOffered, Context
-from fidelity_tests_runner.harness import VERDICT_FAILED
+from fidelity_tests_runner.behavioral import run as run_module
+from fidelity_tests_runner.behavioral.context import FIXED_CREDS, CapabilityNotOffered, Context
+from fidelity_tests_runner.behavioral.harness import VERDICT_FAILED
 
 ENDPOINT = "http://127.0.0.1:9"
 AWS_URL = "https://example.auth.us-east-1.amazoncognito.com/oauth2/token"

@@ -1,0 +1,325 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Two Lambda functions with LATEST aliases on their published versions, their log groups and roles, and a deployment-artifact bucket",
+  "Parameters": {
+    "Prefix": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9-]+",
+      "MaxLength": 40
+    }
+  },
+  "Resources": {
+    "DeploymentBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BucketName": {
+          "Fn::Sub": "${Prefix}-deploy"
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        }
+      }
+    },
+    "DeploymentBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "DeploymentBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*"
+              },
+              "Action": "s3:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              },
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "DeploymentBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${DeploymentBucket.Arn}/*"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "SimpleEmailServiceLambdaRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+          },
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
+          }
+        ]
+      }
+    },
+    "SimpleEmailServiceLambdaLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "${Prefix}-ses-logs"
+        },
+        "RetentionInDays": 3653
+      }
+    },
+    "SimpleEmailServiceLambda": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${Prefix}-ses"
+        },
+        "Runtime": "python3.11",
+        "Handler": "index.handler",
+        "Code": {
+          "ZipFile": "def handler(event, context):\n    # Lambda function business logic not captured in trace \u2014 stub only\n    return {\n        'statusCode': 200,\n        'body': 'success'\n    }\n"
+        },
+        "Role": {
+          "Fn::GetAtt": [
+            "SimpleEmailServiceLambdaRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": 1024,
+        "Timeout": 900,
+        "TracingConfig": {
+          "Mode": "Active"
+        },
+        "Environment": {
+          "Variables": {
+            "domain": "prod",
+            "PARTITION": {
+              "Ref": "AWS::Partition"
+            },
+            "region": {
+              "Ref": "AWS::Region"
+            },
+            "version": "1764962361325",
+            "REGION_STATUS": "active"
+          }
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "SimpleEmailServiceLambdaLogGroup"
+          }
+        }
+      }
+    },
+    "SimpleEmailServiceLambdaCurrentVersion": {
+      "Type": "AWS::Lambda::Version",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "SimpleEmailServiceLambda"
+        }
+      }
+    },
+    "SimpleEmailServiceLambdaAlias": {
+      "Type": "AWS::Lambda::Alias",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "SimpleEmailServiceLambda"
+        },
+        "Name": "LATEST",
+        "FunctionVersion": {
+          "Fn::GetAtt": [
+            "SimpleEmailServiceLambdaCurrentVersion",
+            "Version"
+          ]
+        }
+      }
+    },
+    "GetDetectorOutcomeLambdaRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+          },
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
+          }
+        ]
+      }
+    },
+    "GetDetectorOutcomeLambdaLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "${Prefix}-gdo-logs"
+        },
+        "RetentionInDays": 3653
+      }
+    },
+    "GetDetectorOutcomeLambda": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${Prefix}-gdo"
+        },
+        "Runtime": "python3.11",
+        "Handler": "index.handler",
+        "Code": {
+          "ZipFile": "def handler(event, context):\n    # Lambda function business logic not captured in trace \u2014 stub only\n    return {\n        'statusCode': 200,\n        'body': 'success'\n    }\n"
+        },
+        "Role": {
+          "Fn::GetAtt": [
+            "GetDetectorOutcomeLambdaRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": 1024,
+        "Timeout": 900,
+        "TracingConfig": {
+          "Mode": "Active"
+        },
+        "Environment": {
+          "Variables": {
+            "domain": "prod",
+            "PARTITION": {
+              "Ref": "AWS::Partition"
+            },
+            "region": {
+              "Ref": "AWS::Region"
+            },
+            "version": "1764962361401",
+            "REGION_STATUS": "active"
+          }
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "GetDetectorOutcomeLambdaLogGroup"
+          }
+        }
+      }
+    },
+    "GetDetectorOutcomeLambdaCurrentVersion": {
+      "Type": "AWS::Lambda::Version",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "GetDetectorOutcomeLambda"
+        }
+      }
+    },
+    "GetDetectorOutcomeLambdaAlias": {
+      "Type": "AWS::Lambda::Alias",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "GetDetectorOutcomeLambda"
+        },
+        "Name": "LATEST",
+        "FunctionVersion": {
+          "Fn::GetAtt": [
+            "GetDetectorOutcomeLambdaCurrentVersion",
+            "Version"
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "DeploymentBucketName": {
+      "Value": {
+        "Ref": "DeploymentBucket"
+      }
+    },
+    "SimpleEmailServiceLambdaArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "SimpleEmailServiceLambda",
+          "Arn"
+        ]
+      }
+    },
+    "SimpleEmailServiceLambdaName": {
+      "Value": {
+        "Ref": "SimpleEmailServiceLambda"
+      }
+    },
+    "SimpleEmailServiceLambdaAliasArn": {
+      "Value": {
+        "Ref": "SimpleEmailServiceLambdaAlias"
+      }
+    },
+    "SimpleEmailServiceLambdaAliasLogicalId": {
+      "Value": "SimpleEmailServiceLambdaAlias"
+    },
+    "GetDetectorOutcomeLambdaArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "GetDetectorOutcomeLambda",
+          "Arn"
+        ]
+      }
+    },
+    "GetDetectorOutcomeLambdaName": {
+      "Value": {
+        "Ref": "GetDetectorOutcomeLambda"
+      }
+    },
+    "GetDetectorOutcomeLambdaAliasArn": {
+      "Value": {
+        "Ref": "GetDetectorOutcomeLambdaAlias"
+      }
+    },
+    "GetDetectorOutcomeLambdaAliasLogicalId": {
+      "Value": "GetDetectorOutcomeLambdaAlias"
+    }
+  }
+}

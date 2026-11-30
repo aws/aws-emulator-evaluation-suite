@@ -1,0 +1,592 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "autoscaling-deletion-protection-blocks-delete-until-cleared",
+  "scenario": "deletion-protection-blocks-delete-until-cleared",
+  "task": "A group created with DeletionProtection=PreventAllDeletion rejects DeleteAutoScalingGroup; after UpdateAutoScalingGroup sets DeletionProtection back to None, the delete succeeds and the group disappears from DescribeAutoScalingGroups; a second delete on the now-gone group is a ValidationError 'AutoScalingGroup name not found'.",
+  "metadata": {
+    "source": "generate-service-checks",
+    "service": "autoscaling",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.autoscaling"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "lt_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-asg-cfg-lt-43c087ae"
+    },
+    {
+      "name": "asg_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-asg-cfg-43c087ae"
+    },
+    {
+      "name": "ami_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.Parameter.Value"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "{{caller_arn}}",
+              "UserId": "[REDACTED:aws-access-key]",
+              "Account": "{{account}}"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "ssm",
+      "operation": "GetParameter",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.GetParameter",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Parameter": {
+            "ARN": "arn:aws:ssm:{{region}}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+            "DataType": "text",
+            "LastModifiedDate": 1790811428.523,
+            "Name": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+            "Type": "String",
+            "Value": "ami-0d53cc9bd365ad65b",
+            "Version": 190
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt_name}}",
+          "LaunchTemplateData.ImageId": "{{ami_id}}",
+          "LaunchTemplateData.InstanceType": "t3.micro",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateLaunchTemplateResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "launchTemplate": {
+              "createTime": "<shaped-not-asserted>",
+              "createdBy": "{{caller_arn}}",
+              "defaultVersionNumber": "1",
+              "latestVersionNumber": "1",
+              "launchTemplateId": "<shaped-not-asserted>",
+              "launchTemplateName": "{{lt_name}}",
+              "operator": {
+                "managed": "false"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateLaunchTemplateResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateLaunchTemplateResponse.launchTemplate.createTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateLaunchTemplateResponse.launchTemplate.launchTemplateId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "autoscaling",
+      "operation": "CreateAutoScalingGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateAutoScalingGroup",
+          "Version": "2011-01-01",
+          "AutoScalingGroupName": "{{asg_name}}",
+          "LaunchTemplate.LaunchTemplateName": "{{lt_name}}",
+          "LaunchTemplate.Version": "$Latest",
+          "MinSize": "0",
+          "MaxSize": "1",
+          "DesiredCapacity": "0",
+          "AvailabilityZones.member.1": "{{region}}a",
+          "HealthCheckGracePeriod": "0",
+          "DeletionProtection": "prevent-all-deletion"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateAutoScalingGroupResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.CreateAutoScalingGroupResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "autoscaling",
+      "operation": "DeleteAutoScalingGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteAutoScalingGroup",
+          "Version": "2011-01-01",
+          "AutoScalingGroupName": "{{asg_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "You cannot delete this group because its deletion protection is set to prevent-all-deletion. If you are sure that you want to delete this group, remove deletion protection for the group and try again."
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "autoscaling",
+      "operation": "UpdateAutoScalingGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "UpdateAutoScalingGroup",
+          "Version": "2011-01-01",
+          "AutoScalingGroupName": "{{asg_name}}",
+          "DeletionProtection": "none"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "UpdateAutoScalingGroupResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.UpdateAutoScalingGroupResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "autoscaling",
+      "operation": "DeleteAutoScalingGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteAutoScalingGroup",
+          "Version": "2011-01-01",
+          "AutoScalingGroupName": "{{asg_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeleteAutoScalingGroupResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DeleteAutoScalingGroupResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "autoscaling",
+      "operation": "DescribeAutoScalingGroups",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeAutoScalingGroups",
+          "Version": "2011-01-01",
+          "AutoScalingGroupNames.member.1": "{{asg_name}}"
+        }
+      },
+      "poll": {
+        "path": "$.DescribeAutoScalingGroupsResponse.DescribeAutoScalingGroupsResult.AutoScalingGroups",
+        "until": [
+          ""
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeAutoScalingGroupsResponse": {
+            "DescribeAutoScalingGroupsResult": {
+              "AutoScalingGroups": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeAutoScalingGroupsResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "autoscaling",
+      "operation": "DeleteAutoScalingGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteAutoScalingGroup",
+          "Version": "2011-01-01",
+          "AutoScalingGroupName": "{{asg_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "AutoScalingGroup name not found - AutoScalingGroup '{{asg_name}}' not found"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeleteLaunchTemplateResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "launchTemplate": {
+              "createTime": "<shaped-not-asserted>",
+              "createdBy": "{{caller_arn}}",
+              "defaultVersionNumber": "1",
+              "latestVersionNumber": "1",
+              "launchTemplateId": "<shaped-not-asserted>",
+              "launchTemplateName": "{{lt_name}}",
+              "operator": {
+                "managed": "false"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.DeleteLaunchTemplateResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DeleteLaunchTemplateResponse.launchTemplate.createTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DeleteLaunchTemplateResponse.launchTemplate.launchTemplateId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

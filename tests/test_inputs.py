@@ -7,11 +7,10 @@ from pathlib import Path
 import pytest
 
 from fidelity_tests_runner import cli
-from fidelity_tests_runner.context import FIXED_CREDS, Context
-from fidelity_tests_runner.credentials import read_key_file
-from fidelity_tests_runner.harness import VERDICT_FAILED, CheckResult
+from fidelity_tests_runner.behavioral.context import FIXED_CREDS, Context
+from fidelity_tests_runner.behavioral.harness import VERDICT_FAILED, CheckResult
+from fidelity_tests_runner.behavioral.run import REPORT_SCHEMA, check_entry
 from fidelity_tests_runner.published import PublishedUrlRejected
-from fidelity_tests_runner.run import REPORT_SCHEMA, check_entry
 
 ENDPOINT = "http://127.0.0.1:4566"
 
@@ -92,16 +91,8 @@ def test_an_existing_report_is_emptied_and_made_owner_only(tmp_path):
     assert path.read_text() == "{}" and path.stat().st_mode & 0o777 == 0o600
 
 
-def test_a_key_file_naming_a_key_twice_is_refused(tmp_path):
-    path = tmp_path / "emulator_credentials"
-    path.write_text("aws_access_key_id=EMU1\naws_secret_access_key=s\naws_access_key_id=EMU2\n")
-    path.chmod(0o600)
-    with pytest.raises(ValueError, match="names a key twice"):
-        read_key_file(path)
-
-
 def test_a_teardown_failure_detail_reduces_paths_as_a_check_failure_does():
-    from fidelity_tests_runner.run import _run_cleanups
+    from fidelity_tests_runner.behavioral.run import _run_cleanups
 
     class Ctx:
         def run_cleanups(self):
@@ -221,7 +212,8 @@ def test_own_hosts_are_resolved_once_per_context(monkeypatch):
 
 def test_the_manifest_is_read_only_from_the_suite_root(tmp_path):
     """A manifest in a shared ancestor never names a test's ID; only ``<root>/behavioral/...``'s."""
-    from fidelity_tests_runner.run import _manifest_ids, manifest_check_id
+    from fidelity_tests_runner import manifest
+    from fidelity_tests_runner.behavioral.run import manifest_check_id
 
     planted = {"check_id": "s3.planted", "path": "x/behavioral/svc/check_a.py"}
     (tmp_path / "manifest.jsonl").write_text(json.dumps(planted) + "\n")
@@ -231,7 +223,7 @@ def test_the_manifest_is_read_only_from_the_suite_root(tmp_path):
     nested.parent.mkdir(parents=True)
     for test in (loose, nested):
         test.write_text("def run(ctx):\n    pass\n")
-    _manifest_ids.cache_clear()
+    manifest.rows.cache_clear()
     assert manifest_check_id(loose) == ""
     assert manifest_check_id(nested) == ""
     own = {"check_id": "svc.own-id", "path": "behavioral/svc/check_a.py"}

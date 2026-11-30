@@ -1,0 +1,291 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-aaxe-inventory-export-is-not-an-analytics-export",
+  "scenario": "aaxe-inventory-export-is-not-an-analytics-export",
+  "task": "A bucket whose only cross-account export is an inventory configuration (S3BucketDestination AccountId) has no analytics configuration element in ListBucketAnalyticsConfigurations, and Get of the inventory id on the analytics subresource is NoSuchConfiguration; the inventory list shows the foreign AccountId.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "b",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxn-{{name_token}}-src"
+    },
+    {
+      "name": "dst",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxn-{{name_token}}-dst"
+    },
+    {
+      "name": "facct",
+      "kind": "input",
+      "pinned": "sim2real-foreign-acct"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketInventoryConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?inventory&id=crossAccountInventory",
+        "headers": {},
+        "body": "<InventoryConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>crossAccountInventory</Id><IsEnabled>true</IsEnabled><Destination><S3BucketDestination><AccountId>{{facct}}</AccountId><Bucket>arn:aws:s3:::{{dst}}</Bucket><Format>CSV</Format></S3BucketDestination></Destination><Schedule><Frequency>Daily</Frequency></Schedule><IncludedObjectVersions>Current</IncludedObjectVersions></InventoryConfiguration>"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketInventoryConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?inventory",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListInventoryConfigurationsResult": {
+            "InventoryConfiguration": {
+              "Id": "crossAccountInventory",
+              "IsEnabled": "true",
+              "Destination": {
+                "S3BucketDestination": {
+                  "Format": "CSV",
+                  "AccountId": "{{facct}}",
+                  "Bucket": "arn:aws:s3:::{{dst}}"
+                }
+              },
+              "Schedule": {
+                "Frequency": "Daily"
+              },
+              "IncludedObjectVersions": "Current"
+            },
+            "IsTruncated": "false"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketAnalyticsConfigurationsResult": {
+            "IsTruncated": "false"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.AnalyticsConfiguration",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.NextContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.ContinuationToken",
+            "policy": "expect_absent"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics&id=crossAccountInventory",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchConfiguration",
+            "Message": "The specified configuration does not exist.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketInventoryConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}?inventory&id=crossAccountInventory",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

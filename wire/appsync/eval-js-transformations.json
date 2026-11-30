@@ -1,0 +1,200 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "appsync-eval-js-transformations",
+  "scenario": "eval-js-transformations",
+  "task": "An APPSYNC_JS resolver is evaluated as a pure function: a request handler filters and folds its arguments, logs through console.log/console.error into logs, writes the stash and returns DynamoDB typed values from util.dynamodb.toMapValues; a response handler accumulates util.appendError into outErrors; runtime.earlyReturn returns its payload as the result.",
+  "metadata": {
+    "source": "recorded",
+    "service": "appsync",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.appsync"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "appsync",
+      "operation": "EvaluateCode",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/dataplane-evaluatecode",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "runtime": {
+            "name": "APPSYNC_JS",
+            "runtimeVersion": "1.0.0"
+          },
+          "code": "import { util } from '@aws-appsync/utils';\nexport function request(ctx) {\n  const items = ctx.args.items.filter((i) => i.qty > 0);\n  const total = items.reduce((acc, i) => acc + i.qty * i.price, 0);\n  console.log('kept', items.length, 'of', ctx.args.items.length);\n  console.log({ total });\n  console.error('discount', ctx.args.discount);\n  ctx.stash.total = total;\n  ctx.stash.skus = items.map((i) => `${i.sku}x${i.qty}`);\n  return {\n    operation: 'PutItem',\n    key: util.dynamodb.toMapValues({ id: ctx.args.id }),\n    attributeValues: util.dynamodb.toMapValues({ total, active: true, skus: ctx.stash.skus }),\n  };\n}\nexport function response(ctx) {\n  return ctx.result;\n}\n",
+          "context": "{\"arguments\":{\"id\":\"order-1\",\"items\":[{\"sku\":\"A1\",\"qty\":2,\"price\":3},{\"sku\":\"B2\",\"qty\":0,\"price\":10},{\"sku\":\"C3\",\"qty\":5,\"price\":4}],\"discount\":10}}",
+          "function": "request"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "evaluationResult": "{\"operation\":\"PutItem\",\"key\":{\"id\":{\"S\":\"order-1\"}},\"attributeValues\":{\"total\":{\"N\":26},\"skus\":{\"L\":[{\"S\":\"A1x2\"},{\"S\":\"C3x5\"}]},\"active\":{\"BOOL\":true}}}",
+          "error": null,
+          "logs": [
+            "INFO - code.js:5:3: \"kept\" 2 \"of\" 3",
+            "INFO - code.js:6:3: {\"total\":26}",
+            "ERROR - code.js:7:3: \"discount\" 10"
+          ],
+          "stash": "{\"skus\":[\"A1x2\",\"C3x5\"],\"total\":26}",
+          "outErrors": "[]"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "appsync",
+      "operation": "EvaluateCode",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/dataplane-evaluatecode",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "runtime": {
+            "name": "APPSYNC_JS",
+            "runtimeVersion": "1.0.0"
+          },
+          "code": "import { util } from '@aws-appsync/utils';\nexport function request(ctx) {\n  return {};\n}\nexport function response(ctx) {\n  if (ctx.result.items.length === 0) {\n    util.appendError('no rows matched', 'EmptyResult', { query: ctx.args.q }, { hint: 'widen' });\n  }\n  util.appendError('second', 'Other');\n  console.log('response for', ctx.args.q);\n  return { count: ctx.result.items.length };\n}\n",
+          "context": "{\"arguments\":{\"q\":\"zzz\"},\"result\":{\"items\":[]}}",
+          "function": "response"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "evaluationResult": "{\"count\":0}",
+          "error": null,
+          "logs": [
+            "INFO - code.js:10:3: \"response for\" \"zzz\""
+          ],
+          "stash": "{}",
+          "outErrors": "[{\"message\":\"no rows matched\",\"type\":\"EmptyResult\",\"data\":{\"query\":\"zzz\"},\"info\":{\"hint\":\"widen\"}},{\"message\":\"second\",\"type\":\"Other\",\"data\":null,\"info\":null}]"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "appsync",
+      "operation": "EvaluateCode",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/dataplane-evaluatecode",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "runtime": {
+            "name": "APPSYNC_JS",
+            "runtimeVersion": "1.0.0"
+          },
+          "code": "import { runtime } from '@aws-appsync/utils';\nexport function request(ctx) {\n  if (ctx.args.cached) {\n    runtime.earlyReturn({ hit: true, id: ctx.args.id });\n  }\n  return {};\n}\nexport function response(ctx) {\n  return ctx.result;\n}\n",
+          "context": "{\"arguments\":{\"cached\":true,\"id\":\"k9\"}}",
+          "function": "request"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "evaluationResult": "{\"hit\":true,\"id\":\"k9\"}",
+          "error": null,
+          "logs": null,
+          "stash": "{}",
+          "outErrors": "[]"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ]
+}

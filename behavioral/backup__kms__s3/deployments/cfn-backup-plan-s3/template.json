@@ -1,0 +1,114 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "An AWS Backup estate: a versioned, tagged S3 bucket, a vault, a tag-selected daily plan and the service role. The bucket has no auto-delete custom resource, so the check's cleanup phase empties it.",
+  "Parameters": {
+    "NamePrefix": {
+      "Type": "String",
+      "Description": "A per-run unique prefix supplied by the check (ctx.unique_name); no physical name is fixed in this template.",
+      "MinLength": "8"
+    },
+    "BackupTagValue": {
+      "Type": "String",
+      "Default": "true",
+      "Description": "The value of the daily-backup tag the selection matches on."
+    }
+  },
+  "Resources": {
+    "BackupBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BucketName": {"Fn::Sub": "${NamePrefix}-bucket"},
+        "VersioningConfiguration": {"Status": "Enabled"},
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "Tags": [
+          {"Key": "daily-backup", "Value": {"Ref": "BackupTagValue"}},
+          {"Key": "sim2real", "Value": "refarch-bkp"}
+        ]
+      }
+    },
+    "BackupVault": {
+      "Type": "AWS::Backup::BackupVault",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "BackupVaultName": {"Fn::Sub": "${NamePrefix}-vault"},
+        "BackupVaultTags": {"sim2real": "refarch-bkp"}
+      }
+    },
+    "BackupRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {"Fn::Sub": "${NamePrefix}-role"},
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "backup.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup",
+          "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Backup"
+        ],
+        "Tags": [{"Key": "sim2real", "Value": "refarch-bkp"}]
+      }
+    },
+    "BackupPlan": {
+      "Type": "AWS::Backup::BackupPlan",
+      "DependsOn": "BackupVault",
+      "Properties": {
+        "BackupPlan": {
+          "BackupPlanName": {"Fn::Sub": "${NamePrefix}-plan"},
+          "BackupPlanRule": [
+            {
+              "RuleName": {"Fn::Sub": "${NamePrefix}-rule"},
+              "TargetBackupVault": {"Fn::Sub": "${NamePrefix}-vault"},
+              "ScheduleExpression": "cron(0 0 * * ? *)",
+              "Lifecycle": {"DeleteAfterDays": 35}
+            }
+          ]
+        },
+        "BackupPlanTags": {"sim2real": "refarch-bkp"}
+      }
+    },
+    "BackupSelection": {
+      "Type": "AWS::Backup::BackupSelection",
+      "DependsOn": ["BackupPlan", "BackupRole"],
+      "Properties": {
+        "BackupPlanId": {"Ref": "BackupPlan"},
+        "BackupSelection": {
+          "SelectionName": "TagSelection",
+          "IamRoleArn": {"Fn::GetAtt": ["BackupRole", "Arn"]},
+          "ListOfTags": [
+            {
+              "ConditionType": "STRINGEQUALS",
+              "ConditionKey": "daily-backup",
+              "ConditionValue": {"Ref": "BackupTagValue"}
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {"Value": {"Ref": "BackupBucket"}},
+    "BackupVaultName": {"Value": {"Ref": "BackupVault"}},
+    "BackupPlanId": {"Value": {"Ref": "BackupPlan"}},
+    "RuleName": {"Value": {"Fn::Sub": "${NamePrefix}-rule"}},
+    "BackupRoleArn": {"Value": {"Fn::GetAtt": ["BackupRole", "Arn"]}}
+  }
+}

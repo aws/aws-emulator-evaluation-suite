@@ -1,0 +1,506 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "create-state-machine-log-level-outside-enum",
+  "scenario": "create-state-machine-log-level-outside-enum",
+  "task": "A state machine's logging level is one of ALL, ERROR, FATAL or OFF, matched case-sensitively: creating one with level 'off' is refused and leaves no state machine behind, the same create with 'OFF' succeeds and describes with that level, and an update to an unknown level is refused without changing the stored logging configuration.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sfn",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sfn"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "base",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sfn-lvl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "flow",
+      "kind": "input",
+      "pinned": "{{base}}-flow"
+    },
+    {
+      "name": "exec_role",
+      "kind": "input",
+      "pinned": "{{base}}-exec"
+    },
+    {
+      "name": "exec_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "flow_created",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.creationDate"
+      },
+      "type": "json"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{exec_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"states.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real-probe role a state machine runs as",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "logging-level-enum"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "states",
+      "operation": "CreateStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.CreateStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "name": "{{flow}}",
+          "definition": "{\"Comment\": \"single pass state that tags its input\", \"StartAt\": \"Stamp\", \"States\": {\"Stamp\": {\"Type\": \"Pass\", \"Result\": {\"stamped\": true}, \"ResultPath\": \"$.stamp\", \"End\": true}}}",
+          "roleArn": "{{exec_role_arn}}",
+          "type": "STANDARD",
+          "loggingConfiguration": {
+            "level": "off",
+            "includeExecutionData": false
+          },
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "logging-level-enum"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Value 'off' at 'loggingConfiguration.level' failed to satisfy constraint: Member must satisfy enum value set: [ALL, FATAL, ERROR, OFF]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 10,
+      "expect_status": 400
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.swf.service.v2.model#StateMachineDoesNotExist",
+          "message": "State Machine Does Not Exist: 'arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}'"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "states",
+      "operation": "CreateStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.CreateStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "name": "{{flow}}",
+          "definition": "{\"Comment\": \"single pass state that tags its input\", \"StartAt\": \"Stamp\", \"States\": {\"Stamp\": {\"Type\": \"Pass\", \"Result\": {\"stamped\": true}, \"ResultPath\": \"$.stamp\", \"End\": true}}}",
+          "roleArn": "{{exec_role_arn}}",
+          "type": "STANDARD",
+          "loggingConfiguration": {
+            "level": "OFF",
+            "includeExecutionData": false
+          },
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "logging-level-enum"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationDate": "<shaped-not-asserted>",
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationDate": "{{flow_created}}",
+          "definition": "{\"Comment\": \"single pass state that tags its input\", \"StartAt\": \"Stamp\", \"States\": {\"Stamp\": {\"Type\": \"Pass\", \"Result\": {\"stamped\": true}, \"ResultPath\": \"$.stamp\", \"End\": true}}}",
+          "encryptionConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#EncryptionConfiguration",
+            "type": "AWS_OWNED_KEY"
+          },
+          "loggingConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#LoggingConfiguration",
+            "includeExecutionData": false,
+            "level": "OFF"
+          },
+          "name": "{{flow}}",
+          "roleArn": "{{exec_role_arn}}",
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}",
+          "status": "ACTIVE",
+          "tracingConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#TracingConfiguration",
+            "enabled": false
+          },
+          "type": "STANDARD"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "states",
+      "operation": "UpdateStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.UpdateStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}",
+          "loggingConfiguration": {
+            "level": "VERBOSE",
+            "includeExecutionData": true
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Value 'VERBOSE' at 'loggingConfiguration.level' failed to satisfy constraint: Member must satisfy enum value set: [ALL, FATAL, ERROR, OFF]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationDate": "{{flow_created}}",
+          "definition": "{\"Comment\": \"single pass state that tags its input\", \"StartAt\": \"Stamp\", \"States\": {\"Stamp\": {\"Type\": \"Pass\", \"Result\": {\"stamped\": true}, \"ResultPath\": \"$.stamp\", \"End\": true}}}",
+          "encryptionConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#EncryptionConfiguration",
+            "type": "AWS_OWNED_KEY"
+          },
+          "loggingConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#LoggingConfiguration",
+            "includeExecutionData": false,
+            "level": "OFF"
+          },
+          "name": "{{flow}}",
+          "roleArn": "{{exec_role_arn}}",
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}",
+          "status": "ACTIVE",
+          "tracingConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#TracingConfiguration",
+            "enabled": false
+          },
+          "type": "STANDARD"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "states",
+      "operation": "DeleteStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DeleteStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{flow}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "StateMachineDoesNotExist"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{exec_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

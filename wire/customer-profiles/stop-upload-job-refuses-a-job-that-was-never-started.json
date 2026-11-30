@@ -1,0 +1,347 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-stop-upload-job-refuses-a-job-that-was-never-started",
+  "scenario": "stop-upload-job-refuses-a-job-that-was-never-started",
+  "task": "StopUploadJob stops only a running upload job: a job still in CREATED is refused with BadRequestException and stays CREATED, an unknown job id and an unknown domain are each refused with their own not-found answer.",
+  "metadata": {
+    "source": "recorded",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-stop-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_domain",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-nodom-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_job",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-nojob-",
+      "suffix_length": 8
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.JobId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 7,
+          "Tags": {
+            "sim2real": "stop-upload-job"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateUploadJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/upload-jobs",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DisplayName": "loyalty-members.csv",
+          "Fields": {
+            "member_no": {
+              "Source": "member_no",
+              "Target": "_profile.AccountNumber",
+              "ContentType": "STRING"
+            },
+            "given": {
+              "Source": "given",
+              "Target": "_profile.FirstName",
+              "ContentType": "NAME"
+            }
+          },
+          "UniqueKey": "member_no",
+          "DataExpiry": 3
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "grade_body": true,
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.JobId",
+            "policy": "shape:regex:^[a-f0-9]{32}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "StopUploadJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/upload-jobs/{{job_id}}/stop"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Job is not in progress and cannot be stopped"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetUploadJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/upload-jobs/{{job_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompletedAt": null,
+          "CreatedAt": "<shaped-not-asserted>",
+          "DataExpiry": 3,
+          "DisplayName": "loyalty-members.csv",
+          "Fields": {
+            "given": {
+              "ContentType": "NAME",
+              "Source": "given",
+              "Target": "_profile.FirstName"
+            },
+            "member_no": {
+              "ContentType": "STRING",
+              "Source": "member_no",
+              "Target": "_profile.AccountNumber"
+            }
+          },
+          "JobId": "{{job_id}}",
+          "ResultsSummary": {
+            "CreatedRecords": null,
+            "FailedRecords": null,
+            "UpdatedRecords": null
+          },
+          "Status": "CREATED",
+          "StatusReason": null,
+          "UniqueKey": "member_no"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "StopUploadJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/upload-jobs/{{absent_job}}/stop"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Upload Job with Id {{absent_job}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "StopUploadJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{absent_domain}}/upload-jobs/{{job_id}}/stop"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Domain with name {{absent_domain}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

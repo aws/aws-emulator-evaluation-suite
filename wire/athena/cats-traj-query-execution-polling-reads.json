@@ -1,0 +1,890 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-cats-traj-query-execution-polling-reads",
+  "scenario": "cats-traj-query-execution-polling-reads",
+  "task": "The reads an agent's poll loop makes around one DDL execution: SHOW DATABASES LIKE a fresh name returns a header-less empty result, a non-UUID id gets the same QUERY_EXECUTION_NOT_FOUND as an absent one, StopQueryExecution on a finished query is a 200 no-op that leaves it SUCCEEDED, BatchGetQueryExecution splits a real and an absent id, and ListQueryExecutions in the fresh workgroup returns exactly that id.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "athena",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bkt",
+      "kind": "input",
+      "pinned": "sim2real-probe-cats-{{name_token}}"
+    },
+    {
+      "name": "wg",
+      "kind": "input",
+      "pinned": "sim2real-probe-cats-wg-{{name_token}}"
+    },
+    {
+      "name": "db",
+      "kind": "input",
+      "pinned": "sim2real_probe_cats_{{name_token}}"
+    },
+    {
+      "name": "ghost",
+      "kind": "input",
+      "pinned": "00000000-0000-4000-8000-000000000000"
+    },
+    {
+      "name": "q1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.QueryExecutionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.CreateWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{wg}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "SHOW DATABASES LIKE '{{db}}'",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultConfiguration": {
+            "OutputLocation": "s3://{{bkt}}/athena-results/"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutionId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecutionId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecution": {
+            "EngineVersion": {
+              "EffectiveEngineVersion": "Athena engine version 3",
+              "SelectedEngineVersion": "AUTO"
+            },
+            "Query": "SHOW DATABASES LIKE '{{db}}'",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q1}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+            },
+            "ResultReuseConfiguration": {
+              "ResultReuseByAgeConfiguration": {
+                "Enabled": false
+              }
+            },
+            "StatementType": "UTILITY",
+            "Statistics": {
+              "DataScannedInBytes": 0,
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "QueryQueueTimeInMillis": "<shaped-not-asserted>",
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              },
+              "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+              "ServiceProcessingTimeInMillis": "<shaped-not-asserted>",
+              "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+            },
+            "Status": {
+              "CompletionDateTime": 1791536436.729,
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": 1791536436.473
+            },
+            "SubstatementType": "SHOW_DATABASES",
+            "WorkGroup": "{{wg}}"
+          },
+          "QueryExecutionDetail": {
+            "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt",
+            "Query": "SHOW DATABASES LIKE '{{db}}'",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q1}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+            },
+            "Stats": {
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "ProcessedBytes": 0,
+              "ProcessedInputBytes": 0,
+              "ProcessedInputRows": 0,
+              "ProcessedRows": 0,
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              }
+            },
+            "Status": {
+              "CompletionDateTime": 1791536436.729,
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": 1791536436.473
+            },
+            "WorkGroup": "{{wg}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecution.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Stats.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.QueryExecution.Status.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryResults",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Output": "",
+          "ResultSet": {
+            "ColumnInfos": [
+              {
+                "CaseSensitive": false,
+                "CatalogName": "hive",
+                "Label": "database_name",
+                "Name": "database_name",
+                "Nullable": "UNKNOWN",
+                "Precision": 0,
+                "Scale": 0,
+                "SchemaName": "",
+                "TableName": "",
+                "Type": "string"
+              }
+            ],
+            "ResultRows": [],
+            "ResultSetMetadata": {
+              "ColumnInfo": [
+                {
+                  "CaseSensitive": false,
+                  "CatalogName": "hive",
+                  "Label": "database_name",
+                  "Name": "database_name",
+                  "Nullable": "UNKNOWN",
+                  "Precision": 0,
+                  "Scale": 0,
+                  "SchemaName": "",
+                  "TableName": "",
+                  "Type": "string"
+                }
+              ]
+            },
+            "Rows": []
+          },
+          "UpdateCount": 0
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "not-a-query-id"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "QUERY_EXECUTION_NOT_FOUND",
+          "ErrorCode": "QUERY_EXECUTION_NOT_FOUND",
+          "Message": "QueryExecution not-a-query-id was not found"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StopQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StopQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecution": {
+            "EngineVersion": {
+              "EffectiveEngineVersion": "Athena engine version 3",
+              "SelectedEngineVersion": "AUTO"
+            },
+            "Query": "SHOW DATABASES LIKE '{{db}}'",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q1}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+            },
+            "ResultReuseConfiguration": {
+              "ResultReuseByAgeConfiguration": {
+                "Enabled": false
+              }
+            },
+            "StatementType": "UTILITY",
+            "Statistics": {
+              "DataScannedInBytes": 0,
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "QueryQueueTimeInMillis": "<shaped-not-asserted>",
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              },
+              "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+              "ServiceProcessingTimeInMillis": "<shaped-not-asserted>",
+              "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+            },
+            "Status": {
+              "CompletionDateTime": 1791536436.729,
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": 1791536436.473
+            },
+            "SubstatementType": "SHOW_DATABASES",
+            "WorkGroup": "{{wg}}"
+          },
+          "QueryExecutionDetail": {
+            "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt",
+            "Query": "SHOW DATABASES LIKE '{{db}}'",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q1}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+            },
+            "Stats": {
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "ProcessedBytes": 0,
+              "ProcessedInputBytes": 0,
+              "ProcessedInputRows": 0,
+              "ProcessedRows": 0,
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              }
+            },
+            "Status": {
+              "CompletionDateTime": 1791536436.729,
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": 1791536436.473
+            },
+            "WorkGroup": "{{wg}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecution.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Stats.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.QueryExecution.Status.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "athena",
+      "operation": "BatchGetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.BatchGetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionIds": [
+            "{{q1}}",
+            "{{ghost}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutions": [
+            {
+              "EngineVersion": {
+                "EffectiveEngineVersion": "Athena engine version 3",
+                "SelectedEngineVersion": "AUTO"
+              },
+              "Query": "SHOW DATABASES LIKE '{{db}}'",
+              "QueryExecutionContext": {},
+              "QueryExecutionId": "{{q1}}",
+              "ResultConfiguration": {
+                "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+              },
+              "ResultReuseConfiguration": {
+                "ResultReuseByAgeConfiguration": {
+                  "Enabled": false
+                }
+              },
+              "StatementType": "UTILITY",
+              "Statistics": {
+                "DataScannedInBytes": 0,
+                "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+                "QueryQueueTimeInMillis": "<shaped-not-asserted>",
+                "ResultReuseInformation": {
+                  "ReusedPreviousResult": false
+                },
+                "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+                "ServiceProcessingTimeInMillis": "<shaped-not-asserted>",
+                "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+              },
+              "Status": {
+                "CompletionDateTime": 1791536436.729,
+                "State": "SUCCEEDED",
+                "SubmissionDateTime": 1791536436.473
+              },
+              "SubstatementType": "SHOW_DATABASES",
+              "WorkGroup": "{{wg}}"
+            }
+          ],
+          "UnprocessedQueryExecutionIds": [
+            {
+              "ErrorCode": "QUERY_EXECUTION_NOT_FOUND",
+              "ErrorMessage": "QueryExecution {{ghost}} was not found",
+              "QueryExecutionId": "{{ghost}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecutions[0].Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutions[0].Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutions[0].Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutions[0].Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutions[0].Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutions[0].Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutions[0].Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListQueryExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListQueryExecutions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutionIds": [
+            "{{q1}}"
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bkt}}?delete",
+        "headers": {},
+        "body": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Quiet>true</Quiet><Object><Key>athena-results/{{q1}}.txt</Key></Object><Object><Key>athena-results/{{q1}}.txt.metadata</Key></Object><Object><Key>athena-results/{{q1}}.csv</Key></Object><Object><Key>athena-results/{{q1}}.csv.metadata</Key></Object></Delete>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c3",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

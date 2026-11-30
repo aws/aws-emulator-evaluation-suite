@@ -1,0 +1,710 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "sim2real carve of the troubleshooting-multiservice ecs stack: an isolated VPC (no IGW, no NAT, no endpoint), a Fargate cluster with a rolling (ECS) and a blue-green (CODE_DEPLOY) service at desiredCount 0 behind an internal ALB. Two zones; the CDK log-retention custom resource is replaced by plain 7-day log groups.",
+ "Parameters": {
+  "ClusterName": {
+   "Type": "String"
+  },
+  "LoadBalancerName": {
+   "Type": "String"
+  },
+  "RollingTargetGroupName": {
+   "Type": "String"
+  },
+  "BlueGreenTargetGroupName": {
+   "Type": "String"
+  }
+ },
+ "Resources": {
+  "Vpc": {
+   "Type": "AWS::EC2::VPC",
+   "Properties": {
+    "CidrBlock": "10.0.0.0/16",
+    "EnableDnsHostnames": true,
+    "EnableDnsSupport": true,
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     },
+     {
+      "Key": "Name",
+      "Value": {
+       "Ref": "AWS::StackName"
+      }
+     }
+    ]
+   }
+  },
+  "SubnetA": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.0.0.0/24",
+    "AvailabilityZone": {
+     "Fn::Select": [
+      0,
+      {
+       "Fn::GetAZs": ""
+      }
+     ]
+    },
+    "MapPublicIpOnLaunch": false,
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "SubnetB": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.0.1.0/24",
+    "AvailabilityZone": {
+     "Fn::Select": [
+      1,
+      {
+       "Fn::GetAZs": ""
+      }
+     ]
+    },
+    "MapPublicIpOnLaunch": false,
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "EcsServiceSecurityGroup": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "GroupDescription": "Security group for ECS services",
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "SecurityGroupIngress": [
+     {
+      "CidrIp": {
+       "Fn::GetAtt": [
+        "Vpc",
+        "CidrBlock"
+       ]
+      },
+      "Description": "Allow HTTP traffic from the VPC",
+      "FromPort": 80,
+      "IpProtocol": "tcp",
+      "ToPort": 80
+     }
+    ],
+    "SecurityGroupEgress": [
+     {
+      "CidrIp": "0.0.0.0/0",
+      "Description": "Allow all outbound traffic by default",
+      "IpProtocol": "-1"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "AlbSecurityGroup": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "GroupDescription": "Security group for Application Load Balancer",
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "SecurityGroupIngress": [
+     {
+      "CidrIp": {
+       "Fn::GetAtt": [
+        "Vpc",
+        "CidrBlock"
+       ]
+      },
+      "Description": "Allow HTTP traffic from the VPC",
+      "FromPort": 80,
+      "IpProtocol": "tcp",
+      "ToPort": 80
+     }
+    ],
+    "SecurityGroupEgress": [
+     {
+      "CidrIp": "0.0.0.0/0",
+      "Description": "Allow all outbound traffic by default",
+      "IpProtocol": "-1"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "Cluster": {
+   "Type": "AWS::ECS::Cluster",
+   "Properties": {
+    "ClusterName": {
+     "Ref": "ClusterName"
+    },
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "ClusterCapacityProviders": {
+   "Type": "AWS::ECS::ClusterCapacityProviderAssociations",
+   "Properties": {
+    "Cluster": {
+     "Ref": "Cluster"
+    },
+    "CapacityProviders": [
+     "FARGATE",
+     "FARGATE_SPOT"
+    ],
+    "DefaultCapacityProviderStrategy": []
+   }
+  },
+  "TaskExecutionRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Action": "sts:AssumeRole",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       }
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "TaskRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Action": "sts:AssumeRole",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       }
+      }
+     ]
+    },
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "RollingLogGroup": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "RetentionInDays": 7
+   }
+  },
+  "BlueGreenLogGroup": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "RetentionInDays": 7
+   }
+  },
+  "RollingTaskDefinition": {
+   "Type": "AWS::ECS::TaskDefinition",
+   "Properties": {
+    "Family": {
+     "Fn::Sub": "${ClusterName}-rolling"
+    },
+    "Cpu": "256",
+    "Memory": "512",
+    "NetworkMode": "awsvpc",
+    "RequiresCompatibilities": [
+     "FARGATE"
+    ],
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "TaskExecutionRole",
+      "Arn"
+     ]
+    },
+    "TaskRoleArn": {
+     "Fn::GetAtt": [
+      "TaskRole",
+      "Arn"
+     ]
+    },
+    "ContainerDefinitions": [
+     {
+      "Name": "app",
+      "Image": "public.ecr.aws/docker/library/nginx:1.30",
+      "Essential": true,
+      "PortMappings": [
+       {
+        "ContainerPort": 80,
+        "Protocol": "tcp"
+       }
+      ],
+      "LogConfiguration": {
+       "LogDriver": "awslogs",
+       "Options": {
+        "awslogs-group": {
+         "Ref": "RollingLogGroup"
+        },
+        "awslogs-stream-prefix": "rolling-service",
+        "awslogs-region": {
+         "Ref": "AWS::Region"
+        }
+       }
+      }
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "BlueGreenTaskDefinition": {
+   "Type": "AWS::ECS::TaskDefinition",
+   "Properties": {
+    "Family": {
+     "Fn::Sub": "${ClusterName}-bluegreen"
+    },
+    "Cpu": "256",
+    "Memory": "512",
+    "NetworkMode": "awsvpc",
+    "RequiresCompatibilities": [
+     "FARGATE"
+    ],
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "TaskExecutionRole",
+      "Arn"
+     ]
+    },
+    "TaskRoleArn": {
+     "Fn::GetAtt": [
+      "TaskRole",
+      "Arn"
+     ]
+    },
+    "ContainerDefinitions": [
+     {
+      "Name": "app",
+      "Image": "public.ecr.aws/docker/library/nginx:1.30",
+      "Essential": true,
+      "PortMappings": [
+       {
+        "ContainerPort": 80,
+        "Protocol": "tcp"
+       }
+      ],
+      "LogConfiguration": {
+       "LogDriver": "awslogs",
+       "Options": {
+        "awslogs-group": {
+         "Ref": "BlueGreenLogGroup"
+        },
+        "awslogs-stream-prefix": "blue-green-service",
+        "awslogs-region": {
+         "Ref": "AWS::Region"
+        }
+       }
+      }
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "LoadBalancer": {
+   "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+   "Properties": {
+    "Name": {
+     "Ref": "LoadBalancerName"
+    },
+    "Scheme": "internal",
+    "Type": "application",
+    "SecurityGroups": [
+     {
+      "Fn::GetAtt": [
+       "AlbSecurityGroup",
+       "GroupId"
+      ]
+     }
+    ],
+    "Subnets": [
+     {
+      "Ref": "SubnetA"
+     },
+     {
+      "Ref": "SubnetB"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "RollingTargetGroup": {
+   "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+   "Properties": {
+    "Name": {
+     "Ref": "RollingTargetGroupName"
+    },
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "Port": 80,
+    "Protocol": "HTTP",
+    "TargetType": "ip",
+    "HealthCheckEnabled": true,
+    "HealthCheckPath": "/",
+    "HealthCheckProtocol": "HTTP",
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "BlueGreenTargetGroup": {
+   "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+   "Properties": {
+    "Name": {
+     "Ref": "BlueGreenTargetGroupName"
+    },
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "Port": 80,
+    "Protocol": "HTTP",
+    "TargetType": "ip",
+    "HealthCheckEnabled": true,
+    "HealthCheckPath": "/",
+    "HealthCheckProtocol": "HTTP",
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "RollingListener": {
+   "Type": "AWS::ElasticLoadBalancingV2::Listener",
+   "Properties": {
+    "LoadBalancerArn": {
+     "Ref": "LoadBalancer"
+    },
+    "Port": 80,
+    "Protocol": "HTTP",
+    "DefaultActions": [
+     {
+      "Type": "forward",
+      "TargetGroupArn": {
+       "Ref": "RollingTargetGroup"
+      }
+     }
+    ]
+   }
+  },
+  "BlueGreenListener": {
+   "Type": "AWS::ElasticLoadBalancingV2::Listener",
+   "Properties": {
+    "LoadBalancerArn": {
+     "Ref": "LoadBalancer"
+    },
+    "Port": 8080,
+    "Protocol": "HTTP",
+    "DefaultActions": [
+     {
+      "Type": "forward",
+      "TargetGroupArn": {
+       "Ref": "BlueGreenTargetGroup"
+      }
+     }
+    ]
+   }
+  },
+  "RollingService": {
+   "Type": "AWS::ECS::Service",
+   "DependsOn": [
+    "RollingListener"
+   ],
+   "Properties": {
+    "ServiceName": {
+     "Fn::Sub": "${ClusterName}-rolling"
+    },
+    "Cluster": {
+     "Ref": "Cluster"
+    },
+    "TaskDefinition": {
+     "Ref": "RollingTaskDefinition"
+    },
+    "DesiredCount": 0,
+    "LaunchType": "FARGATE",
+    "PlatformVersion": "LATEST",
+    "DeploymentController": {
+     "Type": "ECS"
+    },
+    "DeploymentConfiguration": {
+     "MaximumPercent": 200,
+     "MinimumHealthyPercent": 100,
+     "DeploymentCircuitBreaker": {
+      "Enable": false,
+      "Rollback": false
+     }
+    },
+    "EnableExecuteCommand": true,
+    "HealthCheckGracePeriodSeconds": 0,
+    "EnableECSManagedTags": false,
+    "NetworkConfiguration": {
+     "AwsvpcConfiguration": {
+      "AssignPublicIp": "DISABLED",
+      "SecurityGroups": [
+       {
+        "Fn::GetAtt": [
+         "EcsServiceSecurityGroup",
+         "GroupId"
+        ]
+       }
+      ],
+      "Subnets": [
+       {
+        "Ref": "SubnetA"
+       },
+       {
+        "Ref": "SubnetB"
+       }
+      ]
+     }
+    },
+    "LoadBalancers": [
+     {
+      "ContainerName": "app",
+      "ContainerPort": 80,
+      "TargetGroupArn": {
+       "Ref": "RollingTargetGroup"
+      }
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  },
+  "BlueGreenService": {
+   "Type": "AWS::ECS::Service",
+   "DependsOn": [
+    "BlueGreenListener"
+   ],
+   "Properties": {
+    "ServiceName": {
+     "Fn::Sub": "${ClusterName}-bluegreen"
+    },
+    "Cluster": {
+     "Ref": "Cluster"
+    },
+    "TaskDefinition": {
+     "Ref": "BlueGreenTaskDefinition"
+    },
+    "DesiredCount": 0,
+    "LaunchType": "FARGATE",
+    "PlatformVersion": "1.4.0",
+    "DeploymentController": {
+     "Type": "CODE_DEPLOY"
+    },
+    "DeploymentConfiguration": {
+     "MaximumPercent": 200,
+     "MinimumHealthyPercent": 100
+    },
+    "EnableExecuteCommand": true,
+    "HealthCheckGracePeriodSeconds": 0,
+    "EnableECSManagedTags": false,
+    "NetworkConfiguration": {
+     "AwsvpcConfiguration": {
+      "AssignPublicIp": "DISABLED",
+      "SecurityGroups": [
+       {
+        "Fn::GetAtt": [
+         "EcsServiceSecurityGroup",
+         "GroupId"
+        ]
+       }
+      ],
+      "Subnets": [
+       {
+        "Ref": "SubnetA"
+       },
+       {
+        "Ref": "SubnetB"
+       }
+      ]
+     }
+    },
+    "LoadBalancers": [
+     {
+      "ContainerName": "app",
+      "ContainerPort": 80,
+      "TargetGroupArn": {
+       "Ref": "BlueGreenTargetGroup"
+      }
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "ecsnt"
+     }
+    ]
+   }
+  }
+ },
+ "Outputs": {
+  "ClusterName": {
+   "Value": {
+    "Ref": "Cluster"
+   }
+  },
+  "ClusterArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "Cluster",
+     "Arn"
+    ]
+   }
+  },
+  "RollingServiceName": {
+   "Value": {
+    "Fn::GetAtt": [
+     "RollingService",
+     "Name"
+    ]
+   }
+  },
+  "BlueGreenServiceName": {
+   "Value": {
+    "Fn::GetAtt": [
+     "BlueGreenService",
+     "Name"
+    ]
+   }
+  },
+  "RollingTargetGroupArn": {
+   "Value": {
+    "Ref": "RollingTargetGroup"
+   }
+  },
+  "BlueGreenTargetGroupArn": {
+   "Value": {
+    "Ref": "BlueGreenTargetGroup"
+   }
+  },
+  "VpcId": {
+   "Value": {
+    "Ref": "Vpc"
+   }
+  },
+  "SubnetIds": {
+   "Value": {
+    "Fn::Join": [
+     ",",
+     [
+      {
+       "Ref": "SubnetA"
+      },
+      {
+       "Ref": "SubnetB"
+      }
+     ]
+    ]
+   }
+  },
+  "SecurityGroupId": {
+   "Value": {
+    "Fn::GetAtt": [
+     "EcsServiceSecurityGroup",
+     "GroupId"
+    ]
+   }
+  },
+  "AlbArn": {
+   "Value": {
+    "Ref": "LoadBalancer"
+   }
+  },
+  "RollingLogGroup": {
+   "Value": {
+    "Ref": "RollingLogGroup"
+   }
+  },
+  "BlueGreenLogGroup": {
+   "Value": {
+    "Ref": "BlueGreenLogGroup"
+   }
+  },
+  "RollingTaskDefinition": {
+   "Value": {
+    "Ref": "RollingTaskDefinition"
+   }
+  },
+  "BlueGreenTaskDefinition": {
+   "Value": {
+    "Ref": "BlueGreenTaskDefinition"
+   }
+  }
+ }
+}

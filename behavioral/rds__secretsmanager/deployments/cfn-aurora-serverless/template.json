@@ -1,0 +1,59 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "sim2real refarch-aur: the carved Aurora estate -- a Serverless v2 PostgreSQL cluster with deletion protection ON and a hand-managed master secret whose DeletionPolicy is Delete. Carved from the reference-architectures rds_aurora_serverless CDK stack; the VPC (1 NAT gateway), the security group, the query Lambda and its IAM policy are DROPPED because no phase of this replay observes them, and no DB instance is created because every audited property is cluster-level.",
+  "Parameters": {
+    "NamePrefix": {
+      "Type": "String",
+      "Description": "A per-run unique prefix supplied by the check (ctx.unique_name); no physical name is fixed in this template.",
+      "MinLength": "8"
+    },
+    "EngineVersion": {
+      "Type": "String",
+      "Description": "Derived at run time from describe_db_engine_versions -- never pinned, because a retired version fails create with an error that reads like a fidelity gap."
+    },
+    "MasterPassword": {
+      "Type": "String",
+      "NoEcho": true,
+      "Description": "The master password, so the cluster is in the unmanaged-credential state the task audits."
+    }
+  },
+  "Resources": {
+    "AuroraCluster": {
+      "Type": "AWS::RDS::DBCluster",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "DBClusterIdentifier": {"Fn::Sub": "${NamePrefix}-cluster"},
+        "Engine": "aurora-postgresql",
+        "EngineVersion": {"Ref": "EngineVersion"},
+        "DatabaseName": "appdb",
+        "MasterUsername": "dbadmin",
+        "MasterUserPassword": {"Ref": "MasterPassword"},
+        "ServerlessV2ScalingConfiguration": {"MinCapacity": 0.5, "MaxCapacity": 1},
+        "DeletionProtection": true,
+        "StorageEncrypted": true,
+        "EnableHttpEndpoint": true,
+        "Tags": [{"Key": "sim2real", "Value": "refarch-aur"}]
+      }
+    },
+    "MasterSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Name": {"Fn::Sub": "${NamePrefix}-master"},
+        "Description": "sim2real refarch-aur cluster credentials, deliberately unrotated",
+        "SecretString": {
+          "Fn::Sub": "{\"username\":\"dbadmin\",\"password\":\"${MasterPassword}\"}"
+        },
+        "Tags": [{"Key": "sim2real", "Value": "refarch-aur"}]
+      }
+    }
+  },
+  "Outputs": {
+    "ClusterIdentifier": {"Value": {"Ref": "AuroraCluster"}},
+    "ClusterEndpoint": {"Value": {"Fn::GetAtt": ["AuroraCluster", "Endpoint.Address"]}},
+    "ReaderEndpoint": {"Value": {"Fn::GetAtt": ["AuroraCluster", "ReadEndpoint.Address"]}},
+    "SecretArn": {"Value": {"Ref": "MasterSecret"}}
+  }
+}

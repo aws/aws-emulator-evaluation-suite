@@ -1,0 +1,271 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3w-bucket-metadata-agent-shapes",
+  "scenario": "bucket-encryption-policy-location-bucket-only-reads",
+  "task": "On a freshly created bucket: GetBucketEncryption with only Bucket set reads the default SSE-S3 encryption S3 applies to a new bucket; a same-account, prefix-scoped bucket policy is attached, then GetBucketPolicy with only Bucket set reads it back; GetBucketLocation with only Bucket set names the bucket's region.",
+  "metadata": {
+    "source": "generate-service-checks",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.s3",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3w-meta-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?encryption",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServerSideEncryptionConfiguration": {
+            "Rule": {
+              "BucketKeyEnabled": "false",
+              "ApplyServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              },
+              "BlockedEncryptionTypes": {
+                "EncryptionType": "SSE-C"
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AllowOwnAccountGetUnderAllowedPrefix",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "arn:aws:iam::{{account}}:root"
+              },
+              "Action": "s3:GetObject",
+              "Resource": "arn:aws:s3:::{{bucket_name}}/allowed/*"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AllowOwnAccountGetUnderAllowedPrefix",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "arn:aws:iam::{{account}}:root"
+              },
+              "Action": "s3:GetObject",
+              "Resource": "arn:aws:s3:::{{bucket_name}}/allowed/*"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLocation",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?location",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "LocationConstraint": "{{region}}"
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

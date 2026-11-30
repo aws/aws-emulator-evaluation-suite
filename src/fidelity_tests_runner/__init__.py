@@ -1,9 +1,9 @@
-"""Run a fidelity test file against an AWS emulator."""
+"""Run fidelity tests and wire fidelity tests against an AWS emulator."""
 
 from importlib.metadata import PackageNotFoundError, version
 
-from fidelity_tests_runner.context import Context
-from fidelity_tests_runner.harness import (
+from fidelity_tests_runner.behavioral.context import Context
+from fidelity_tests_runner.behavioral.harness import (
     EXIT_CLEANUP,
     EXIT_ERROR,
     EXIT_FAILED,
@@ -18,7 +18,7 @@ from fidelity_tests_runner.harness import (
     require_tools,
     tags,
 )
-from fidelity_tests_runner.run import load_check, run_check, run_file
+from fidelity_tests_runner.behavioral.run import load_check, run_check, run_file
 
 try:
     __version__ = version("fidelity-tests-runner")
@@ -31,7 +31,7 @@ def main(run, *, argv: list[str] | None = None) -> None:
 
     Never returns.
     """
-    from fidelity_tests_runner.cli import check_main  # noqa: PLC0415 - the CLI imports this package
+    from fidelity_tests_runner.check import check_main  # noqa: PLC0415 - it imports this package
 
     check_main(run, argv=argv)
 

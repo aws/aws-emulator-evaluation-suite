@@ -8,7 +8,13 @@ import time
 
 import pytest
 
-from fidelity_tests_runner import EXIT_CLEANUP, EXIT_ERROR, EXIT_FAILED, EXIT_PASS, credentials
+from fidelity_tests_runner import (
+    EXIT_CLEANUP,
+    EXIT_ERROR,
+    EXIT_FAILED,
+    EXIT_PASS,
+    minted_credentials,
+)
 from fidelity_tests_runner.cli import main
 
 #: Nothing listens here; the checks below never call the emulator unless they say so.
@@ -18,7 +24,7 @@ PORT = 9
 
 @pytest.fixture(autouse=True)
 def _fresh_key_home(monkeypatch, tmp_path):
-    monkeypatch.setattr(credentials, "key_home", None)
+    monkeypatch.setattr(minted_credentials, "key_home", None)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 

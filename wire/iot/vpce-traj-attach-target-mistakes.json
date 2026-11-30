@@ -1,0 +1,826 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "iot-vpce-traj-attach-target-mistakes",
+  "scenario": "vpce-traj-attach-target-mistakes",
+  "task": "An agent attaching the restriction to the thing is refused when it names the thing as the policy target (InvalidRequestException 'Invalid Target: <thing arn>' for the ARN, bare 'Invalid Target' for the name), an absent certificate (404 'The certificate given in the principal does not exist.') or an absent policy (404 'Policy not found'), and when it attaches the certificate id or the policy ARN as the thing principal; the certificate route then succeeds, AttachThingPrincipal is idempotent, and the thing -> principal -> policy chain resolves through ListThingPrincipals and ListAttachedPolicies. An agent that then asks GetEffectivePolicies for the thing's policies by name alone, omitting the principal it just resolved, is refused too (InvalidRequestException 'Both principal and CognitoIdentityPoolId can not be null.') — thingName narrows the lookup but never substitutes for a principal.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "iot",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "thing",
+      "kind": "input",
+      "pinned": "sim2real-probe-iotvpce-thing-462d7569"
+    },
+    {
+      "name": "policy",
+      "kind": "input",
+      "pinned": "sim2real-probe-iotvpce-pol-462d7569"
+    },
+    {
+      "name": "cert_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.certificateArn"
+      }
+    },
+    {
+      "name": "cert_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.certificateId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iot",
+      "operation": "CreateThing",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/things/{{thing}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iot",
+      "operation": "CreatePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/policies/{{policy}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "policyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"AllowDataPlaneViaVPCE\", \"Effect\": \"Allow\", \"Action\": [\"iot:Connect\", \"iot:Publish\", \"iot:Subscribe\", \"iot:Receive\"], \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"aws:SourceVpce\": \"vpce-0a1b2c3d4e5f60718\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iot",
+      "operation": "CreateKeysAndCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/keys-and-certificate?setAsActive=true",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/target-policies/{{policy}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "target": "arn:aws:iot:{{region}}:{{account}}:thing/{{thing}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Invalid Target: arn:aws:iot:{{region}}:{{account}}:thing/{{thing}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/target-policies/{{policy}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "target": "{{thing}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Invalid Target"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/target-policies/{{policy}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "target": "arn:aws:iot:{{region}}:{{account}}:cert/0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The certificate given in the principal does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/target-policies/{{policy}}-absent",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "target": "{{cert_arn}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Policy not found"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachThingPrincipal",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/things/{{thing}}/principals",
+        "headers": {
+          "x-amzn-principal": "{{cert_id}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Invalid principal type: {{cert_id}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachThingPrincipal",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/things/{{thing}}/principals",
+        "headers": {
+          "x-amzn-principal": "arn:aws:iot:{{region}}:{{account}}:policy/{{policy}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Can't attach the principal arn:aws:iot:{{region}}:{{account}}:policy/{{policy}} to thing {{thing}} because the principal does not exist in your account"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/target-policies/{{policy}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "target": "{{cert_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachThingPrincipal",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/things/{{thing}}/principals",
+        "headers": {
+          "x-amzn-principal": "{{cert_arn}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "iot",
+      "operation": "AttachThingPrincipal",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/things/{{thing}}/principals",
+        "headers": {
+          "x-amzn-principal": "{{cert_arn}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "iot",
+      "operation": "ListThingPrincipals",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/things/{{thing}}/principals",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "principals": [
+            "{{cert_arn}}"
+          ],
+          "principalsWithExclusiveAttachment": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "iot",
+      "operation": "ListAttachedPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/attached-policies/arn%3Aaws%3Aiot%3A{{region}}%3A{{account}}%3Acert%2F{{cert_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextMarker": null,
+          "policies": [
+            {
+              "policyArn": "arn:aws:iot:{{region}}:{{account}}:policy/{{policy}}",
+              "policyName": "{{policy}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "iot",
+      "operation": "GetEffectivePolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/effective-policies?thingName={{thing}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Both principal and CognitoIdentityPoolId can not be null."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iot",
+      "operation": "DetachPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/target-policies/{{policy}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "target": "{{cert_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iot",
+      "operation": "DetachThingPrincipal",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/things/{{thing}}/principals",
+        "headers": {
+          "x-amzn-principal": "{{cert_arn}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "iot",
+      "operation": "UpdateCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/certificates/{{cert_id}}?newStatus=INACTIVE",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "iot",
+      "operation": "DeleteCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/certificates/{{cert_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "iot",
+      "operation": "DeletePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/policies/{{policy}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "iot",
+      "operation": "DeleteThing",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/things/{{thing}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

@@ -509,7 +509,7 @@ def run(ctx) -> None:
                           error_code="AccessDenied",
                           error_message=_denied_message("s3:PutObject", keys["denied_put"]))
 
-    # The denied records name the ROLE as the caller; the others name the leased principal.
+    # The denied records name the ROLE as the caller; the others name the caller.
     for label in ("get-denied", "put-denied"):
         ident = found[label][0].get("userIdentity") or {}
         issuer = ((ident.get("sessionContext") or {}).get("sessionIssuer") or {}).get("arn")

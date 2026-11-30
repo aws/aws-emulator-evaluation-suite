@@ -1,0 +1,536 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-range-header-outside-object-reads",
+  "scenario": "range-header-outside-object-reads",
+  "task": "A Range header binds only object reads: PutObject and PutObjectTagging ignore it and store the whole body, HeadObject answers 206 with the range's Content-Range, a multi-range GetObject answers the whole object with 200, and GetObjectAttributes refuses it as InvalidArgument naming partNumber while answering the same request without it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/source.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "0123456789"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "poTHxg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/written.txt",
+        "headers": {
+          "Range": "bytes=0-3",
+          "Content-Type": "text/plain"
+        },
+        "body": "abcdefghij"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "OYFwOg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/written.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "abcdefghij",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "OYFwOg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "text/plain",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}/source.txt",
+        "headers": {
+          "Range": "bytes=0-3"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 206,
+        "body": {},
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-range": "bytes 0-3/10",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "text/plain"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^4$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 206
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/source.txt",
+        "headers": {
+          "Range": "bytes=0-1,4-5"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "0123456789",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "poTHxg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "text/plain",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^10$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/source.txt?attributes",
+        "headers": {
+          "Range": "bytes=0-3",
+          "x-amz-object-attributes": "ObjectSize"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "This operation does not accept partNumber",
+            "ArgumentName": "partNumber",
+            "ArgumentValue": "partNumber",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/source.txt?attributes",
+        "headers": {
+          "x-amz-object-attributes": "ObjectSize"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetObjectAttributesResponse": {
+            "ObjectSize": "10"
+          }
+        },
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObjectTagging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/source.txt?tagging",
+        "headers": {
+          "Range": "bytes=0-3",
+          "Content-Type": "application/xml"
+        },
+        "body": "<Tagging xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><TagSet><Tag><Key>stage</Key><Value>draft</Value></Tag></TagSet></Tagging>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectTagging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/source.txt?tagging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Tagging": {
+            "TagSet": {
+              "Tag": {
+                "Key": "stage",
+                "Value": "draft"
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/written.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/source.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

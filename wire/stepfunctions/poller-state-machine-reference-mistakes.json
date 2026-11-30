@@ -1,0 +1,539 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sfn-poller-state-machine-reference-mistakes",
+  "scenario": "poller-state-machine-reference-mistakes",
+  "task": "On a freshly created job poller machine, DescribeStateMachine with the bare name is InvalidArn 'Invalid ARN prefix', the ARN returns the definition with TimeoutSeconds 300 and the Wait->Choice back edge intact, ListExecutions is present-and-empty with and without an upper-case statusFilter while a lower-case one is a ValidationException naming the enum, and DescribeExecution and GetExecutionHistory given the state machine ARN are InvalidArn 'Resource type not valid in this context: stateMachine'.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sfn",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "sm",
+      "kind": "input",
+      "pinned": "sim2real-probe-poller-sm-f8c5490d"
+    },
+    {
+      "name": "role_name",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.RoleName"
+      }
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "sim2real-probe-sfn-exec-{{$generated_uuid}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"states.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real-probe sfn wire fixture execution role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "GetRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "delay_before": 15.0
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "states",
+      "operation": "CreateStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.CreateStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "name": "{{sm}}",
+          "definition": "{\"StartAt\":\"SubmitJob\",\"TimeoutSeconds\":300,\"States\":{\"SubmitJob\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"OutputPath\":\"$.Payload\",\"Parameters\":{\"FunctionName\":\"arn:aws:lambda:{{region}}:{{account}}:function:sim2real-probe-poller-submit\",\"Payload.$\":\"$\"},\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\",\"Lambda.TooManyRequestsException\"],\"IntervalSeconds\":2,\"MaxAttempts\":3,\"BackoffRate\":2}],\"Next\":\"Wait30Seconds\"},\"Wait30Seconds\":{\"Type\":\"Wait\",\"Seconds\":30,\"Next\":\"CheckStatus\"},\"CheckStatus\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"OutputPath\":\"$.Payload\",\"Parameters\":{\"FunctionName\":\"arn:aws:lambda:{{region}}:{{account}}:function:sim2real-probe-poller-check\",\"Payload.$\":\"$\"},\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\",\"Lambda.TooManyRequestsException\"],\"IntervalSeconds\":2,\"MaxAttempts\":3,\"BackoffRate\":2}],\"Next\":\"JobComplete\"},\"JobComplete\":{\"Type\":\"Choice\",\"Choices\":[{\"Variable\":\"$.status\",\"StringEquals\":\"FAILED\",\"Next\":\"JobFailed\"},{\"Variable\":\"$.status\",\"StringEquals\":\"SUCCEEDED\",\"Next\":\"GetFinalJobStatus\"}],\"Default\":\"Wait30Seconds\"},\"JobFailed\":{\"Type\":\"Fail\",\"Error\":\"DescribeJob returned FAILED\",\"Cause\":\"AWS Batch Job Failed\"},\"GetFinalJobStatus\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"OutputPath\":\"$.Payload\",\"Parameters\":{\"FunctionName\":\"arn:aws:lambda:{{region}}:{{account}}:function:sim2real-probe-poller-check\",\"Payload.$\":\"$\"},\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\",\"Lambda.TooManyRequestsException\"],\"IntervalSeconds\":2,\"MaxAttempts\":3,\"BackoffRate\":2}],\"End\":true}}}",
+          "type": "STANDARD",
+          "roleArn": "{{role_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "{{sm}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.swf.service.v2.model#InvalidArn",
+          "message": "Invalid Arn: 'Invalid ARN prefix: {{sm}}'"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationDate": 1791545474.809,
+          "definition": "{\"StartAt\":\"SubmitJob\",\"TimeoutSeconds\":300,\"States\":{\"SubmitJob\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"OutputPath\":\"$.Payload\",\"Parameters\":{\"FunctionName\":\"arn:aws:lambda:{{region}}:{{account}}:function:sim2real-probe-poller-submit\",\"Payload.$\":\"$\"},\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\",\"Lambda.TooManyRequestsException\"],\"IntervalSeconds\":2,\"MaxAttempts\":3,\"BackoffRate\":2}],\"Next\":\"Wait30Seconds\"},\"Wait30Seconds\":{\"Type\":\"Wait\",\"Seconds\":30,\"Next\":\"CheckStatus\"},\"CheckStatus\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"OutputPath\":\"$.Payload\",\"Parameters\":{\"FunctionName\":\"arn:aws:lambda:{{region}}:{{account}}:function:sim2real-probe-poller-check\",\"Payload.$\":\"$\"},\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\",\"Lambda.TooManyRequestsException\"],\"IntervalSeconds\":2,\"MaxAttempts\":3,\"BackoffRate\":2}],\"Next\":\"JobComplete\"},\"JobComplete\":{\"Type\":\"Choice\",\"Choices\":[{\"Variable\":\"$.status\",\"StringEquals\":\"FAILED\",\"Next\":\"JobFailed\"},{\"Variable\":\"$.status\",\"StringEquals\":\"SUCCEEDED\",\"Next\":\"GetFinalJobStatus\"}],\"Default\":\"Wait30Seconds\"},\"JobFailed\":{\"Type\":\"Fail\",\"Error\":\"DescribeJob returned FAILED\",\"Cause\":\"AWS Batch Job Failed\"},\"GetFinalJobStatus\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"OutputPath\":\"$.Payload\",\"Parameters\":{\"FunctionName\":\"arn:aws:lambda:{{region}}:{{account}}:function:sim2real-probe-poller-check\",\"Payload.$\":\"$\"},\"Retry\":[{\"ErrorEquals\":[\"Lambda.ClientExecutionTimeoutException\",\"Lambda.ServiceException\",\"Lambda.AWSLambdaException\",\"Lambda.SdkClientException\",\"Lambda.TooManyRequestsException\"],\"IntervalSeconds\":2,\"MaxAttempts\":3,\"BackoffRate\":2}],\"End\":true}}}",
+          "encryptionConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#EncryptionConfiguration",
+            "type": "AWS_OWNED_KEY"
+          },
+          "loggingConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#LoggingConfiguration",
+            "includeExecutionData": false,
+            "level": "OFF"
+          },
+          "name": "{{sm}}",
+          "roleArn": "{{role_arn}}",
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}",
+          "status": "ACTIVE",
+          "tracingConfiguration": {
+            "__type": "com.amazonaws.swf.base.model#TracingConfiguration",
+            "enabled": false
+          },
+          "type": "STANDARD"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationDate",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "states",
+      "operation": "ListExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.ListExecutions",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "executions": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "states",
+      "operation": "ListExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.ListExecutions",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}",
+          "statusFilter": "running"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Value 'running' at 'statusFilter' failed to satisfy constraint: Member must satisfy enum value set: [SUCCEEDED, TIMED_OUT, PENDING_REDRIVE, ABORTED, FAILED, RUNNING]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "states",
+      "operation": "ListExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.ListExecutions",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}",
+          "statusFilter": "SUCCEEDED",
+          "maxResults": 10
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "executions": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeExecution",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "executionArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.swf.service.v2.model#InvalidArn",
+          "message": "Invalid Arn: 'Resource type not valid in this context: stateMachine'"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "states",
+      "operation": "GetExecutionHistory",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.GetExecutionHistory",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "executionArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.swf.service.v2.model#InvalidArn",
+          "message": "Invalid Arn: 'Resource type not valid in this context: stateMachine'"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "states",
+      "operation": "DeleteStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DeleteStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    }
+  ]
+}

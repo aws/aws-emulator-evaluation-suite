@@ -1,0 +1,556 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "elbv2-anomaly-mitigation-requires-weighted-random-algorithm",
+  "scenario": "anomaly-mitigation-requires-weighted-random-algorithm",
+  "task": "ModifyTargetGroupAttributes rejects load_balancing.algorithm.anomaly_mitigation=on unless load_balancing.algorithm.type is set to weighted_random in the same call, leaves the prior attributes untouched, and accepts the pair once the algorithm is weighted_random.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "elbv2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.elasticloadbalancingv2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "tg_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-tgattr-",
+      "suffix_length": 8
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.DescribeVpcsResponse.vpcSet.item.vpcId"
+      }
+    },
+    {
+      "name": "tg_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateTargetGroupResponse.CreateTargetGroupResult.TargetGroups.member.TargetGroupArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "DescribeVpcs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeVpcs",
+          "Version": "2016-11-15",
+          "Filter.1.Name": "isDefault",
+          "Filter.1.Value.1": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "elasticloadbalancing",
+      "operation": "CreateTargetGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateTargetGroup",
+          "Version": "2015-12-01",
+          "Name": "{{tg_name}}",
+          "Protocol": "HTTP",
+          "Port": "80",
+          "VpcId": "{{vpc_id}}",
+          "TargetType": "instance"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "elasticloadbalancing",
+      "operation": "ModifyTargetGroupAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ModifyTargetGroupAttributes",
+          "Version": "2015-12-01",
+          "TargetGroupArn": "{{tg_arn}}",
+          "Attributes.member.1.Key": "load_balancing.algorithm.type",
+          "Attributes.member.1.Value": "least_outstanding_requests",
+          "Attributes.member.2.Key": "load_balancing.algorithm.anomaly_mitigation",
+          "Attributes.member.2.Value": "on"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "InvalidConfigurationRequest",
+              "Message": "You cannot enable both anomaly mitigation and least outstanding requests algorithm on a target group"
+            },
+            "RequestId": "<unrecorded>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ErrorResponse.RequestId"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "elasticloadbalancing",
+      "operation": "DescribeTargetGroupAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeTargetGroupAttributes",
+          "Version": "2015-12-01",
+          "TargetGroupArn": "{{tg_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeTargetGroupAttributesResponse": {
+            "DescribeTargetGroupAttributesResult": {
+              "Attributes": {
+                "member": [
+                  {
+                    "Value": "off",
+                    "Key": "target_group_health.unhealthy_state_routing.minimum_healthy_targets.percentage"
+                  },
+                  {
+                    "Value": "300",
+                    "Key": "deregistration_delay.timeout_seconds"
+                  },
+                  {
+                    "Value": "lb_cookie",
+                    "Key": "stickiness.type"
+                  },
+                  {
+                    "Value": "86400",
+                    "Key": "stickiness.lb_cookie.duration_seconds"
+                  },
+                  {
+                    "Value": "0",
+                    "Key": "slow_start.duration_seconds"
+                  },
+                  {
+                    "Value": "86400",
+                    "Key": "stickiness.app_cookie.duration_seconds"
+                  },
+                  {
+                    "Value": "round_robin",
+                    "Key": "load_balancing.algorithm.type"
+                  },
+                  {
+                    "Value": "use_load_balancer_configuration",
+                    "Key": "load_balancing.cross_zone.enabled"
+                  },
+                  {
+                    "Value": "off",
+                    "Key": "target_group_health.dns_failover.minimum_healthy_targets.percentage"
+                  },
+                  {
+                    "Value": "1",
+                    "Key": "target_group_health.unhealthy_state_routing.minimum_healthy_targets.count"
+                  },
+                  {
+                    "Value": "false",
+                    "Key": "stickiness.enabled"
+                  },
+                  {
+                    "Value": "1",
+                    "Key": "target_group_health.dns_failover.minimum_healthy_targets.count"
+                  },
+                  {
+                    "Value": "",
+                    "Key": "stickiness.app_cookie.cookie_name"
+                  },
+                  {
+                    "Value": "off",
+                    "Key": "load_balancing.algorithm.anomaly_mitigation"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeTargetGroupAttributesResponse.DescribeTargetGroupAttributesResult.Attributes.member",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.DescribeTargetGroupAttributesResponse.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "elasticloadbalancing",
+      "operation": "ModifyTargetGroupAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ModifyTargetGroupAttributes",
+          "Version": "2015-12-01",
+          "TargetGroupArn": "{{tg_arn}}",
+          "Attributes.member.1.Key": "load_balancing.algorithm.type",
+          "Attributes.member.1.Value": "weighted_random",
+          "Attributes.member.2.Key": "load_balancing.algorithm.anomaly_mitigation",
+          "Attributes.member.2.Value": "on"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ModifyTargetGroupAttributesResponse": {
+            "ModifyTargetGroupAttributesResult": {
+              "Attributes": {
+                "member": [
+                  {
+                    "Value": "off",
+                    "Key": "target_group_health.unhealthy_state_routing.minimum_healthy_targets.percentage"
+                  },
+                  {
+                    "Value": "300",
+                    "Key": "deregistration_delay.timeout_seconds"
+                  },
+                  {
+                    "Value": "lb_cookie",
+                    "Key": "stickiness.type"
+                  },
+                  {
+                    "Value": "86400",
+                    "Key": "stickiness.lb_cookie.duration_seconds"
+                  },
+                  {
+                    "Value": "0",
+                    "Key": "slow_start.duration_seconds"
+                  },
+                  {
+                    "Value": "86400",
+                    "Key": "stickiness.app_cookie.duration_seconds"
+                  },
+                  {
+                    "Value": "weighted_random",
+                    "Key": "load_balancing.algorithm.type"
+                  },
+                  {
+                    "Value": "use_load_balancer_configuration",
+                    "Key": "load_balancing.cross_zone.enabled"
+                  },
+                  {
+                    "Value": "off",
+                    "Key": "target_group_health.dns_failover.minimum_healthy_targets.percentage"
+                  },
+                  {
+                    "Value": "1",
+                    "Key": "target_group_health.unhealthy_state_routing.minimum_healthy_targets.count"
+                  },
+                  {
+                    "Value": "false",
+                    "Key": "stickiness.enabled"
+                  },
+                  {
+                    "Value": "1",
+                    "Key": "target_group_health.dns_failover.minimum_healthy_targets.count"
+                  },
+                  {
+                    "Value": "",
+                    "Key": "stickiness.app_cookie.cookie_name"
+                  },
+                  {
+                    "Value": "on",
+                    "Key": "load_balancing.algorithm.anomaly_mitigation"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ModifyTargetGroupAttributesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.ModifyTargetGroupAttributesResponse.ModifyTargetGroupAttributesResult.Attributes.member",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "elasticloadbalancing",
+      "operation": "DescribeTargetGroupAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeTargetGroupAttributes",
+          "Version": "2015-12-01",
+          "TargetGroupArn": "{{tg_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeTargetGroupAttributesResponse": {
+            "DescribeTargetGroupAttributesResult": {
+              "Attributes": {
+                "member": [
+                  {
+                    "Value": "off",
+                    "Key": "target_group_health.unhealthy_state_routing.minimum_healthy_targets.percentage"
+                  },
+                  {
+                    "Value": "300",
+                    "Key": "deregistration_delay.timeout_seconds"
+                  },
+                  {
+                    "Value": "lb_cookie",
+                    "Key": "stickiness.type"
+                  },
+                  {
+                    "Value": "86400",
+                    "Key": "stickiness.lb_cookie.duration_seconds"
+                  },
+                  {
+                    "Value": "0",
+                    "Key": "slow_start.duration_seconds"
+                  },
+                  {
+                    "Value": "86400",
+                    "Key": "stickiness.app_cookie.duration_seconds"
+                  },
+                  {
+                    "Value": "weighted_random",
+                    "Key": "load_balancing.algorithm.type"
+                  },
+                  {
+                    "Value": "use_load_balancer_configuration",
+                    "Key": "load_balancing.cross_zone.enabled"
+                  },
+                  {
+                    "Value": "off",
+                    "Key": "target_group_health.dns_failover.minimum_healthy_targets.percentage"
+                  },
+                  {
+                    "Value": "1",
+                    "Key": "target_group_health.unhealthy_state_routing.minimum_healthy_targets.count"
+                  },
+                  {
+                    "Value": "false",
+                    "Key": "stickiness.enabled"
+                  },
+                  {
+                    "Value": "1",
+                    "Key": "target_group_health.dns_failover.minimum_healthy_targets.count"
+                  },
+                  {
+                    "Value": "",
+                    "Key": "stickiness.app_cookie.cookie_name"
+                  },
+                  {
+                    "Value": "on",
+                    "Key": "load_balancing.algorithm.anomaly_mitigation"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeTargetGroupAttributesResponse.DescribeTargetGroupAttributesResult.Attributes.member",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.DescribeTargetGroupAttributesResponse.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "elasticloadbalancing",
+      "operation": "DeleteTargetGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteTargetGroup",
+          "Version": "2015-12-01",
+          "TargetGroupArn": "{{tg_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "concern:negative-classes",
+    "plane:control",
+    "cap:c1"
+  ]
+}

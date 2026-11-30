@@ -1,0 +1,261 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-lifecycle-and-filter-repeated-tag-key-refused",
+  "scenario": "lifecycle-and-filter-repeated-tag-key-refused",
+  "task": "A bucket holds a lifecycle rule whose And filter joins a prefix with two distinct tag keys. A replacement configuration whose And filter names the same tag key twice is refused, and the bucket still serves the earlier rule unchanged.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-lcdup-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": "<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>archive-reports</ID><Filter><And><Prefix>reports/</Prefix><Tag><Key>owner</Key><Value>ledger</Value></Tag><Tag><Key>tier</Key><Value>cold</Value></Tag></And></Filter><Status>Enabled</Status><Expiration><Days>45</Days></Expiration></Rule></LifecycleConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": "<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>expire-scratch</ID><Filter><And><Prefix>scratch/</Prefix><Tag><Key>owner</Key><Value>ledger</Value></Tag><Tag><Key>owner</Key><Value>audit</Value></Tag></And></Filter><Status>Enabled</Status><Expiration><Days>7</Days></Expiration></Rule></LifecycleConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "Duplicate Tag Keys are not allowed.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "LifecycleConfiguration": {
+            "Rule": {
+              "ID": "archive-reports",
+              "Filter": {
+                "And": {
+                  "Prefix": "reports/",
+                  "Tag": [
+                    {
+                      "Key": "owner",
+                      "Value": "ledger"
+                    },
+                    {
+                      "Key": "tier",
+                      "Value": "cold"
+                    }
+                  ]
+                }
+              },
+              "Status": "Enabled",
+              "Expiration": {
+                "Days": "45"
+              }
+            }
+          }
+        },
+        "headers": {
+          "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.LifecycleConfiguration.Rule.Filter.And.Tag",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      }
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketLifecycle",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

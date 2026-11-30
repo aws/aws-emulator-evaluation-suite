@@ -1,0 +1,838 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-transact-write-items-update-expression-defects-outrank-condition-check-cancellation",
+  "scenario": "transact-write-items-update-expression-defects-outrank-condition-check-cancellation",
+  "task": "Within one TransactWriteItems call, an earlier ConditionCheck that would cancel the transaction (its ConditionExpression is syntactically valid but evaluates false) is pre-empted by a later Update action carrying an undefined expression attribute name, an undefined expression attribute value, a reserved-keyword attribute name, an unused ExpressionAttributeValues entry, or an UpdateExpression syntax error: each is reported as its own top-level ValidationException with no CancellationReasons, in place of the TransactionCanceledException the ConditionCheck alone produces. The same undefined-value error also pre-empts a false condition carried on the very same Update action. No call that is rejected this way changes any item.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.dynamodb"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddbtxpexp-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 90,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Item": {
+            "pk": {
+              "S": "existing"
+            },
+            "v": {
+              "N": "1"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "ConditionCheck": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)"
+              }
+            },
+            {
+              "Put": {
+                "TableName": "{{table_name}}",
+                "Item": {
+                  "pk": {
+                    "S": "control-cancel"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#TransactionCanceledException",
+          "CancellationReasons": [
+            {
+              "Code": "ConditionalCheckFailed",
+              "Message": "The conditional request failed"
+            },
+            {
+              "Code": "None"
+            }
+          ],
+          "Message": "Transaction cancelled, please refer cancellation reasons for specific reasons [ConditionalCheckFailed, None]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Key": {
+            "pk": {
+              "S": "control-cancel"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "ConditionCheck": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)"
+              }
+            },
+            {
+              "Update": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "UpdateExpression": "SET #x = :v",
+                "ExpressionAttributeValues": {
+                  ":v": {
+                    "S": "y"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Invalid UpdateExpression: An expression attribute name used in the document path is not defined; attribute name: #x",
+          "CancellationReasons": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CancellationReasons",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "ConditionCheck": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)"
+              }
+            },
+            {
+              "Update": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "UpdateExpression": "SET foo = :z"
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Invalid UpdateExpression: An expression attribute value used in expression is not defined; attribute value: :z",
+          "CancellationReasons": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CancellationReasons",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "Update": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)",
+                "UpdateExpression": "SET foo = :z"
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Invalid UpdateExpression: An expression attribute value used in expression is not defined; attribute value: :z",
+          "CancellationReasons": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CancellationReasons",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "ConditionCheck": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)"
+              }
+            },
+            {
+              "Update": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "UpdateExpression": "SET status = :v",
+                "ExpressionAttributeValues": {
+                  ":v": {
+                    "S": "z"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Invalid UpdateExpression: Attribute name is a reserved keyword; reserved keyword: status",
+          "CancellationReasons": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CancellationReasons",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "ConditionCheck": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)"
+              }
+            },
+            {
+              "Update": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "UpdateExpression": "SET foo = :v",
+                "ExpressionAttributeValues": {
+                  ":v": {
+                    "S": "z"
+                  },
+                  ":extra": {
+                    "N": "9"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Value provided in ExpressionAttributeValues unused in expressions: keys: {:extra}",
+          "CancellationReasons": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CancellationReasons",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "TransactWriteItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.TransactWriteItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactItems": [
+            {
+              "ConditionCheck": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "ConditionExpression": "attribute_not_exists(pk)"
+              }
+            },
+            {
+              "Update": {
+                "TableName": "{{table_name}}",
+                "Key": {
+                  "pk": {
+                    "S": "existing"
+                  }
+                },
+                "UpdateExpression": "SET foo = 5"
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Invalid UpdateExpression: Syntax error; token: \"5\", near: \"= 5\"",
+          "CancellationReasons": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CancellationReasons",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Key": {
+            "pk": {
+              "S": "existing"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "pk": {
+              "S": "existing"
+            },
+            "v": {
+              "N": "1"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#ResourceNotFoundException",
+          "message": "Requested resource not found: Table: {{table_name}} not found"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    }
+  ]
+}

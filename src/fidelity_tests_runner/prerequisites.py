@@ -1,8 +1,9 @@
-"""What a test declares it needs before it runs: a DNS baseline.
+"""What a test declares it needs before it runs: a DNS baseline, or an organization.
 
-A test tagged ``requires:dns-baseline`` gets a tagged public hosted zone, an SES identity for its
-domain and the identity's DKIM records, as the account it was recorded in has. Other tags need no
-setup and are ignored here.
+A fidelity test tagged ``requires:dns-baseline`` gets a tagged public hosted zone, an SES identity
+for its domain and the identity's DKIM records, as the account it was recorded in has. A wire
+fidelity test tagged ``phase:org`` gets an all-features organization trusting its
+``requires:trusted-access:`` principals. Other tags need no setup and are ignored here.
 """
 
 import time
@@ -13,8 +14,15 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-#: A test that finds a public hosted zone by ``DNS_BASELINE_TAG``, with an SES identity on it.
-REQUIRES_DNS_BASELINE = "requires:dns-baseline"
+from fidelity_tests_runner.contract.facts import (
+    PHASE_ORG,
+    REQUIRES_DNS_BASELINE,
+    account_singletons,
+    trusted_access_principals,
+)
+
+#: DescribeOrganization's answer for an account that belongs to no organization.
+NOT_IN_USE = "AWSOrganizationsNotInUseException"
 
 #: The tag a DNS baseline's public hosted zone carries; a test finds the zone by it.
 DNS_BASELINE_TAG = {"Key": "sim2real-infra-dns-baseline", "Value": "true"}
@@ -135,3 +143,67 @@ def prepare_check(
     name = (unique_name or (lambda p: f"{p}{uuid.uuid4().hex[:12]}"))("sim2real-baseline-")
     with dns_baseline(client_factory, name):
         yield
+
+
+def declaration_defect(tags: Iterable[str]) -> str | None:
+    """Why a wire fidelity test's ``phase:org``, trusted-access or singleton tags are malformed."""
+    tags = tuple(tags)
+    try:
+        principals = trusted_access_principals(tags)
+        account_singletons(tags)
+    except ValueError as exc:
+        return str(exc)
+    if principals and PHASE_ORG not in tags:
+        return f"requires:trusted-access tags {list(principals)} need {PHASE_ORG}"
+    return None
+
+
+def ensure_organization(
+    client_factory: Callable[[str], Any], principals: Iterable[str] = ()
+) -> dict[str, Any]:
+    """Make the caller manage an all-features organization trusting ``principals``; never deletes.
+
+    Creates it on ``NOT_IN_USE``, then enables missing principals. Returns
+    ``{"created": bool, "enabled": [principal, ...]}``.
+    """
+    orgs = client_factory("organizations")
+    created = False
+    try:
+        org = orgs.describe_organization()["Organization"]
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != NOT_IN_USE:
+            raise
+        org = orgs.create_organization(FeatureSet="ALL")["Organization"]
+        created = True
+    if org.get("FeatureSet") != "ALL":
+        raise RuntimeError(
+            f"phase:org: the organization's feature set is {org.get('FeatureSet')!r}, not 'ALL'; "
+            "trusted access needs all features"
+        )
+    enabled: list[str] = []
+    wanted = sorted(set(principals))
+    if wanted:
+        trusted = {
+            entry["ServicePrincipal"]
+            for page in orgs.get_paginator("list_aws_service_access_for_organization").paginate()
+            for entry in page.get("EnabledServicePrincipals", [])
+        }
+        for principal in wanted:
+            if principal not in trusted:
+                orgs.enable_aws_service_access(ServicePrincipal=principal)
+                enabled.append(principal)
+    return {"created": created, "enabled": enabled}
+
+
+@contextmanager
+def prepare_fixture(tags: Iterable[str], client_factory: Callable[[str], Any]) -> Iterator[None]:
+    """Set up a wire fidelity test's ``phase:org`` organization for the block; a bad tag raises.
+
+    A wire fidelity test replays the requests it recorded, so it gets no DNS baseline.
+    """
+    tags = tuple(tags)
+    if defect := declaration_defect(tags):
+        raise ValueError(defect)
+    if PHASE_ORG in tags:
+        ensure_organization(client_factory, trusted_access_principals(tags))
+    yield

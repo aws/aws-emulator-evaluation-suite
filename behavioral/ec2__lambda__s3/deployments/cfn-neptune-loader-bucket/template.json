@@ -1,0 +1,67 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "The Neptune bulk-loader bucket. A CDK s3.Bucket for it would be autoDeleteObjects + a FIXED physical name (neptune-loader-<account>-<region>); both are removed here. autoDeleteObjects is a Custom:: resource backed by a Lambda and a CDK bootstrap asset that does not exist in a fresh account, so it is carved to the check's cleanup phase, and the bucket name is a parameter the check fills from ctx.unique_name so two concurrent runs cannot collide. The consequence is asymmetric and deliberate: with plain DeletionPolicy Delete, the stack DELETE fails unless the cleanup phase empties the bucket first, which is what makes that phase load-bearing.",
+  "Parameters": {
+    "BucketName": {
+      "Type": "String",
+      "Description": "Run-scoped bucket name supplied by the check, never a fixed upstream name."
+    }
+  },
+  "Resources": {
+    "LoaderBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BucketName": {"Ref": "BucketName"},
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "Tags": [
+          {"Key": "sim2real", "Value": "streaming-and-iot"},
+          {"Key": "sim2real:managed", "Value": "true"}
+        ]
+      }
+    },
+    "LoaderBucketEnforceSsl": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {"Ref": "LoaderBucket"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AllowSSLRequestsOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {"Fn::GetAtt": ["LoaderBucket", "Arn"]},
+                {"Fn::Join": ["", [{"Fn::GetAtt": ["LoaderBucket", "Arn"]}, "/*"]]}
+              ],
+              "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "LoaderBucketName": {
+      "Description": "S3 bucket the check seeds with vertices.csv + edges.csv",
+      "Value": {"Ref": "LoaderBucket"}
+    },
+    "LoaderSourcePrefix": {
+      "Description": "The prefix the Neptune bulk loader is pointed at",
+      "Value": "graph/"
+    }
+  }
+}

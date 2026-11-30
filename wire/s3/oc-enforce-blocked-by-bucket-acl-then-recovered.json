@@ -1,0 +1,366 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-oc-enforce-blocked-by-bucket-acl-then-recovered",
+  "scenario": "oc-enforce-blocked-by-bucket-acl-then-recovered",
+  "task": "Switching an ObjectWriter bucket whose ACL grants LogDelivery WRITE to BucketOwnerEnforced is refused InvalidBucketAclWithObjectOwnership and leaves ObjectWriter; resetting the ACL to private lets the switch land, after which even a private PutBucketAcl is refused AccessControlListNotSupported.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "b",
+      "kind": "input",
+      "pinned": "sim2real-probe-oc-acl-{{name_token}}"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {
+          "x-amz-object-ownership": "ObjectWriter",
+          "x-amz-acl": "private"
+        },
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{b}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-grant-write": "uri=http://acs.amazonaws.com/groups/s3/LogDelivery"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketOwnershipControls",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?ownershipControls",
+        "headers": {},
+        "body": "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidBucketAclWithObjectOwnership",
+            "Message": "Bucket cannot have ACLs set with ObjectOwnership's BucketOwnerEnforced setting",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketOwnershipControls",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?ownershipControls",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "OwnershipControls": {
+            "Rule": {
+              "ObjectOwnership": "ObjectWriter"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-acl": "private"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketOwnershipControls",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?ownershipControls",
+        "headers": {},
+        "body": "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketOwnershipControls",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?ownershipControls",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "OwnershipControls": {
+            "Rule": {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-acl": "private"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "AccessControlListNotSupported",
+            "Message": "The bucket does not allow ACLs",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

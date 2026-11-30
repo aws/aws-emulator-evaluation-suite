@@ -12,7 +12,7 @@ CHECK = "cfn-lambda-eventinvokeconfig-and-resourcepolicy-read-back-and-removed-o
 GROUP = "deploy"
 SERVICES = ["cloudformation", "lambda"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

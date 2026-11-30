@@ -1,0 +1,842 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "entityresolution-rule-based-matching-job-writes-matches",
+  "scenario": "rule-based-matching-job-writes-matches",
+  "task": "A rule-based matching job over a four-record Glue table, matching on email, settles on SUCCEEDED with four input records processed and two match ids generated (two records per shared email), and writes exactly one result part file under the job's success prefix in the workflow's S3 output location.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "entityresolution",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.entityresolution"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "in_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-er-in-",
+      "suffix_length": 8
+    },
+    {
+      "name": "out_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-er-out-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_er_db_",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-er-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "schema_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-er-schema-",
+      "suffix_length": 8
+    },
+    {
+      "name": "wf_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-er-wf-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.jobId"
+      }
+    },
+    {
+      "name": "result_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 12,
+        "path": "$.ListBucketResult.Contents.Key"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{in_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{in_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{in_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{out_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{out_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{out_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{in_bucket}}/input/records.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "id,name,email\n1,Jane Doe,dup@example.com\n2,Jane D,dup@example.com\n3,John Smith,other@example.com\n4,J Smith,other@example.com\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "dKgAAw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{db_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db_name}}",
+          "TableInput": {
+            "Name": "records",
+            "TableType": "EXTERNAL_TABLE",
+            "Parameters": {
+              "skip.header.line.count": "1",
+              "classification": "csv"
+            },
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "id",
+                  "Type": "string"
+                },
+                {
+                  "Name": "name",
+                  "Type": "string"
+                },
+                {
+                  "Name": "email",
+                  "Type": "string"
+                }
+              ],
+              "Location": "s3://{{in_bucket}}/input/",
+              "InputFormat": "org.apache.hadoop.mapred.TextInputFormat",
+              "OutputFormat": "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat",
+              "SerdeInfo": {
+                "SerializationLibrary": "org.apache.hadoop.hive.serde2.lazy.LazySimpleSerDe",
+                "Parameters": {
+                  "field.delim": ","
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"entityresolution.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "inline",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{in_bucket}}\", \"arn:aws:s3:::{{in_bucket}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{out_bucket}}\", \"arn:aws:s3:::{{out_bucket}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"glue:GetTable\", \"glue:GetDatabase\", \"glue:GetPartitions\", \"glue:GetTables\"], \"Resource\": [\"arn:aws:glue:{{region}}:{{account}}:catalog\", \"arn:aws:glue:{{region}}:{{account}}:database/{{db_name}}\", \"arn:aws:glue:{{region}}:{{account}}:table/{{db_name}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "entityresolution",
+      "operation": "CreateSchemaMapping",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/schemas",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "schemaName": "{{schema_name}}",
+          "mappedInputFields": [
+            {
+              "fieldName": "id",
+              "type": "UNIQUE_ID"
+            },
+            {
+              "fieldName": "name",
+              "type": "NAME",
+              "matchKey": "name"
+            },
+            {
+              "fieldName": "email",
+              "type": "EMAIL_ADDRESS",
+              "matchKey": "email"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "setup",
+      "service": "entityresolution",
+      "operation": "CreateMatchingWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/matchingworkflows",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workflowName": "{{wf_name}}",
+          "roleArn": "{{role_name_arn}}",
+          "inputSourceConfig": [
+            {
+              "inputSourceARN": "arn:aws:glue:{{region}}:{{account}}:table/{{db_name}}/records",
+              "schemaName": "{{schema_name}}"
+            }
+          ],
+          "outputSourceConfig": [
+            {
+              "outputS3Path": "s3://{{out_bucket}}/output",
+              "output": [
+                {
+                  "name": "id"
+                },
+                {
+                  "name": "name"
+                },
+                {
+                  "name": "email"
+                }
+              ]
+            }
+          ],
+          "resolutionTechniques": {
+            "resolutionType": "RULE_MATCHING",
+            "ruleBasedProperties": {
+              "attributeMatchingModel": "ONE_TO_ONE",
+              "matchPurpose": "IDENTIFIER_GENERATION",
+              "rules": [
+                {
+                  "ruleName": "emailRule",
+                  "matchingKeys": [
+                    "email"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "entityresolution",
+      "operation": "StartMatchingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/matchingworkflows/{{wf_name}}/jobs",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.jobId",
+            "policy": "shape:regex:^[a-f0-9]{32}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "entityresolution",
+      "operation": "GetMatchingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/matchingworkflows/{{wf_name}}/jobs/{{job_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "endTime": "<shaped-not-asserted>",
+          "errorDetails": null,
+          "jobId": "{{job_id}}",
+          "metrics": {
+            "deleteRecordsProcessed": null,
+            "inputRecords": 4,
+            "matchIDs": 2,
+            "recordsNotProcessed": 0,
+            "totalRecordsProcessed": 4
+          },
+          "outputSourceConfig": null,
+          "startTime": "<shaped-not-asserted>",
+          "status": "SUCCEEDED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.endTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.startTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{out_bucket}}?list-type=2&prefix=output%2F{{wf_name}}%2F{{job_id}}%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{out_bucket}}",
+            "Prefix": "output/{{wf_name}}/{{job_id}}/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "<shaped-not-asserted>",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "<shaped-not-asserted>",
+              "ChecksumAlgorithm": "CRC64NVME",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "<shaped-not-asserted>",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.ETag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.Key",
+            "policy": "shape:regex:^output/sim2real-probe-er-wf-[0-9a-f]{8}/[a-f0-9]{32}/success/run-[0-9]{13}-part-r-00000$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.Size",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "entityresolution",
+      "operation": "DeleteMatchingWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/matchingworkflows/{{wf_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "entityresolution",
+      "operation": "DeleteSchemaMapping",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/schemas/{{schema_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db_name}}",
+          "Name": "records"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{out_bucket}}/{{result_key}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{in_bucket}}/input/records.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{out_bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{in_bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "inline"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

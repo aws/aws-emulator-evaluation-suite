@@ -1,0 +1,454 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-metadata-config-with-inventory-and-annotation",
+  "scenario": "metadata-config-with-inventory-and-annotation",
+  "task": "Setup: CreateBucket answers 200; CreateBucketMetadataConfiguration answers 200; GetBucketMetadataConfiguration answers 200 once the journal table is ACTIVE. Graded task: GetBucketMetadataConfiguration answers 200; DeleteBucketMetadataConfiguration answers 204; GetBucketMetadataConfiguration answers 404 MetadataConfigurationNotFound once polled to its terminal state. Teardown: s3tables DeleteTable answers 204 (2 times); DeleteBucket answers 204.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-s3metafull-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{resource_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{resource_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{resource_name}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": "<MetadataConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><JournalTableConfiguration><RecordExpiration><Expiration>DISABLED</Expiration></RecordExpiration></JournalTableConfiguration><InventoryTableConfiguration><ConfigurationState>ENABLED</ConfigurationState></InventoryTableConfiguration><AnnotationTableConfiguration><ConfigurationState>ENABLED</ConfigurationState><Role>arn:aws:iam::{{account}}:role/sim2real-infra-lambda-exec-role</Role></AnnotationTableConfiguration></MetadataConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.VersionId"
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "GetBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "poll": {
+        "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.JournalTableConfigurationResult.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 19,
+        "delay": 5
+      },
+      "input": {
+        "method": "GET",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetBucketMetadataConfigurationResult": {
+            "MetadataConfigurationResult": {
+              "InventoryTableConfigurationResult": {
+                "ConfigurationState": "ENABLED",
+                "TableStatus": "CREATING",
+                "TableName": "inventory"
+              },
+              "JournalTableConfigurationResult": {
+                "RecordExpiration": {
+                  "Expiration": "DISABLED"
+                },
+                "TableStatus": "ACTIVE",
+                "TableArn": "<shaped-not-asserted>",
+                "TableName": "journal"
+              },
+              "DestinationResult": {
+                "TableBucketType": "aws",
+                "TableBucketArn": "arn:aws:s3tables:{{region}}:{{account}}:bucket/aws-s3",
+                "TableNamespace": "b_{{resource_name}}"
+              },
+              "AnnotationTableConfigurationResult": {
+                "Role": "<shaped-not-asserted>",
+                "Error": {
+                  "ErrorMessage": "The annotation role does not have sufficient permissions. Ensure the role grants s3:GetObjectAnnotation, s3:GetObjectVersionAnnotation, s3:ListBucket, and s3:ListBucketVersions on the bucket, and that the role's trust policy allows metadata.s3.amazonaws.com to assume it. If the bucket or its objects/annotations are encrypted with a KMS key, ensure the role also has kms:Decrypt permission. Additionally, ensure that the KMS key used to encrypt the bucket still exists, is active and has a resource policy granting access to the S3 service principals. To create a new S3 Metadata table, you must delete the S3 Metadata configuration for this bucket, and then create a new S3 Metadata configuration.",
+                  "ErrorCode": "InsufficientAnnotationRolePermissions"
+                },
+                "ConfigurationState": "ENABLED",
+                "TableStatus": "<shaped-not-asserted>",
+                "TableName": "annotation"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.AnnotationTableConfigurationResult.Role",
+            "policy": "shape:regex:^arn:aws:iam::\\d{12}:role/[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.JournalTableConfigurationResult.TableArn",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.AnnotationTableConfigurationResult.TableStatus",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "poll": {
+        "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.AnnotationTableConfigurationResult.TableStatus",
+        "until": [
+          "ACTIVE",
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "input": {
+        "method": "GET",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetBucketMetadataConfigurationResult": {
+            "MetadataConfigurationResult": {
+              "InventoryTableConfigurationResult": {
+                "ConfigurationState": "ENABLED",
+                "TableStatus": "CREATING",
+                "TableName": "inventory"
+              },
+              "JournalTableConfigurationResult": {
+                "RecordExpiration": {
+                  "Expiration": "DISABLED"
+                },
+                "TableStatus": "ACTIVE",
+                "TableArn": "<shaped-not-asserted>",
+                "TableName": "journal"
+              },
+              "DestinationResult": {
+                "TableBucketType": "aws",
+                "TableBucketArn": "arn:aws:s3tables:{{region}}:{{account}}:bucket/aws-s3",
+                "TableNamespace": "b_{{resource_name}}"
+              },
+              "AnnotationTableConfigurationResult": {
+                "Role": "<shaped-not-asserted>",
+                "Error": {
+                  "ErrorMessage": "The annotation role does not have sufficient permissions. Ensure the role grants s3:GetObjectAnnotation, s3:GetObjectVersionAnnotation, s3:ListBucket, and s3:ListBucketVersions on the bucket, and that the role's trust policy allows metadata.s3.amazonaws.com to assume it. If the bucket or its objects/annotations are encrypted with a KMS key, ensure the role also has kms:Decrypt permission. Additionally, ensure that the KMS key used to encrypt the bucket still exists, is active and has a resource policy granting access to the S3 service principals. To create a new S3 Metadata table, you must delete the S3 Metadata configuration for this bucket, and then create a new S3 Metadata configuration.",
+                  "ErrorCode": "InsufficientAnnotationRolePermissions"
+                },
+                "ConfigurationState": "ENABLED",
+                "TableStatus": "FAILED",
+                "TableName": "annotation"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.InventoryTableConfigurationResult.TableArn",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.JournalTableConfigurationResult.TableArn",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.AnnotationTableConfigurationResult.Role",
+            "policy": "shape:regex:^arn:aws:iam::\\d{12}:role/[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.GetBucketMetadataConfigurationResult.MetadataConfigurationResult.InventoryTableConfigurationResult.TableStatus",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.VersionId"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{resource_name}}?metadataConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "MetadataConfigurationNotFound",
+            "Message": "The metadata configuration was not found",
+            "BucketName": "{{resource_name}}",
+            "RequestId": "0AA0K9UD8MDKMUHB",
+            "HostId": "AAA0NksUhTcYBtpFaCfxD5rrt4x2N3IsmVAcH7LzIsuZ3jTaJzrrF5dRikvXr9oe+0eJwo1RLHf="
+          }
+        },
+        "headers": {
+          "content-type": "application/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "MetadataConfigurationNotFound"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/arn%3Aaws%3As3tables%3A{{region}}%3A{{account}}%3Abucket%2Faws-s3/b_{{resource_name}}/journal",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/arn%3Aaws%3As3tables%3A{{region}}%3A{{account}}%3Abucket%2Faws-s3/b_{{resource_name}}/inventory",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{resource_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

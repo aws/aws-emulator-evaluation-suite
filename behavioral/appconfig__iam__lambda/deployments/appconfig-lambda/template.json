@@ -1,0 +1,129 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A healthy AppConfig application, environment, profile and all-at-once strategy, plus a Lambda whose three AppConfig environment variables hold CloudFormation-logical-id-shaped strings instead of identifiers.",
+  "Metadata": {
+    "sim2real": {
+      "whyEveryNameIsAParameter": "The AppConfig application name is unique per ACCOUNT (measured: a duplicate is refused BadRequestException) and the Lambda function name is account-global, so a fixed name copied out of the CDK stack collides with another concurrent run. Every name arrives as a ctx.unique_name('sim2real-...') parameter, and the three logical-id-shaped values are SYNTHESISED by the check from those names rather than copied from the source stack.",
+      "whatTheCarveChanged": [
+        "lambda.Code.fromInline becomes Code.ZipFile, which needs no bootstrap asset.",
+        "The handler is authored: it reports WHERE its answer came from ('appconfig' or 'default'), because a silent fallback is otherwise unobservable from outside the function - which is exactly why the user in the scenario saw only 'the old value'.",
+        "appconfig.HostedConfiguration bundles a hosted version WITH a deployment into one L2 construct backed by a custom resource. That is not carvable, and its effect is the check's `setup` phase: create_hosted_configuration_version then start_deployment.",
+        "The four DynamoDB tables and four cross-account IAM roles of the source stack are dropped: no check placeholder names them and no assertion here reaches them.",
+        "NO AppConfig extension layer is attached, deliberately - the absence is the estate's second finding and the check asserts the Layers key is ABSENT rather than empty."
+      ],
+      "whyTheProfileHasNoValidators": "The source stack declares none, and an omission preserved as an omission is the claim. Measured on real AWS: a JSON_SCHEMA validator is enforced at StartDeployment, not at CreateHostedConfigurationVersion, so adding one would move where this template can fail."
+    }
+  },
+  "Parameters": {
+    "ApplicationName": {"Type": "String"},
+    "EnvironmentName": {"Type": "String"},
+    "ConfigurationProfileName": {"Type": "String"},
+    "DeploymentStrategyName": {"Type": "String"},
+    "FunctionName": {"Type": "String"},
+    "LogicalIdApplication": {"Type": "String"},
+    "LogicalIdEnvironment": {"Type": "String"},
+    "LogicalIdConfiguration": {"Type": "String"}
+  },
+  "Resources": {
+    "AppConfigApplication": {
+      "Type": "AWS::AppConfig::Application",
+      "Properties": {"Name": {"Ref": "ApplicationName"}}
+    },
+    "AppConfigEnvironment": {
+      "Type": "AWS::AppConfig::Environment",
+      "Properties": {
+        "ApplicationId": {"Ref": "AppConfigApplication"},
+        "Name": {"Ref": "EnvironmentName"}
+      }
+    },
+    "AppConfigProfile": {
+      "Type": "AWS::AppConfig::ConfigurationProfile",
+      "Properties": {
+        "ApplicationId": {"Ref": "AppConfigApplication"},
+        "Name": {"Ref": "ConfigurationProfileName"},
+        "LocationUri": "hosted",
+        "Type": "AWS.Freeform"
+      }
+    },
+    "DeploymentStrategy": {
+      "Type": "AWS::AppConfig::DeploymentStrategy",
+      "Properties": {
+        "Name": {"Ref": "DeploymentStrategyName"},
+        "DeploymentDurationInMinutes": 0,
+        "GrowthFactor": 100,
+        "GrowthType": "LINEAR",
+        "FinalBakeTimeInMinutes": 0,
+        "ReplicateTo": "NONE"
+      }
+    },
+    "FunctionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Service": "lambda.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }]
+        },
+        "Policies": [{
+          "PolicyName": "inline",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+                "Resource": "*"
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "appconfig:GetConfiguration",
+                  "appconfig:GetLatestConfiguration",
+                  "appconfig:StartConfigurationSession"
+                ],
+                "Resource": "*"
+              }
+            ]
+          }
+        }]
+      }
+    },
+    "ProcessingFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {"Ref": "FunctionName"},
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Timeout": 30,
+        "Role": {"Fn::GetAtt": ["FunctionRole", "Arn"]},
+        "Environment": {
+          "Variables": {
+            "APP_CONFIG_APPLICATION": {"Ref": "LogicalIdApplication"},
+            "APP_CONFIG_ENVIRONMENT": {"Ref": "LogicalIdEnvironment"},
+            "APP_CONFIG_CONFIGURATION": {"Ref": "LogicalIdConfiguration"},
+            "STAGE": "beta"
+          }
+        },
+        "Code": {
+          "ZipFile": "import json, os, boto3\n\n_ACD = boto3.client(\"appconfigdata\")\n\n\ndef handler(event, context):\n    try:\n        token = _ACD.start_configuration_session(\n            ApplicationIdentifier=os.environ[\"APP_CONFIG_APPLICATION\"],\n            EnvironmentIdentifier=os.environ[\"APP_CONFIG_ENVIRONMENT\"],\n            ConfigurationProfileIdentifier=os.environ[\"APP_CONFIG_CONFIGURATION\"],\n        )[\"InitialConfigurationToken\"]\n        body = _ACD.get_latest_configuration(ConfigurationToken=token)[\"Configuration\"].read()\n        return {\"source\": \"appconfig\", \"config\": json.loads(body or b\"{}\")}\n    except Exception as exc:\n        return {\"source\": \"default\",\n                \"code\": getattr(exc, \"response\", {}).get(\"Error\", {}).get(\"Code\"),\n                \"config\": {\"useNewBackend\": False}}\n"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "ApplicationId": {"Value": {"Ref": "AppConfigApplication"}},
+    "ApplicationName": {"Value": {"Ref": "ApplicationName"}},
+    "EnvironmentId": {"Value": {"Fn::GetAtt": ["AppConfigEnvironment", "EnvironmentId"]}},
+    "EnvironmentName": {"Value": {"Ref": "EnvironmentName"}},
+    "ConfigurationProfileId": {
+      "Value": {"Fn::GetAtt": ["AppConfigProfile", "ConfigurationProfileId"]}
+    },
+    "ConfigurationProfileName": {"Value": {"Ref": "ConfigurationProfileName"}},
+    "DeploymentStrategyId": {"Value": {"Ref": "DeploymentStrategy"}},
+    "FunctionName": {"Value": {"Ref": "FunctionName"}},
+    "RoleName": {"Value": {"Ref": "FunctionRole"}}
+  }
+}

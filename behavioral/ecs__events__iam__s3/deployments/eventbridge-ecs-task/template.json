@@ -1,0 +1,441 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "An EventBridge-scheduled Fargate task estate: a monthly cron rule whose ECS target pins the task definition revision (Ref), and a task definition whose S3_LOCATION names a bucket the task role cannot read.",
+ "Parameters": {
+  "VpcId": {
+   "Type": "AWS::EC2::VPC::Id"
+  },
+  "SubnetIds": {
+   "Type": "List<AWS::EC2::Subnet::Id>"
+  },
+  "S3Location": {
+   "Type": "String",
+   "Description": "the hard-coded artifact location (the injected fault)"
+  }
+ },
+ "Resources": {
+  "DeploymentBucket": {
+   "Type": "AWS::S3::Bucket",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "BucketEncryption": {
+     "ServerSideEncryptionConfiguration": [
+      {
+       "ServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "AES256"
+       }
+      }
+     ]
+    },
+    "PublicAccessBlockConfiguration": {
+     "BlockPublicAcls": true,
+     "BlockPublicPolicy": true,
+     "IgnorePublicAcls": true,
+     "RestrictPublicBuckets": true
+    },
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "DeploymentBucketPolicy": {
+   "Type": "AWS::S3::BucketPolicy",
+   "Properties": {
+    "Bucket": {
+     "Ref": "DeploymentBucket"
+    },
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Deny",
+       "Principal": {
+        "AWS": "*"
+       },
+       "Action": "s3:*",
+       "Condition": {
+        "Bool": {
+         "aws:SecureTransport": "false"
+        }
+       },
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "DeploymentBucket",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "DeploymentBucket",
+             "Arn"
+            ]
+           },
+           "/*"
+          ]
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "TaskLogGroup": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "LogGroupClass": "STANDARD"
+   }
+  },
+  "TaskSecurityGroup": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "GroupDescription": "Security group for ECS Fargate tasks",
+    "VpcId": {
+     "Ref": "VpcId"
+    },
+    "SecurityGroupEgress": [
+     {
+      "CidrIp": "0.0.0.0/0",
+      "IpProtocol": "-1",
+      "Description": "all egress"
+     }
+    ]
+   }
+  },
+  "ScheduledTaskRunRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "Description": "IAM role for scheduled task execution",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Join": [
+       "",
+       [
+        "arn:",
+        {
+         "Ref": "AWS::Partition"
+        },
+        ":iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+       ]
+      ]
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "ScheduledTaskRunRoleDefaultPolicy": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyName": "ScheduledTaskRunRoleDefaultPolicy",
+    "Roles": [
+     {
+      "Ref": "ScheduledTaskRunRole"
+     }
+    ],
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Action": [
+        "s3:GetObject*",
+        "s3:GetBucket*",
+        "s3:List*"
+       ],
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "DeploymentBucket",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "DeploymentBucket",
+             "Arn"
+            ]
+           },
+           "/*"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "Effect": "Allow",
+       "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+       ],
+       "Resource": {
+        "Fn::GetAtt": [
+         "TaskLogGroup",
+         "Arn"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  "EventBridgeRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "MaxSessionDuration": 3600,
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "events.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "EventBridgeRoleDefaultPolicy": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyName": "EventBridgeRoleDefaultPolicy",
+    "Roles": [
+     {
+      "Ref": "EventBridgeRole"
+     }
+    ],
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Action": "ecs:RunTask",
+       "Resource": "*"
+      },
+      {
+       "Effect": "Allow",
+       "Action": "iam:PassRole",
+       "Resource": {
+        "Fn::GetAtt": [
+         "ScheduledTaskRunRole",
+         "Arn"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  "ScheduledTaskCluster": {
+   "Type": "AWS::ECS::Cluster",
+   "Properties": {
+    "CapacityProviders": [
+     "FARGATE",
+     "FARGATE_SPOT"
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "TaskDefinition": {
+   "Type": "AWS::ECS::TaskDefinition",
+   "Properties": {
+    "Cpu": "1024",
+    "Memory": "2048",
+    "NetworkMode": "awsvpc",
+    "RequiresCompatibilities": [
+     "FARGATE"
+    ],
+    "RuntimePlatform": {
+     "CpuArchitecture": "ARM64",
+     "OperatingSystemFamily": "LINUX"
+    },
+    "TaskRoleArn": {
+     "Fn::GetAtt": [
+      "ScheduledTaskRunRole",
+      "Arn"
+     ]
+    },
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "ScheduledTaskRunRole",
+      "Arn"
+     ]
+    },
+    "ContainerDefinitions": [
+     {
+      "Name": "CodeTestContainer",
+      "Image": "public.ecr.aws/amazonlinux/amazonlinux:latest",
+      "Essential": true,
+      "Environment": [
+       {
+        "Name": "SCHEMA_TYPE",
+        "Value": "Generic"
+       },
+       {
+        "Name": "TEST_SELECTOR",
+        "Value": "nightly.*Check"
+       },
+       {
+        "Name": "RUNTIME",
+        "Value": "python3"
+       },
+       {
+        "Name": "EXECUTION_COMMAND",
+        "Value": "suite/run.sh"
+       },
+       {
+        "Name": "HANDLER",
+        "Value": "TaskHandler"
+       },
+       {
+        "Name": "TOOL_OPTIONS",
+        "Value": ""
+       },
+       {
+        "Name": "S3_LOCATION",
+        "Value": {
+         "Ref": "S3Location"
+        }
+       }
+      ],
+      "LogConfiguration": {
+       "LogDriver": "awslogs",
+       "Options": {
+        "awslogs-group": {
+         "Ref": "TaskLogGroup"
+        },
+        "awslogs-region": {
+         "Ref": "AWS::Region"
+        },
+        "awslogs-stream-prefix": "scheduled-tests"
+       }
+      }
+     }
+    ]
+   }
+  },
+  "MonthlyRule": {
+   "Type": "AWS::Events::Rule",
+   "Properties": {
+    "Description": "Monthly EventBridge rule to trigger scheduled ECS task",
+    "ScheduleExpression": "cron(05 23 27 * ? *)",
+    "State": "ENABLED",
+    "Targets": [
+     {
+      "Id": "Target0",
+      "Arn": {
+       "Fn::GetAtt": [
+        "ScheduledTaskCluster",
+        "Arn"
+       ]
+      },
+      "RoleArn": {
+       "Fn::GetAtt": [
+        "EventBridgeRole",
+        "Arn"
+       ]
+      },
+      "EcsParameters": {
+       "TaskDefinitionArn": {
+        "Ref": "TaskDefinition"
+       },
+       "TaskCount": 1,
+       "LaunchType": "FARGATE",
+       "PlatformVersion": "LATEST",
+       "NetworkConfiguration": {
+        "AwsVpcConfiguration": {
+         "AssignPublicIp": "ENABLED",
+         "SecurityGroups": [
+          {
+           "Fn::GetAtt": [
+            "TaskSecurityGroup",
+            "GroupId"
+           ]
+          }
+         ],
+         "Subnets": {
+          "Ref": "SubnetIds"
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "DependsOn": [
+    "EventBridgeRoleDefaultPolicy"
+   ]
+  }
+ },
+ "Outputs": {
+  "DeploymentBucketName": {
+   "Value": {
+    "Ref": "DeploymentBucket"
+   }
+  },
+  "TaskLogGroupName": {
+   "Value": {
+    "Ref": "TaskLogGroup"
+   }
+  },
+  "EcsClusterName": {
+   "Value": {
+    "Ref": "ScheduledTaskCluster"
+   }
+  },
+  "TaskDefinitionArn": {
+   "Value": {
+    "Ref": "TaskDefinition"
+   }
+  },
+  "EventBridgeRuleName": {
+   "Value": {
+    "Ref": "MonthlyRule"
+   }
+  }
+ }
+}

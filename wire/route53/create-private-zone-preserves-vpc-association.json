@@ -1,0 +1,373 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "route53-create-private-zone-preserves-vpc-association",
+  "scenario": "create-private-zone-preserves-vpc-association",
+  "task": "Supplying a VPC to CreateHostedZone yields a PRIVATE zone whose response echoes the VPC; GetHostedZone then reports the zone as private with exactly that one VPC association.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "route53",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.route53"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-route53-privzone-0ded8218"
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateVpcResponse.vpc.vpcId"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 2,
+          "path": "$.body"
+        },
+        {
+          "phase": "teardown",
+          "step": 6,
+          "path": "$.body"
+        }
+      ]
+    },
+    {
+      "name": "hosted_zone_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.CreateHostedZoneResponse.HostedZone.Id"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 4,
+          "path": "$.path"
+        },
+        {
+          "phase": "teardown",
+          "step": 5,
+          "path": "$.path"
+        }
+      ]
+    },
+    {
+      "name": "create_change_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.CreateHostedZoneResponse.ChangeInfo.Id"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 3,
+          "path": "$.path"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateVpc",
+          "Version": "2016-11-15",
+          "CidrBlock": "10.0.0.0/16"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "route53",
+      "operation": "CreateHostedZone",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2013-04-01/hostedzone",
+        "headers": {},
+        "body": "<CreateHostedZoneRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><Name>{{resource_name}}.com.</Name><VPC><VPCRegion>{{region}}</VPCRegion><VPCId>{{vpc_id}}</VPCId></VPC><CallerReference>{{$generated_uuid}}</CallerReference></CreateHostedZoneRequest>"
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "CreateHostedZoneResponse": {
+            "HostedZone": {
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{resource_name}}.com.",
+              "CallerReference": "<shaped-not-asserted>",
+              "Config": {
+                "PrivateZone": "true"
+              },
+              "ResourceRecordSetCount": "2",
+              "Features": ""
+            },
+            "ChangeInfo": {
+              "Id": "<shaped-not-asserted>",
+              "Status": "PENDING",
+              "SubmittedAt": "<shaped-not-asserted>"
+            },
+            "VPC": {
+              "VPCRegion": "{{region}}",
+              "VPCId": "{{vpc_id}}"
+            }
+          }
+        },
+        "headers": {
+          "location": "<shaped-not-asserted>",
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateHostedZoneResponse.HostedZone.Id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreateHostedZoneResponse.HostedZone.CallerReference",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateHostedZoneResponse.ChangeInfo.Id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreateHostedZoneResponse.ChangeInfo.SubmittedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.location",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "route53",
+      "operation": "GetChange",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2013-04-01{{create_change_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetChangeResponse": {
+            "ChangeInfo": {
+              "Id": "{{create_change_id}}",
+              "Status": "INSYNC",
+              "SubmittedAt": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetChangeResponse.ChangeInfo.SubmittedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.GetChangeResponse.ChangeInfo.Status",
+        "until": [
+          "INSYNC"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "route53",
+      "operation": "GetHostedZone",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2013-04-01{{hosted_zone_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetHostedZoneResponse": {
+            "HostedZone": {
+              "Id": "{{hosted_zone_id}}",
+              "Name": "{{resource_name}}.com.",
+              "CallerReference": "<shaped-not-asserted>",
+              "Config": {
+                "PrivateZone": "true"
+              },
+              "ResourceRecordSetCount": "2",
+              "Features": ""
+            },
+            "VPCs": {
+              "VPC": {
+                "VPCRegion": "{{region}}",
+                "VPCId": "{{vpc_id}}"
+              }
+            },
+            "HostedZoneDeletionProtectionEnabled": "false"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetHostedZoneResponse.HostedZone.Id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetHostedZoneResponse.HostedZone.CallerReference",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "route53",
+      "operation": "DeleteHostedZone",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2013-04-01{{hosted_zone_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteVpc",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

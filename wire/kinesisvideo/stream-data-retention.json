@@ -1,0 +1,535 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesisvideo-stream-data-retention",
+  "scenario": "stream-data-retention",
+  "task": "Walk a stream's retention period up and back down with UpdateDataRetention, reading each value back off DescribeStream, and show the two ways the call is refused: an optimistic-concurrency version that is no longer current, and a decrease that would take retention below zero.",
+  "metadata": {
+    "source": "recorded",
+    "service": "kinesis-video",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesisvideo"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kvret-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.StreamARN"
+      },
+      "uses": [
+        {
+          "step": 2,
+          "phase": "task",
+          "path": "$.body.StreamInfo.StreamARN"
+        },
+        {
+          "step": 4,
+          "phase": "task",
+          "path": "$.body.StreamInfo.StreamARN"
+        },
+        {
+          "step": 8,
+          "phase": "task",
+          "path": "$.body.StreamInfo.StreamARN"
+        }
+      ]
+    },
+    {
+      "name": "version1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.StreamInfo.Version"
+      }
+    },
+    {
+      "name": "version2",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.StreamInfo.Version"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "DataRetentionInHours": 2,
+          "Tags": {
+            "sim2real": "kvret"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamARN": "arn:aws:kinesisvideo:{{region}}:{{account}}:stream/{{stream_name}}/1791799977486"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamARN",
+            "policy": "shape:regex:^arn:aws:kinesisvideo:[a-z0-9-]+:[0-9]{12}:stream/[a-zA-Z0-9_.-]+/[0-9]{13}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamInfo": {
+            "CreationTime": "<shaped-not-asserted>",
+            "DataRetentionInHours": 2,
+            "DeviceName": null,
+            "IngestionConfiguration": null,
+            "KmsKeyId": "arn:aws:kms:{{region}}:{{account}}:alias/aws/kinesisvideo",
+            "MediaType": null,
+            "Status": "ACTIVE",
+            "StreamARN": "{{stream_arn}}",
+            "StreamName": "{{stream_name}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamInfo.Version",
+            "policy": "shape:regex:^[A-Za-z0-9]{20}$"
+          },
+          {
+            "path": "$.StreamInfo.CreationTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamInfo.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateDataRetention",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateDataRetention",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "CurrentVersion": "{{version1}}",
+          "Operation": "INCREASE_DATA_RETENTION",
+          "DataRetentionChangeInHours": 4
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamInfo": {
+            "CreationTime": "<shaped-not-asserted>",
+            "DataRetentionInHours": 6,
+            "DeviceName": null,
+            "IngestionConfiguration": null,
+            "KmsKeyId": "arn:aws:kms:{{region}}:{{account}}:alias/aws/kinesisvideo",
+            "MediaType": null,
+            "Status": "ACTIVE",
+            "StreamARN": "{{stream_arn}}",
+            "StreamName": "{{stream_name}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamInfo.Version",
+            "policy": "shape:regex:^[A-Za-z0-9]{20}$"
+          },
+          {
+            "path": "$.StreamInfo.CreationTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamInfo.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateDataRetention",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateDataRetention",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "CurrentVersion": "{{version1}}",
+          "Operation": "INCREASE_DATA_RETENTION",
+          "DataRetentionChangeInHours": 1
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "The provided stream version does not match the existing stream version."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^VersionMismatchException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateDataRetention",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateDataRetention",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "CurrentVersion": "{{version2}}",
+          "Operation": "DECREASE_DATA_RETENTION",
+          "DataRetentionChangeInHours": 100
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "The desired data retention cannot be less than 0. Current data retention: 6. Operation: DECREASE_DATA_RETENTION, Requested change: 100"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidArgumentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateDataRetention",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateDataRetention",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "CurrentVersion": "{{version2}}",
+          "Operation": "DECREASE_DATA_RETENTION",
+          "DataRetentionChangeInHours": 6
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamInfo": {
+            "CreationTime": "<shaped-not-asserted>",
+            "DataRetentionInHours": 0,
+            "DeviceName": null,
+            "IngestionConfiguration": null,
+            "KmsKeyId": "arn:aws:kms:{{region}}:{{account}}:alias/aws/kinesisvideo",
+            "MediaType": null,
+            "Status": "ACTIVE",
+            "StreamARN": "{{stream_arn}}",
+            "StreamName": "{{stream_name}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamInfo.Version",
+            "policy": "shape:regex:^[A-Za-z0-9]{20}$"
+          },
+          {
+            "path": "$.StreamInfo.CreationTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamInfo.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "kinesisvideo",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/deleteStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "plane:control"
+  ]
+}

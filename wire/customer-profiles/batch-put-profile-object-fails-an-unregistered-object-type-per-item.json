@@ -1,0 +1,309 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-batch-put-profile-object-fails-an-unregistered-object-type-per-item",
+  "scenario": "batch-put-profile-object-fails-an-unregistered-object-type-per-item",
+  "task": "BatchPutProfileObject answers 200 for a batch naming an object type the domain has not registered and reports each item Failed with code 404, registers nothing under that name, and accepts the same item under a registered type.",
+  "metadata": {
+    "source": "recorded",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-bpo-",
+      "suffix_length": 8
+    },
+    {
+      "name": "type_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ot-",
+      "suffix_length": 8
+    },
+    {
+      "name": "unregistered_type",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-unreg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "acct_no",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-acct-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 7,
+          "Tags": {
+            "sim2real": "batch-put-object"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "PutProfileObjectType",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/object-types/{{type_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "membership tier records",
+          "AllowProfileCreation": true,
+          "Fields": {
+            "cust_ref": {
+              "Source": "_source.cust_ref",
+              "Target": "_profile.AccountNumber",
+              "ContentType": "STRING"
+            },
+            "tier": {
+              "Source": "_source.tier",
+              "Target": "_profile.Attributes.tier",
+              "ContentType": "STRING"
+            }
+          },
+          "Keys": {
+            "custRef": [
+              {
+                "StandardIdentifiers": [
+                  "PROFILE",
+                  "UNIQUE"
+                ],
+                "FieldNames": [
+                  "cust_ref"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "BatchPutProfileObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/profiles/objects/batch-put-profile-object",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ObjectTypeName": "{{unregistered_type}}",
+          "Items": [
+            {
+              "Id": "row-a",
+              "Object": "{\"cust_ref\":\"{{acct_no}}\",\"tier\":\"gold\"}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failed": [
+            {
+              "Code": 404,
+              "Id": "row-a",
+              "Message": "The ObjectTypeName {{unregistered_type}} is not found in the domain"
+            }
+          ],
+          "Successful": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetProfileObjectType",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/object-types/{{unregistered_type}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "ObjectType {{unregistered_type}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "BatchPutProfileObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/profiles/objects/batch-put-profile-object",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ObjectTypeName": "{{type_name}}",
+          "Items": [
+            {
+              "Id": "row-a",
+              "Object": "{\"cust_ref\":\"{{acct_no}}\",\"tier\":\"gold\"}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failed": [],
+          "Successful": [
+            {
+              "Id": "row-a",
+              "ProfileObjectUniqueKey": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Successful[0].ProfileObjectUniqueKey",
+            "policy": "shape:regex:^.{1,255}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

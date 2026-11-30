@@ -1,0 +1,140 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Carved EC2 stack: a public-subnet host on a deprecated Amazon Linux 2 AMI with an unencrypted root volume, an SSM role and a prefix-list SSH rule.",
+  "Metadata": {
+    "sim2real": {
+      "carve": [
+        "ec2.Vpc(maxAzs 1, natGateways 0, one PUBLIC subnetConfiguration) -> one VPC with DNS support and hostnames on (the CDK defaults), one public subnet, an internet gateway, a route table with 0.0.0.0/0 -> IGW and an explicit association. Nothing billable is dropped.",
+        "Custom::VpcRestrictDefaultSG (implied by CDK's restrictDefaultSecurityGroup feature flag) -> nothing; no claim depends on the default group.",
+        "ec2.Peer.prefixList(<an AWS-managed list id>) -> a customer-managed AWS::EC2::PrefixList created in the stack. The upstream id is an AWS-managed list that exists only in some regions (the stack's own comment calls it a placeholder).",
+        "MachineImage.genericLinux({'eu-west-1': <pinned deprecated AL2 id>}) -> the InstanceAmi parameter, which the check fills with a deprecated AL2 build it derives per region via DescribeImages IncludeDeprecated=True.",
+        "requireImdsv2: true -> the launch template CDK synthesises for it, carrying MetadataOptions HttpTokens=required.",
+        "Fixed physical names (VPC, security group, role, instance profile) -> left to CloudFormation, which derives them from the stack name, itself a ctx.unique_name('sim2real-...').",
+        "CfnOutput exportName -> plain Outputs. A cross-stack Export name is account-global and would collide between two concurrent stacks in one account."
+      ],
+      "departures": [
+        "The AZ is a parameter derived by the check from describe_instance_type_offerings intersected with describe_availability_zones, so t3.micro is known to be offered there.",
+        "The stack runs in the run's region, not eu-west-1: no converted claim depends on the region."
+      ]
+    }
+  },
+  "Parameters": {
+    "InstanceAz": {"Type": "String", "Description": "An available AZ that offers t3.micro, derived by the check."},
+    "InstanceAmi": {"Type": "AWS::EC2::Image::Id", "Description": "A deprecated Amazon Linux 2 AMI, derived by the check."}
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.0.0.0/16", "EnableDnsSupport": true, "EnableDnsHostnames": true,
+        "Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]
+      }
+    },
+    "Igw": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {"Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]}
+    },
+    "IgwAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {"VpcId": {"Ref": "Vpc"}, "InternetGatewayId": {"Ref": "Igw"}}
+    },
+    "PublicSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"}, "CidrBlock": "10.0.0.0/24",
+        "AvailabilityZone": {"Ref": "InstanceAz"}, "MapPublicIpOnLaunch": true,
+        "Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {"VpcId": {"Ref": "Vpc"},
+                     "Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]}
+    },
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": ["IgwAttachment"],
+      "Properties": {"RouteTableId": {"Ref": "PublicRouteTable"},
+                     "DestinationCidrBlock": "0.0.0.0/0", "GatewayId": {"Ref": "Igw"}}
+    },
+    "SubnetRouteTableAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {"RouteTableId": {"Ref": "PublicRouteTable"}, "SubnetId": {"Ref": "PublicSubnet"}}
+    },
+    "SshPrefixList": {
+      "Type": "AWS::EC2::PrefixList",
+      "Properties": {
+        "PrefixListName": {"Fn::Sub": "${AWS::StackName}-ssh-network"},
+        "AddressFamily": "IPv4", "MaxEntries": 1,
+        "Entries": [{"Cidr": "203.0.113.0/24", "Description": "documentation range standing in for the corporate network"}],
+        "Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]
+      }
+    },
+    "InstanceSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Security group for EC2 instance",
+        "VpcId": {"Ref": "Vpc"},
+        "SecurityGroupIngress": [{
+          "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+          "SourcePrefixListId": {"Ref": "SshPrefixList"},
+          "Description": "Allow SSH access from the managed network prefix list"
+        }],
+        "SecurityGroupEgress": [{"IpProtocol": "-1", "CidrIp": "0.0.0.0/0", "Description": "Allow all outbound traffic by default"}],
+        "Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]
+      }
+    },
+    "InstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+        },
+        "Description": "IAM role for EC2 instance with SSM access",
+        "ManagedPolicyArns": [{"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"}],
+        "Tags": [{"Key": "sim2real", "Value": "troubleshooting-multiservice"}]
+      }
+    },
+    "InstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {"Roles": [{"Ref": "InstanceRole"}]}
+    },
+    "ImdsV2LaunchTemplate": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateData": {"MetadataOptions": {"HttpTokens": "required"}}
+      }
+    },
+    "Instance": {
+      "Type": "AWS::EC2::Instance",
+      "DependsOn": ["DefaultRoute", "SubnetRouteTableAssociation"],
+      "Properties": {
+        "ImageId": {"Ref": "InstanceAmi"},
+        "InstanceType": "t3.micro",
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "SecurityGroupIds": [{"Fn::GetAtt": ["InstanceSecurityGroup", "GroupId"]}],
+        "IamInstanceProfile": {"Ref": "InstanceProfile"},
+        "LaunchTemplate": {"LaunchTemplateId": {"Ref": "ImdsV2LaunchTemplate"},
+                           "Version": {"Fn::GetAtt": ["ImdsV2LaunchTemplate", "LatestVersionNumber"]}},
+        "BlockDeviceMappings": [{"DeviceName": "/dev/xvda",
+                                 "Ebs": {"VolumeSize": 8, "VolumeType": "gp2", "Encrypted": false, "DeleteOnTermination": true}}],
+        "Tags": [{"Key": "Name", "Value": "sim2real-vscan-vulnerable-host"},
+                 {"Key": "sim2real", "Value": "troubleshooting-multiservice"}]
+      }
+    }
+  },
+  "Outputs": {
+    "VPCId": {"Value": {"Ref": "Vpc"}},
+    "EC2InstanceId": {"Value": {"Ref": "Instance"}},
+    "EC2InstancePrivateIp": {"Value": {"Fn::GetAtt": ["Instance", "PrivateIp"]}},
+    "EC2SecurityGroupId": {"Value": {"Fn::GetAtt": ["InstanceSecurityGroup", "GroupId"]}},
+    "EC2RoleName": {"Value": {"Ref": "InstanceRole"}},
+    "EC2InstanceProfileName": {"Value": {"Ref": "InstanceProfile"}},
+    "EC2AmiId": {"Value": {"Ref": "InstanceAmi"}},
+    "EC2InstancePublicIp": {"Value": {"Fn::GetAtt": ["Instance", "PublicIp"]}},
+    "EC2InstancePublicDns": {"Value": {"Fn::GetAtt": ["Instance", "PublicDnsName"]}},
+    "InternetGatewayId": {"Value": {"Ref": "Igw"}},
+    "SshPrefixListId": {"Value": {"Ref": "SshPrefixList"}}
+  }
+}

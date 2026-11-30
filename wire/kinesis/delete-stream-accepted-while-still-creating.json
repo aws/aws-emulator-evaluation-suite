@@ -1,0 +1,165 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesis-delete-stream-accepted-while-still-creating",
+  "scenario": "delete-stream-accepted-while-still-creating",
+  "task": "DeleteStream sent immediately after CreateStream, before the stream leaves CREATING, is accepted; DescribeStreamSummary then confirms the stream is gone.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "kinesis",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesis"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kdc-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "ShardCount": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Stream {{stream_name}} under account {{account}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      },
+      "expect_status": 400
+    }
+  ]
+}

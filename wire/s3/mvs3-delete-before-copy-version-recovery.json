@@ -1,0 +1,537 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-mvs3-delete-before-copy-version-recovery",
+  "scenario": "mvs3-delete-before-copy-version-recovery",
+  "task": "On a versioned bucket, deleting the source key before copying it leaves a delete marker: CopyObject and GetObject on the key then answer 404 NoSuchKey with x-amz-delete-marker true, a copy naming the marker's version id is refused 400, and a copy naming the original version id restores the move with x-amz-copy-source-version-id echoing it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "input",
+      "pinned": "sim2real-probe-mvs3-before-copy-versio-{{name_token}}"
+    },
+    {
+      "name": "v1",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$headers.x-amz-version-id"
+      }
+    },
+    {
+      "name": "m1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$headers.x-amz-version-id"
+      }
+    },
+    {
+      "name": "vd",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 8,
+        "path": "$headers.x-amz-version-id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketVersioning",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?versioning",
+        "headers": {},
+        "body": "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Enabled</Status></VersioningConfiguration>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/sourc/config/data.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "id,name,value\n1,test,100\n2,prod,200"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "OQOEiw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^[A-Za-z0-9._-]{32}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/sourc/config/data.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-delete-marker": "true"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^[A-Za-z0-9._-]{32}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/source/config/data.csv",
+        "headers": {
+          "x-amz-copy-source": "{{bucket}}/sourc/config/data.csv"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "sourc/config/data.csv",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-delete-marker": "true",
+          "x-amz-version-id": "{{m1}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/sourc/config/data.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "sourc/config/data.csv",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-delete-marker": "true",
+          "x-amz-version-id": "{{m1}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/source/config/data.csv",
+        "headers": {
+          "x-amz-copy-source": "{{bucket}}/sourc/config/data.csv?versionId={{m1}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "The source of a copy request may not specifically refer to a delete marker by version id.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/source/config/data.csv",
+        "headers": {
+          "x-amz-copy-source": "{{bucket}}/sourc/config/data.csv?versionId={{v1}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyObjectResult": {
+            "LastModified": "<shaped-not-asserted>",
+            "ETag": "\"19be9a6143149bce8fdafbf2b670646c\"",
+            "ChecksumCRC32": "OQOEiw==",
+            "ChecksumType": "FULL_OBJECT"
+          }
+        },
+        "headers": {
+          "x-amz-copy-source-version-id": "{{v1}}",
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^[A-Za-z0-9._-]{32}$"
+          },
+          {
+            "path": "$.CopyObjectResult.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/source/config/data.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "id,name,value\n1,test,100\n2,prod,200",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "OQOEiw==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "x-amz-version-id": "{{vd}}",
+          "content-type": "text/csv",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^[A-Z][a-z]{2}, \\d{2} [A-Z][a-z]{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=sourc%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "sourc/",
+            "KeyCount": "0",
+            "MaxKeys": "1000",
+            "IsTruncated": "false"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}?delete",
+        "headers": {},
+        "body": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Quiet>true</Quiet><Object><Key>sourc/config/data.csv</Key><VersionId>{{v1}}</VersionId></Object><Object><Key>sourc/config/data.csv</Key><VersionId>{{m1}}</VersionId></Object><Object><Key>source/config/data.csv</Key><VersionId>{{vd}}</VersionId></Object></Delete>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

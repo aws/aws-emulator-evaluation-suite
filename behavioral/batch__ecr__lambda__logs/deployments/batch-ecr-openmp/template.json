@@ -1,0 +1,273 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "An ECR repository, Batch compute environment, job queue and OpenMP job definition, a Lambda and a log group, for the lifecycle replay that diagnoses a Batch job producing no logs.",
+  "Parameters": {
+    "RepositoryName": {
+      "Type": "String"
+    },
+    "JobQueueName": {
+      "Type": "String"
+    },
+    "JobDefinitionName": {
+      "Type": "String"
+    },
+    "ComputeEnvironmentName": {
+      "Type": "String"
+    },
+    "LogGroupName": {
+      "Type": "String"
+    },
+    "SubnetIds": {
+      "Type": "List<AWS::EC2::Subnet::Id>"
+    },
+    "SecurityGroupId": {
+      "Type": "AWS::EC2::SecurityGroup::Id"
+    }
+  },
+  "Resources": {
+    "OpenMPBenchmarkRepo": {
+      "Type": "AWS::ECR::Repository",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RepositoryName": {
+          "Ref": "RepositoryName"
+        },
+        "EmptyOnDelete": true,
+        "LifecyclePolicy": {
+          "LifecyclePolicyText": "{\"rules\": [{\"rulePriority\": 1, \"description\": \"Keep only 10 images\", \"selection\": {\"tagStatus\": \"any\", \"countType\": \"imageCountMoreThan\", \"countNumber\": 10}, \"action\": {\"type\": \"expire\"}}]}"
+        }
+      }
+    },
+    "OpenMPLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "LogGroupName": {
+          "Ref": "LogGroupName"
+        },
+        "RetentionInDays": 7
+      }
+    },
+    "BatchJobRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+          }
+        ]
+      }
+    },
+    "OpenMPComputeEnv": {
+      "Type": "AWS::Batch::ComputeEnvironment",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "ComputeEnvironmentName": {
+          "Ref": "ComputeEnvironmentName"
+        },
+        "Type": "MANAGED",
+        "State": "ENABLED",
+        "ComputeResources": {
+          "Type": "FARGATE",
+          "MaxvCpus": 4,
+          "Subnets": {
+            "Ref": "SubnetIds"
+          },
+          "SecurityGroupIds": [
+            {
+              "Ref": "SecurityGroupId"
+            }
+          ]
+        }
+      }
+    },
+    "OpenMPJobQueue": {
+      "Type": "AWS::Batch::JobQueue",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "JobQueueName": {
+          "Ref": "JobQueueName"
+        },
+        "Priority": 1,
+        "State": "ENABLED",
+        "ComputeEnvironmentOrder": [
+          {
+            "Order": 1,
+            "ComputeEnvironment": {
+              "Ref": "OpenMPComputeEnv"
+            }
+          }
+        ]
+      }
+    },
+    "OpenMPJobDefinition": {
+      "Type": "AWS::Batch::JobDefinition",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "JobDefinitionName": {
+          "Ref": "JobDefinitionName"
+        },
+        "Type": "container",
+        "PlatformCapabilities": [
+          "FARGATE"
+        ],
+        "ContainerProperties": {
+          "Image": {
+            "Fn::GetAtt": [
+              "OpenMPBenchmarkRepo",
+              "RepositoryUri"
+            ]
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "BatchJobRole",
+              "Arn"
+            ]
+          },
+          "JobRoleArn": {
+            "Fn::GetAtt": [
+              "BatchJobRole",
+              "Arn"
+            ]
+          },
+          "ResourceRequirements": [
+            {
+              "Type": "VCPU",
+              "Value": "0.25"
+            },
+            {
+              "Type": "MEMORY",
+              "Value": "512"
+            }
+          ],
+          "NetworkConfiguration": {
+            "AssignPublicIp": "ENABLED"
+          }
+        }
+      }
+    },
+    "SubmitJobFunctionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "SubmitJob",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "batch:SubmitJob",
+                  "Resource": [
+                    {
+                      "Ref": "OpenMPJobQueue"
+                    },
+                    {
+                      "Ref": "OpenMPJobDefinition"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "SubmitBatchJobFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Timeout": 60,
+        "Role": {
+          "Fn::GetAtt": [
+            "SubmitJobFunctionRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "ZipFile": "REPLACED_AT_DEPLOY_TIME_FROM_ESTATE_HANDLER_SRC"
+        },
+        "Environment": {
+          "Variables": {
+            "JOB_QUEUE": {
+              "Ref": "OpenMPJobQueue"
+            },
+            "JOB_DEFINITION": {
+              "Ref": "OpenMPJobDefinition"
+            }
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "EcrRepositoryName": {
+      "Value": {
+        "Ref": "OpenMPBenchmarkRepo"
+      }
+    },
+    "EcrRepositoryUri": {
+      "Value": {
+        "Fn::GetAtt": [
+          "OpenMPBenchmarkRepo",
+          "RepositoryUri"
+        ]
+      }
+    },
+    "JobQueueArn": {
+      "Value": {
+        "Ref": "OpenMPJobQueue"
+      }
+    },
+    "JobDefinitionArn": {
+      "Value": {
+        "Ref": "OpenMPJobDefinition"
+      }
+    },
+    "ComputeEnvironmentArn": {
+      "Value": {
+        "Ref": "OpenMPComputeEnv"
+      }
+    },
+    "FunctionName": {
+      "Value": {
+        "Ref": "SubmitBatchJobFunction"
+      }
+    },
+    "LogGroupName": {
+      "Value": {
+        "Ref": "OpenMPLogGroup"
+      }
+    }
+  }
+}

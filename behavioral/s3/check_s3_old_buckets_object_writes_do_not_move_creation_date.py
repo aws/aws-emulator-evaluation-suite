@@ -1,0 +1,137 @@
+"""s3-old-buckets-object-writes-do-not-move-creation-date."""
+
+from __future__ import annotations
+
+import datetime as dt
+import time
+
+from behavioral_harness import tags
+
+CHECK = "s3-old-buckets-object-writes-do-not-move-creation-date"
+GROUP = "creation-date-views"
+SERVICES = ["s3"]
+
+
+@tags("axis:happy-path", "cap:c4", "concern:data-plane", "dp:api", "plane:data")
+def run(ctx) -> None:
+    """Put and delete object calls leave a bucket's CreationDate unchanged in both the regional and
+    us-east-1 views, while a config write on a sibling bucket in the same window moves the sibling's
+    regional date — the differential barrier proving the regional view is live, not inert."""
+    region = _regional(ctx)
+    east = ctx.client("s3", region="us-east-1")
+    s3 = ctx.client("s3", region=region)
+    tok = ctx.unique_name("sim2real-scn-oldb-obj-")
+    data = _new_bucket(ctx, f"{tok}-data", region, exact=True)
+    sibling = _new_bucket(ctx, f"{tok}-cfg", region, exact=True)
+    start = _poll(lambda: _dates(east, tok), lambda d: len(d) == 2, timeout_s=60.0,
+                  description="both buckets list via us-east-1")
+    _poll(lambda: dt.datetime.now(dt.timezone.utc),
+          lambda now: now >= max(start.values()) + dt.timedelta(seconds=3),
+          timeout_s=30.0, interval_s=0.5, description="the clock passes the creation second")
+
+    for i in range(3):
+        s3.put_object(Bucket=data, Key=f"seed/{i}.txt", Body=f"row {i}\n".encode())
+    s3.delete_object(Bucket=data, Key="seed/0.txt")
+    keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket=data).get("Contents") or [])
+    assert keys == ["seed/1.txt", "seed/2.txt"], f"the object writes must have landed; listing gave {keys!r}"
+    s3.put_bucket_tagging(Bucket=sibling, Tagging={"TagSet": [{"Key": "probe", "Value": "age"}]})
+
+    regional = _poll(lambda: _dates(s3, tok), lambda d: d[sibling] != start[sibling], timeout_s=90.0,
+                     description="the sibling's regional date moves after its tag write (barrier)")
+    assert regional[data] == start[data], (
+        f"object writes must not move CreationDate in the {region} view: "
+        f"{start[data].isoformat()} -> {regional[data].isoformat()}"
+    )
+    via_east = _dates(east, tok)
+    assert via_east[data] == start[data], (
+        f"object writes must not move CreationDate in the us-east-1 view: "
+        f"{start[data].isoformat()} -> {via_east[data].isoformat()}"
+    )
+
+
+def _regional(ctx) -> str:
+    """A region whose S3 endpoint is NOT us-east-1: the region, or us-west-2 when that is us-east-1.
+
+    The task's answer depends on WHICH endpoint lists the buckets, so every check here pins both views
+    explicitly instead of inheriting whatever region the run happens to use.
+    """
+    return ctx.region if ctx.region != "us-east-1" else "us-west-2"
+
+
+def _new_bucket(ctx, prefix_or_name: str, region: str, *, exact: bool = False) -> str:
+    """Create a bucket homed in `region` and register its teardown immediately."""
+    name = prefix_or_name if exact else ctx.unique_name(prefix_or_name)
+    s3 = ctx.client("s3", region=region)
+    params = {"Bucket": name}
+    if region != "us-east-1":
+        params["CreateBucketConfiguration"] = {"LocationConstraint": region}
+    s3.create_bucket(**params)
+    ctx.on_cleanup(lambda: _empty_and_delete_bucket(s3, name))
+    return name
+
+
+def _empty_and_delete_bucket(s3, bucket: str) -> None:
+    """Delete every object version and delete marker, then the bucket; raise unless already gone."""
+    try:
+        for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket):
+            objs = [{"Key": v["Key"], "VersionId": v["VersionId"]}
+                    for v in (page.get("Versions") or []) + (page.get("DeleteMarkers") or [])]
+            if objs:
+                failed = s3.delete_objects(Bucket=bucket, Delete={"Objects": objs}).get("Errors")
+                if failed:
+                    raise RuntimeError(f"DeleteObjects left {len(failed)} object(s): {failed[:3]}")
+    except Exception as exc:  # noqa: BLE001 - re-raised unless already gone
+        if "NoSuchBucket" not in str(exc):
+            raise RuntimeError(f"could not empty {bucket}: {exc}") from exc
+    try:
+        s3.delete_bucket(Bucket=bucket)
+    except Exception as exc:  # noqa: BLE001
+        if "NoSuchBucket" not in str(exc):
+            raise RuntimeError(f"could not delete bucket {bucket}: {exc}") from exc
+
+
+def _list_all(s3, **kwargs) -> list[dict]:
+    """Every bucket entry, following ContinuationToken. MaxBuckets is what turns the token on."""
+    out: list[dict] = []
+    params = {"MaxBuckets": 1000, **kwargs}
+    while True:
+        resp = s3.list_buckets(**params)
+        out += resp.get("Buckets") or []
+        token = resp.get("ContinuationToken")
+        if not token:
+            return out
+        params["ContinuationToken"] = token
+
+
+def _dates(s3, prefix: str) -> dict[str, object]:
+    """name -> CreationDate for every bucket under `prefix`, as this endpoint reports it."""
+    return {b["Name"]: b["CreationDate"] for b in _list_all(s3, Prefix=prefix)}
+
+
+def _poll(probe, predicate, *, timeout_s=60.0, interval_s=2.0, description="condition"):
+    """Poll probe() until predicate(result) holds; return the result, or fail quoting the last one."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while time.monotonic() < deadline:
+        last = probe()
+        if predicate(last):
+            return last
+        time.sleep(interval_s)
+    raise AssertionError(f"{description} not met within {timeout_s}s. Last result: {last!r}")
+
+
+def _error(fn) -> tuple[str, int]:
+    """(code, HTTP status) of the ClientError fn() raises; fails when the call SUCCEEDS."""
+    from botocore.exceptions import ClientError
+
+    try:
+        fn()
+    except ClientError as exc:
+        return exc.response["Error"]["Code"], exc.response["ResponseMetadata"]["HTTPStatusCode"]
+    raise AssertionError("the call succeeded; real AWS rejects it, so there is no error code")
+
+
+if __name__ == "__main__":
+    from fidelity_tests_runner import main
+
+    main(run)

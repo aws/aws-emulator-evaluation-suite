@@ -1,0 +1,111 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Carved estate: a zero-desired Fargate service in isolated subnets whose two containers reference tags in an empty ECR repository. No NAT gateway, no internet gateway, no VPC endpoints.",
+  "Parameters": {
+    "ServiceName": {"Type": "String"},
+    "VpcCidr": {"Type": "String", "Default": "10.94.0.0/16"},
+    "SubnetACidr": {"Type": "String", "Default": "10.94.0.0/19"},
+    "SubnetBCidr": {"Type": "String", "Default": "10.94.32.0/19"}
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {"CidrBlock": {"Ref": "VpcCidr"}, "EnableDnsHostnames": true, "EnableDnsSupport": true,
+                     "Tags": [{"Key": "sim2real", "Value": "ecsdeploy"}, {"Key": "Name", "Value": {"Ref": "ServiceName"}}]}
+    },
+    "SubnetA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {"VpcId": {"Ref": "Vpc"}, "CidrBlock": {"Ref": "SubnetACidr"},
+                     "AvailabilityZone": {"Fn::Select": [0, {"Fn::GetAZs": ""}]}, "MapPublicIpOnLaunch": false,
+                     "Tags": [{"Key": "sim2real", "Value": "ecsdeploy"}]}
+    },
+    "SubnetB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {"VpcId": {"Ref": "Vpc"}, "CidrBlock": {"Ref": "SubnetBCidr"},
+                     "AvailabilityZone": {"Fn::Select": [1, {"Fn::GetAZs": ""}]}, "MapPublicIpOnLaunch": false,
+                     "Tags": [{"Key": "sim2real", "Value": "ecsdeploy"}]}
+    },
+    "RouteTableA": {"Type": "AWS::EC2::RouteTable", "Properties": {"VpcId": {"Ref": "Vpc"}, "Tags": [{"Key": "sim2real", "Value": "ecsdeploy"}]}},
+    "RouteTableB": {"Type": "AWS::EC2::RouteTable", "Properties": {"VpcId": {"Ref": "Vpc"}, "Tags": [{"Key": "sim2real", "Value": "ecsdeploy"}]}},
+    "RouteTableAssocA": {"Type": "AWS::EC2::SubnetRouteTableAssociation", "Properties": {"SubnetId": {"Ref": "SubnetA"}, "RouteTableId": {"Ref": "RouteTableA"}}},
+    "RouteTableAssocB": {"Type": "AWS::EC2::SubnetRouteTableAssociation", "Properties": {"SubnetId": {"Ref": "SubnetB"}, "RouteTableId": {"Ref": "RouteTableB"}}},
+    "ServiceSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {"GroupDescription": "Security group for ECS service tasks", "VpcId": {"Ref": "Vpc"},
+                     "SecurityGroupEgress": [{"IpProtocol": "-1", "CidrIp": "0.0.0.0/0"}],
+                     "Tags": [{"Key": "sim2real", "Value": "ecsdeploy"}]}
+    },
+    "Repository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {"ImageScanningConfiguration": {"ScanOnPush": false},
+                     "EncryptionConfiguration": {"EncryptionType": "AES256"}},
+      "DeletionPolicy": "Delete"
+    },
+    "Cluster": {
+      "Type": "AWS::ECS::Cluster",
+      "Properties": {"ClusterSettings": [{"Name": "containerInsights", "Value": "enabled"}]}
+    },
+    "RouterLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {"RetentionInDays": 1},
+      "DeletionPolicy": "Delete"
+    },
+    "TaskExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole"}]},
+        "ManagedPolicyArns": [{"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"}],
+        "Policies": [{"PolicyName": "ecr-pull", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
+          {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], "Resource": {"Fn::GetAtt": ["Repository", "Arn"]}},
+          {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"}]}}]
+      }
+    },
+    "TaskRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {"AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole"}]}}
+    },
+    "TaskDefinition": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Cpu": "2048", "Memory": "4096", "NetworkMode": "awsvpc", "RequiresCompatibilities": ["FARGATE"],
+        "ExecutionRoleArn": {"Fn::GetAtt": ["TaskExecutionRole", "Arn"]},
+        "TaskRoleArn": {"Fn::GetAtt": ["TaskRole", "Arn"]},
+        "EphemeralStorage": {"SizeInGiB": 40},
+        "ContainerDefinitions": [
+          {"Name": "log-router", "Essential": false, "Cpu": 256, "MemoryReservation": 512,
+           "Image": {"Fn::Sub": "${Repository.RepositoryUri}:fluent-bit-latest"},
+           "FirelensConfiguration": {"Type": "fluentbit"},
+           "LogConfiguration": {"LogDriver": "awslogs", "Options": {"awslogs-group": {"Ref": "RouterLogGroup"}, "awslogs-region": {"Ref": "AWS::Region"}, "awslogs-stream-prefix": "log-router"}}},
+          {"Name": "service", "Essential": true, "Cpu": 1792, "Memory": 4096,
+           "Image": {"Fn::Sub": "${Repository.RepositoryUri}:latest"},
+           "PortMappings": [{"ContainerPort": 8443, "Protocol": "tcp"}],
+           "LogConfiguration": {"LogDriver": "awsfirelens"}}
+        ]
+      }
+    },
+    "Service": {
+      "Type": "AWS::ECS::Service",
+      "DependsOn": ["RouteTableAssocA", "RouteTableAssocB"],
+      "Properties": {
+        "ServiceName": {"Ref": "ServiceName"},
+        "Cluster": {"Ref": "Cluster"},
+        "TaskDefinition": {"Ref": "TaskDefinition"},
+        "DesiredCount": 0,
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "1.4.0",
+        "EnableExecuteCommand": false,
+        "DeploymentConfiguration": {"DeploymentCircuitBreaker": {"Enable": true, "Rollback": true},
+                                    "MaximumPercent": 200, "MinimumHealthyPercent": 50},
+        "NetworkConfiguration": {"AwsvpcConfiguration": {"AssignPublicIp": "DISABLED",
+          "Subnets": [{"Ref": "SubnetA"}, {"Ref": "SubnetB"}],
+          "SecurityGroups": [{"Fn::GetAtt": ["ServiceSecurityGroup", "GroupId"]}]}}
+      }
+    }
+  },
+  "Outputs": {
+    "EcsClusterName": {"Value": {"Ref": "Cluster"}},
+    "EcsServiceName": {"Value": {"Fn::GetAtt": ["Service", "Name"]}},
+    "EcrRepositoryName": {"Value": {"Ref": "Repository"}},
+    "VpcId": {"Value": {"Ref": "Vpc"}}
+  }
+}

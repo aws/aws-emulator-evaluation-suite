@@ -1,0 +1,166 @@
+"""intrinsic-array-range-single-element-and-negative-bounds."""
+from __future__ import annotations
+
+import json
+import time
+
+from botocore.exceptions import ClientError
+
+from behavioral_harness import tags
+
+CHECK = "intrinsic-array-range-single-element-and-negative-bounds"
+GROUP = "intrinsic_functions"
+SERVICES = ["stepfunctions"]
+
+_DONE = {"SUCCEEDED", "FAILED", "TIMED_OUT", "ABORTED"}
+
+
+def _time_left(ctx, default_s: float = 600.0) -> float:
+    """Seconds the runner leaves this check, or ``default_s`` outside a runner's budget."""
+    left = ctx.time_left()
+    return default_s if left is None else left
+
+
+@tags("axis:happy-path", "cap:c3", "concern:data-plane", "dp:api", "plane:data")
+def run(ctx) -> None:
+    """States.ArrayRange at its edges: equal bounds give one element, a step wider than the span
+    gives only the start, negative bounds count through zero inclusively, and a step pointing
+    away from the end gives an empty array.
+
+    Reference: https://docs.aws.amazon.com/step-functions/latest/dg/intrinsic-functions.html
+    """
+    sfn = ctx.client("stepfunctions")
+    machine = _machine(ctx, sfn, _role(ctx), {
+        "StartAt": "Range",
+        "States": {
+            "Range": {
+                "Type": "Pass",
+                "Parameters": {"seq.$": "States.ArrayRange($.first, $.last, $.step)"},
+                "ResultPath": "$.out",
+                "Next": "Count",
+            },
+            "Count": {
+                "Type": "Pass",
+                "Parameters": {
+                    "seq.$": "$.out.seq",
+                    "n.$": "States.ArrayLength($.out.seq)",
+                },
+                "End": True,
+            },
+        },
+    })
+
+    cases = [
+        ((7, 7, 1), [7]),
+        ((0, 0, -3), [0]),
+        ((2, 9, 50), [2]),
+        ((-3, 2, 1), [-3, -2, -1, 0, 1, 2]),
+        ((-1, -9, -4), [-1, -5, -9]),
+        ((10, 1, -4), [10, 6, 2]),
+        ((1, 5, -1), []),
+    ]
+    for (first, last, step), want in cases:
+        desc = _execute(ctx, sfn, machine, {"first": first, "last": last, "step": step})
+        assert desc["status"] == "SUCCEEDED", (
+            f"ArrayRange({first}, {last}, {step}) ended {desc['status']!r}: "
+            f"error={desc.get('error')!r} cause={desc.get('cause')!r}"
+        )
+        out = json.loads(desc["output"])
+        assert out["seq"] == want, (
+            f"ArrayRange({first}, {last}, {step}) gave {out['seq']!r}, expected {want!r}"
+        )
+        assert out["n"] == len(want), (
+            f"ArrayLength of ArrayRange({first}, {last}, {step}) gave {out['n']!r}, "
+            f"expected {len(want)}"
+        )
+    _retire(ctx, sfn, machine)
+
+
+def _role(ctx) -> str:
+    """A role Step Functions may assume; Pass states call nothing, so it carries no policy."""
+    iam = ctx.client("iam")
+    name = ctx.unique_name("sim2real-sfn-range-")
+    trust = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Principal": {"Service": "states.amazonaws.com"},
+        "Action": "sts:AssumeRole"}]}
+    arn = iam.create_role(
+        RoleName=name, AssumeRolePolicyDocument=json.dumps(trust),
+        Tags=[{"Key": "sim2real", "Value": CHECK}],
+    )["Role"]["Arn"]
+    ctx.on_cleanup(_teardown(lambda: iam.delete_role(RoleName=name), "NoSuchEntity"))
+    return arn
+
+
+def _machine(ctx, sfn, role_arn: str, definition: dict) -> str:
+    """Create a STANDARD machine, retrying only while the new role is not yet assumable."""
+    name = ctx.unique_name("sim2real-sfn-range-")
+    for attempt in range(10):
+        try:
+            arn = sfn.create_state_machine(
+                name=name, roleArn=role_arn, definition=json.dumps(definition),
+                type="STANDARD", tags=[{"key": "sim2real", "value": CHECK}],
+            )["stateMachineArn"]
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "AccessDeniedException" or attempt == 9:
+                raise
+            time.sleep(min(2 ** attempt, 10))
+            continue
+        ctx.on_cleanup(_teardown(lambda: sfn.delete_state_machine(stateMachineArn=arn),
+                                 "StateMachineDoesNotExist"))
+        return arn
+    raise AssertionError("CreateStateMachine never accepted the role")
+
+
+def _retire(ctx, sfn, arn: str) -> None:
+    """Delete the machine and poll until it is gone, so the role it uses outlives it."""
+    sfn.delete_state_machine(stateMachineArn=arn)
+    budget = max(30.0, _time_left(ctx) - 45.0)
+    deadline = time.monotonic() + budget
+    while True:
+        try:
+            status = sfn.describe_state_machine(stateMachineArn=arn)["status"]
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "StateMachineDoesNotExist":
+                return
+            raise
+        if time.monotonic() > deadline:
+            raise AssertionError(f"state machine still {status!r} {budget:.0f} s after its delete")
+        time.sleep(2)
+
+
+def _execute(ctx, sfn, machine: str, payload: dict) -> dict:
+    """Start one execution and poll DescribeExecution to a terminal status."""
+    arn = sfn.start_execution(stateMachineArn=machine, input=json.dumps(payload))["executionArn"]
+    ctx.on_cleanup(_teardown(lambda: _stop(sfn, arn), "ExecutionDoesNotExist"))
+    deadline = time.monotonic() + max(20.0, min(120.0, _time_left(ctx) - 30.0))
+    while True:
+        desc = sfn.describe_execution(executionArn=arn)
+        if desc["status"] in _DONE:
+            return desc
+        if time.monotonic() > deadline:
+            raise AssertionError(f"execution still {desc['status']!r} at its deadline")
+        time.sleep(1)
+
+
+def _stop(sfn, arn: str) -> None:
+    if sfn.describe_execution(executionArn=arn)["status"] == "RUNNING":
+        sfn.stop_execution(executionArn=arn)
+
+
+def _teardown(undo, *not_found: str):
+    """A cleanup running ``undo()`` where a failed delete raises."""
+
+    def run_undo() -> None:
+        try:
+            undo()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in not_found:
+                return
+            raise
+
+    return run_undo
+
+
+if __name__ == "__main__":
+    from fidelity_tests_runner import main
+    main(run)

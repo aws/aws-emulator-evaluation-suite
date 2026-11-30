@@ -24,6 +24,7 @@ Which kind of outcome the test asserts; exactly one per test.
 - `axis:rejection`: A negative test: AWS rejects the request, and the emulator must too, with the same error code and unchanged state. A function error returned by a successful invocation is not a rejection.
 - `axis:happy-path`: A positive test: the operation succeeds, and its observable outcome matches AWS.
 - `axis:negative-delivery`: A delivery negative: the emulator must not deliver, and the assertion is an absence observed at the destination (a non-matching event never arrives, a filtered record is not written). A synchronous call refused with an error code is `rejection`.
+- `axis:precedence`: A precedence negative: two inputs, each refused by its own single-break test, are broken in one call, and the test asserts the one error code and exact message AWS returns for the refusal that wins. A call that breaks one input is `rejection`.
 
 ## `timing`
 

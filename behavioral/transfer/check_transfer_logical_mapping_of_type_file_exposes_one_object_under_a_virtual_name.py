@@ -269,7 +269,7 @@ def _online(ctx, transfer, server_id: str) -> dict:
 
 
 def _all_keys(s3, bucket: str, prefix: str = '') -> set:
-    """Every key in the bucket, fully paginated. The sandbox accounts are a shared pool and a
+    """Every key in the bucket, fully paginated. The sandbox accounts are a shared account and a
     membership assertion off page one is a latent flake, not a fidelity signal."""
     keys = set()
     for page in s3.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=prefix):

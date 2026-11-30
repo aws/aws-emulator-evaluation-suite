@@ -1,0 +1,145 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A Rekognition S3 trigger: image bucket, labels table and the conditional-putItem handler.",
+  "Parameters": {
+    "BucketName": {
+      "Type": "String",
+      "Description": "Globally unique image bucket name, from ctx.unique_name."
+    },
+    "TableName": {
+      "Type": "String",
+      "Description": "Account-global labels table name, from ctx.unique_name."
+    },
+    "FunctionName": {
+      "Type": "String",
+      "Description": "Account-global handler name, from ctx.unique_name."
+    },
+    "HandlerSource": {
+      "Type": "String",
+      "Description": "index.js, verbatim from the check's _Handler.SRC. Passed in rather than embedded so exactly one copy of the handler exists in this suite and the check can grade it."
+    }
+  },
+  "Resources": {
+    "LabelsTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": {"Ref": "TableName"},
+        "AttributeDefinitions": [
+          {"AttributeName": "image_name", "AttributeType": "S"}
+        ],
+        "KeySchema": [
+          {"AttributeName": "image_name", "KeyType": "HASH"}
+        ],
+        "ProvisionedThroughput": {"ReadCapacityUnits": 5, "WriteCapacityUnits": 5},
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "HandlerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "lambda.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "sim2real-handler",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents",
+                    "rekognition:DetectLabels",
+                    "dynamodb:PutItem",
+                    "s3:GetObject"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "Handler": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {"Ref": "FunctionName"},
+        "Runtime": "nodejs20.x",
+        "Handler": "index.handler",
+        "Timeout": 60,
+        "Role": {"Fn::GetAtt": ["HandlerRole", "Arn"]},
+        "Code": {"ZipFile": {"Ref": "HandlerSource"}},
+        "Environment": {
+          "Variables": {
+            "BUCKET_NAME": {"Ref": "BucketName"},
+            "TABLE_NAME": {"Ref": "TableName"}
+          }
+        },
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "InvokePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {"Fn::GetAtt": ["Handler", "Arn"]},
+        "Action": "lambda:InvokeFunction",
+        "Principal": "s3.amazonaws.com",
+        "SourceAccount": {"Ref": "AWS::AccountId"},
+        "SourceArn": {"Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"}
+      }
+    },
+    "ImageBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DependsOn": ["InvokePermission"],
+      "Properties": {
+        "BucketName": {"Ref": "BucketName"},
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "NotificationConfiguration": {
+          "LambdaConfigurations": [
+            {
+              "Event": "s3:ObjectCreated:*",
+              "Function": {"Fn::GetAtt": ["Handler", "Arn"]},
+              "Filter": {"S3Key": {"Rules": [{"Name": "suffix", "Value": ".jpg"}]}}
+            },
+            {
+              "Event": "s3:ObjectCreated:*",
+              "Function": {"Fn::GetAtt": ["Handler", "Arn"]},
+              "Filter": {"S3Key": {"Rules": [{"Name": "suffix", "Value": ".jpeg"}]}}
+            },
+            {
+              "Event": "s3:ObjectCreated:*",
+              "Function": {"Fn::GetAtt": ["Handler", "Arn"]},
+              "Filter": {"S3Key": {"Rules": [{"Name": "suffix", "Value": ".png"}]}}
+            }
+          ]
+        },
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {"Value": {"Ref": "ImageBucket"}, "Description": "S3 bucket for image uploads"},
+    "BucketArn": {"Value": {"Fn::GetAtt": ["ImageBucket", "Arn"]}, "Description": "ARN of the image upload bucket"},
+    "TableName": {"Value": {"Ref": "LabelsTable"}, "Description": "DynamoDB table for Rekognition labels"},
+    "FunctionName": {"Value": {"Ref": "Handler"}, "Description": "Rekognition Lambda function name"},
+    "FunctionArn": {"Value": {"Fn::GetAtt": ["Handler", "Arn"]}, "Description": "ARN of the Rekognition Lambda function"},
+    "SupportedImageFormats": {"Value": ".jpg,.jpeg,.png", "Description": "Supported image formats for Rekognition"}
+  }
+}

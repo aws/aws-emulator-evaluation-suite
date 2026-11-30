@@ -1,0 +1,513 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudcontrol-list-resource-requests-audit-trail",
+  "scenario": "list-resource-requests-audit-trail",
+  "task": "The audit trail of the fixture's own SSM parameter: CreateResource answers IN_PROGRESS; once GetResourceRequestStatus reports the create SUCCESS, ListResourceRequests lists that request under CREATE/SUCCESS and not under CREATE/PENDING|IN_PROGRESS|FAILED; DeleteResource answers IN_PROGRESS and its request is then listed under DELETE/SUCCESS. The teardown's DeleteParameter answering ParameterNotFound confirms the delete took effect.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudcontrol",
+    "capture_region": "us-west-2",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-wire-cloudcontrol-param-"
+    },
+    {
+      "name": "create_request_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.ProgressEvent.RequestToken"
+      }
+    },
+    {
+      "name": "delete_request_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.ProgressEvent.RequestToken"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "CreateResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.CreateResource",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TypeName": "AWS::SSM::Parameter",
+          "DesiredState": "{\"Name\": \"{{resource_name}}\", \"Type\": \"String\", \"Value\": \"initial-value\"}",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProgressEvent": {
+            "EventTime": "<shaped-not-asserted>",
+            "Identifier": "{{resource_name}}",
+            "Operation": "CREATE",
+            "OperationStatus": "IN_PROGRESS",
+            "RequestToken": "<shaped-not-asserted>",
+            "TypeName": "AWS::SSM::Parameter"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ProgressEvent.EventTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.ProgressEvent.RequestToken",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "GetResourceRequestStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.GetResourceRequestStatus",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestToken": "{{create_request_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProgressEvent": {
+            "EventTime": "<shaped-not-asserted>",
+            "Identifier": "{{resource_name}}",
+            "Operation": "CREATE",
+            "OperationStatus": "SUCCESS",
+            "RequestToken": "{{create_request_token}}",
+            "TypeName": "AWS::SSM::Parameter"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ProgressEvent.EventTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ProgressEvent.OperationStatus",
+        "until": [
+          "SUCCESS"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCEL_COMPLETE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "ListResourceRequests",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.ListResourceRequests",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "ResourceRequestStatusFilter": {
+            "Operations": [
+              "CREATE"
+            ],
+            "OperationStatuses": [
+              "SUCCESS"
+            ]
+          },
+          "MaxResults": 100
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResourceRequestStatusSummaries": [
+            {
+              "Identifier": "{{resource_name}}",
+              "Operation": "CREATE",
+              "OperationStatus": "SUCCESS",
+              "RequestToken": "{{create_request_token}}",
+              "TypeName": "AWS::SSM::Parameter"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ResourceRequestStatusSummaries",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "ListResourceRequests",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.ListResourceRequests",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "ResourceRequestStatusFilter": {
+            "Operations": [
+              "CREATE"
+            ],
+            "OperationStatuses": [
+              "PENDING",
+              "IN_PROGRESS",
+              "FAILED"
+            ]
+          },
+          "MaxResults": 100
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResourceRequestStatusSummaries": [
+            {
+              "RequestToken": "{{create_request_token}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ResourceRequestStatusSummaries",
+            "policy": "shape:array-excludes"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "DeleteResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.DeleteResource",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TypeName": "AWS::SSM::Parameter",
+          "Identifier": "{{resource_name}}",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProgressEvent": {
+            "EventTime": "<shaped-not-asserted>",
+            "Identifier": "{{resource_name}}",
+            "Operation": "DELETE",
+            "OperationStatus": "IN_PROGRESS",
+            "RequestToken": "<shaped-not-asserted>",
+            "TypeName": "AWS::SSM::Parameter"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ProgressEvent.EventTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.ProgressEvent.RequestToken",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "GetResourceRequestStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.GetResourceRequestStatus",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestToken": "{{delete_request_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProgressEvent": {
+            "EventTime": "<shaped-not-asserted>",
+            "Identifier": "{{resource_name}}",
+            "Operation": "DELETE",
+            "OperationStatus": "SUCCESS",
+            "RequestToken": "{{delete_request_token}}",
+            "TypeName": "AWS::SSM::Parameter"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ProgressEvent.EventTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ProgressEvent.OperationStatus",
+        "until": [
+          "SUCCESS"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCEL_COMPLETE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudcontrolapi",
+      "operation": "ListResourceRequests",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CloudApiService.ListResourceRequests",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "ResourceRequestStatusFilter": {
+            "Operations": [
+              "DELETE"
+            ],
+            "OperationStatuses": [
+              "SUCCESS"
+            ]
+          },
+          "MaxResults": 100
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResourceRequestStatusSummaries": [
+            {
+              "Identifier": "{{resource_name}}",
+              "Operation": "DELETE",
+              "OperationStatus": "SUCCESS",
+              "RequestToken": "{{delete_request_token}}",
+              "TypeName": "AWS::SSM::Parameter"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ResourceRequestStatusSummaries",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "ssm",
+      "operation": "DeleteParameter",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DeleteParameter",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{resource_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ]
+}

@@ -1,0 +1,322 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "The Onyx handler, its regression and BAT request tables and their LATEST stream mappings, and the SkippedRecords alarm. Every physical name is derived from the Prefix parameter.",
+ "Parameters": {
+  "Prefix": {
+   "Type": "String",
+   "AllowedPattern": "sim2real-[a-z0-9-]+",
+   "MaxLength": 40
+  },
+  "MetricNamespace": {
+   "Type": "String"
+  }
+ },
+ "Resources": {
+  "RegressionRequestsTable": {
+   "Type": "AWS::DynamoDB::Table",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "TableName": {
+     "Fn::Sub": "${Prefix}-BasaltRegressionRequests-alpha"
+    },
+    "BillingMode": "PAY_PER_REQUEST",
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "id",
+      "AttributeType": "S"
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "id",
+      "KeyType": "HASH"
+     }
+    ],
+    "StreamSpecification": {
+     "StreamViewType": "NEW_AND_OLD_IMAGES"
+    },
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "BasaltRequestsTable": {
+   "Type": "AWS::DynamoDB::Table",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "TableName": {
+     "Fn::Sub": "${Prefix}-BasaltRequests-alpha"
+    },
+    "BillingMode": "PAY_PER_REQUEST",
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "id",
+      "AttributeType": "S"
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "id",
+      "KeyType": "HASH"
+     }
+    ],
+    "StreamSpecification": {
+     "StreamViewType": "NEW_AND_OLD_IMAGES"
+    },
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "OnyxRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "Description": "Execution role for Onyx Lambda handler",
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+     }
+    ],
+    "Policies": [
+     {
+      "PolicyName": "OnyxStreamsAndMetrics",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "dynamodb:ListStreams",
+         "Resource": "*"
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "dynamodb:DescribeStream",
+          "dynamodb:GetRecords",
+          "dynamodb:GetShardIterator"
+         ],
+         "Resource": [
+          {
+           "Fn::GetAtt": [
+            "RegressionRequestsTable",
+            "StreamArn"
+           ]
+          },
+          {
+           "Fn::GetAtt": [
+            "BasaltRequestsTable",
+            "StreamArn"
+           ]
+          }
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:BatchGetItem",
+          "dynamodb:DescribeTable"
+         ],
+         "Resource": [
+          {
+           "Fn::GetAtt": [
+            "RegressionRequestsTable",
+            "Arn"
+           ]
+          },
+          {
+           "Fn::GetAtt": [
+            "BasaltRequestsTable",
+            "Arn"
+           ]
+          }
+         ]
+        },
+        {
+         "Effect": "Allow",
+         "Action": "cloudwatch:PutMetricData",
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "OnyxLogGroup": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "LogGroupName": {
+     "Fn::Sub": "/aws/lambda/${Prefix}-OnyxHandler-alpha"
+    },
+    "RetentionInDays": 3653
+   }
+  },
+  "OnyxFunction": {
+   "Type": "AWS::Lambda::Function",
+   "DependsOn": "OnyxLogGroup",
+   "Properties": {
+    "FunctionName": {
+     "Fn::Sub": "${Prefix}-OnyxHandler-alpha"
+    },
+    "Description": "Lambda function for Onyx integration - processes DynamoDB streams to trigger Quartz tests - alpha stage",
+    "Runtime": "python3.12",
+    "Handler": "index.handler",
+    "Timeout": 300,
+    "MemorySize": 512,
+    "Role": {
+     "Fn::GetAtt": [
+      "OnyxRole",
+      "Arn"
+     ]
+    },
+    "Code": {
+     "ZipFile": "import json\nimport os\nimport logging\nfrom datetime import datetime\n\n# Configure logging\nlog_level = int(os.environ.get(\"LOGLEVEL\", \"20\"))\nlogger = logging.getLogger()\nlogger.setLevel(log_level)\n\n\ndef handler(event, context):\n    \"\"\"\n    Onyx Lambda handler that processes DynamoDB Stream events to trigger Quartz tests.\n\n    Filter logic: Only processes records where OldImage exists AND state changed to IN_PROGRESS.\n    \"\"\"\n    logger.debug(f\"Received event: {json.dumps(event)}\")\n\n    processed_count = 0\n    skipped_count = 0\n\n    for record in event.get(\"Records\", []):\n        event_name = record.get(\"eventName\")\n        event_source = record.get(\"eventSource\", \"\")\n\n        # Handle SQS retry messages differently\n        if event_source == \"aws:sqs\":\n            logger.info(\"Processing retry message from SQS\")\n            # Process retry logic here\n            processed_count += 1\n            continue\n\n        # Get DynamoDB record\n        dynamodb_record = record.get(\"dynamodb\", {})\n\n        # Check if OldImage exists\n        if \"OldImage\" not in dynamodb_record:\n            logger.debug(\n                f\"Skipping record - no OldImage present (event type: {event_name})\"\n            )\n            skipped_count += 1\n            continue\n\n        old_image = dynamodb_record.get(\"OldImage\", {})\n        new_image = dynamodb_record.get(\"NewImage\", {})\n\n        # Extract state values\n        old_state = old_image.get(\"state\", {}).get(\"S\", \"\")\n        new_state = new_image.get(\"state\", {}).get(\"S\", \"\")\n\n        # Check if this is a state change TO IN_PROGRESS\n        if new_state == \"IN_PROGRESS\" and old_state != \"IN_PROGRESS\":\n            request_id = new_image.get(\"id\", {}).get(\"S\", \"unknown\")\n            table_name = (\n                record.get(\"eventSourceARN\", \"\").split(\"/\")[-3]\n                if \"/\" in record.get(\"eventSourceARN\", \"\")\n                else \"unknown\"\n            )\n\n            logger.info(\n                f\"Processing request {request_id} from table {table_name}: state changed from {old_state} to {new_state}\"\n            )\n\n            # Simulate triggering Quartz test\n            logger.info(f\"Triggering Quartz test for request {request_id}\")\n            processed_count += 1\n        else:\n            logger.debug(\n                f\"Skipping record - not a state change to IN_PROGRESS (old: {old_state}, new: {new_state})\"\n            )\n            skipped_count += 1\n\n    logger.info(f\"Processed {processed_count} records, skipped {skipped_count} records\")\n\n    # Publish metric for skipped records (for CloudWatch alarm)\n    if skipped_count > 0:\n        try:\n            import boto3\n\n            cloudwatch = boto3.client(\"cloudwatch\")\n            cloudwatch.put_metric_data(\n                Namespace=os.environ.get(\"ONYX_METRIC_NAMESPACE\", \"Basalt/Onyx\"),\n                MetricData=[\n                    {\n                        \"MetricName\": \"SkippedRecords\",\n                        \"Value\": skipped_count,\n                        \"Unit\": \"Count\",\n                        \"Timestamp\": datetime.utcnow(),\n                    }\n                ],\n            )\n        except Exception as e:\n            logger.warning(f\"Failed to publish skipped records metric: {e}\")\n\n    return {\n        \"statusCode\": 200,\n        \"body\": json.dumps({\"processed\": processed_count, \"skipped\": skipped_count}),\n    }\n"
+    },
+    "Environment": {
+     "Variables": {
+      "LOGLEVEL": "10",
+      "STAGE": "alpha",
+      "BASALT_REQUESTS_TABLE": {
+       "Ref": "BasaltRequestsTable"
+      },
+      "ONYX_METRIC_NAMESPACE": {
+       "Ref": "MetricNamespace"
+      }
+     }
+    },
+    "Tags": [
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     }
+    ]
+   }
+  },
+  "RegressionRequestsMapping": {
+   "Type": "AWS::Lambda::EventSourceMapping",
+   "Properties": {
+    "FunctionName": {
+     "Ref": "OnyxFunction"
+    },
+    "EventSourceArn": {
+     "Fn::GetAtt": [
+      "RegressionRequestsTable",
+      "StreamArn"
+     ]
+    },
+    "StartingPosition": "LATEST",
+    "BatchSize": 1,
+    "MaximumRetryAttempts": 3
+   }
+  },
+  "BasaltRequestsMapping": {
+   "Type": "AWS::Lambda::EventSourceMapping",
+   "Properties": {
+    "FunctionName": {
+     "Ref": "OnyxFunction"
+    },
+    "EventSourceArn": {
+     "Fn::GetAtt": [
+      "BasaltRequestsTable",
+      "StreamArn"
+     ]
+    },
+    "StartingPosition": "LATEST",
+    "BatchSize": 1,
+    "MaximumRetryAttempts": 3
+   }
+  },
+  "SkippedRecordsAlarm": {
+   "Type": "AWS::CloudWatch::Alarm",
+   "Properties": {
+    "AlarmName": {
+     "Fn::Sub": "${Prefix}-OnyxSkippedRecords-alpha"
+    },
+    "AlarmDescription": "Alert when Onyx Lambda skips records - may indicate filter logic issue",
+    "Namespace": {
+     "Ref": "MetricNamespace"
+    },
+    "MetricName": "SkippedRecords",
+    "Statistic": "Sum",
+    "Period": 300,
+    "EvaluationPeriods": 1,
+    "Threshold": 5,
+    "ComparisonOperator": "GreaterThanThreshold"
+   }
+  }
+ },
+ "Outputs": {
+  "RegressionRequestsTableName": {
+   "Value": {
+    "Ref": "RegressionRequestsTable"
+   }
+  },
+  "RegressionRequestsStreamArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "RegressionRequestsTable",
+     "StreamArn"
+    ]
+   }
+  },
+  "BasaltRequestsTableName": {
+   "Value": {
+    "Ref": "BasaltRequestsTable"
+   }
+  },
+  "BasaltRequestsStreamArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "BasaltRequestsTable",
+     "StreamArn"
+    ]
+   }
+  },
+  "OnyxFunctionName": {
+   "Value": {
+    "Ref": "OnyxFunction"
+   }
+  },
+  "OnyxLogGroup": {
+   "Value": {
+    "Ref": "OnyxLogGroup"
+   }
+  },
+  "SkippedRecordsAlarmName": {
+   "Value": {
+    "Ref": "SkippedRecordsAlarm"
+   }
+  }
+ }
+}

@@ -1,0 +1,252 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "A RabbitMQ broker, a Lambda consumer and an event source mapping that polls a queue nobody ever created on the broker.",
+ "Parameters": {
+  "BrokerName": {
+   "Type": "String"
+  },
+  "SecretName": {
+   "Type": "String"
+  },
+  "FunctionName": {
+   "Type": "String"
+  },
+  "RoleName": {
+   "Type": "String"
+  },
+  "QueueName": {
+   "Type": "String",
+   "Default": "testQueue"
+  }
+ },
+ "Resources": {
+  "BrokerSecret": {
+   "Type": "AWS::SecretsManager::Secret",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "Name": {
+     "Ref": "SecretName"
+    },
+    "Description": "Credentials for RabbitMQ broker",
+    "GenerateSecretString": {
+     "SecretStringTemplate": "{\"username\":\"admin\"}",
+     "GenerateStringKey": "password",
+     "ExcludePunctuation": true,
+     "PasswordLength": 24
+    },
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "refarch-mq-lifecycle"
+     }
+    ]
+   }
+  },
+  "RabbitMqBroker": {
+   "Type": "AWS::AmazonMQ::Broker",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "BrokerName": {
+     "Ref": "BrokerName"
+    },
+    "EngineType": "RABBITMQ",
+    "EngineVersion": "3.13",
+    "HostInstanceType": "mq.m5.large",
+    "DeploymentMode": "SINGLE_INSTANCE",
+    "PubliclyAccessible": true,
+    "AutoMinorVersionUpgrade": true,
+    "Users": [
+     {
+      "Username": "admin",
+      "Password": {
+       "Fn::Sub": "{{resolve:secretsmanager:${BrokerSecret}:SecretString:password}}"
+      }
+     }
+    ],
+    "Logs": {
+     "General": true
+    },
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "refarch-mq-lifecycle"
+     }
+    ]
+   }
+  },
+  "ConsumerRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "RoleName": {
+     "Ref": "RoleName"
+    },
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+     }
+    ],
+    "Policies": [
+     {
+      "PolicyName": "consumer",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:DescribeSecret"
+         ],
+         "Resource": {
+          "Ref": "BrokerSecret"
+         }
+        },
+        {
+         "Effect": "Allow",
+         "Action": [
+          "mq:DescribeBroker",
+          "ec2:CreateNetworkInterface",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeVpcs",
+          "ec2:DeleteNetworkInterface",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeSecurityGroups"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "refarch-mq-lifecycle"
+     }
+    ]
+   }
+  },
+  "RabbitMqConsumer": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "FunctionName": {
+     "Ref": "FunctionName"
+    },
+    "Runtime": "nodejs20.x",
+    "Handler": "index.handler",
+    "Timeout": 60,
+    "Role": {
+     "Fn::GetAtt": [
+      "ConsumerRole",
+      "Arn"
+     ]
+    },
+    "Code": {
+     "ZipFile": "exports.handler = async (event) => {\n    console.log('Received RabbitMQ event:', JSON.stringify(event, undefined, 2));\n    for (const [queue, messages] of Object.entries(event.rmqMessagesByQueue || {})) {\n        for (const msg of messages) {\n            const body = Buffer.from(msg.data, 'base64').toString('utf-8');\n            console.log('Queue:', queue, 'Message:', body);\n        }\n    }\n    return { statusCode: 200, body: 'Messages processed' };\n};\n"
+    },
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "refarch-mq-lifecycle"
+     }
+    ]
+   }
+  },
+  "RabbitMQEventSource": {
+   "Type": "AWS::Lambda::EventSourceMapping",
+   "DependsOn": [
+    "RabbitMqBroker",
+    "ConsumerRole"
+   ],
+   "Properties": {
+    "FunctionName": {
+     "Ref": "RabbitMqConsumer"
+    },
+    "EventSourceArn": {
+     "Fn::GetAtt": [
+      "RabbitMqBroker",
+      "Arn"
+     ]
+    },
+    "Queues": [
+     {
+      "Ref": "QueueName"
+     }
+    ],
+    "SourceAccessConfigurations": [
+     {
+      "Type": "BASIC_AUTH",
+      "URI": {
+       "Ref": "BrokerSecret"
+      }
+     },
+     {
+      "Type": "VIRTUAL_HOST",
+      "URI": "/"
+     }
+    ],
+    "BatchSize": 1
+   }
+  }
+ },
+ "Outputs": {
+  "BrokerArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "RabbitMqBroker",
+     "Arn"
+    ]
+   }
+  },
+  "BrokerId": {
+   "Value": {
+    "Ref": "RabbitMqBroker"
+   }
+  },
+  "BrokerName": {
+   "Value": {
+    "Ref": "BrokerName"
+   }
+  },
+  "SecretArn": {
+   "Value": {
+    "Ref": "BrokerSecret"
+   }
+  },
+  "FunctionName": {
+   "Value": {
+    "Ref": "RabbitMqConsumer"
+   }
+  },
+  "FunctionArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "RabbitMqConsumer",
+     "Arn"
+    ]
+   }
+  },
+  "EventSourceMappingId": {
+   "Value": {
+    "Ref": "RabbitMQEventSource"
+   }
+  },
+  "QueueName": {
+   "Value": {
+    "Ref": "QueueName"
+   }
+  }
+ }
+}

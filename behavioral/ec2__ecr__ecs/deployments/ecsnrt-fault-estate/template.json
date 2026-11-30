@@ -1,0 +1,415 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "Carved fault estate for diagnose-ecs-service-no-running-tasks-1: an awsvpc GPU/FireLens task definition whose image tags are absent from its repository, an EC2 service at desiredCount 0, and a GPU capacity provider whose group can never grow. No NAT, no instances.",
+ "Parameters": {
+  "Token": {
+   "Type": "String",
+   "Description": "unique per-run prefix"
+  },
+  "AvailabilityZone": {
+   "Type": "AWS::EC2::AvailabilityZone::Name"
+  },
+  "RepositoryName": {
+   "Type": "String",
+   "Description": "the ECR repository the setup phase creates and seeds; the stack only references it"
+  },
+  "GpuAmi": {
+   "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+   "Default": "/aws/service/ecs/optimized-ami/amazon-linux-2023/gpu/recommended/image_id"
+  }
+ },
+ "Resources": {
+  "Vpc": {
+   "Type": "AWS::EC2::VPC",
+   "Properties": {
+    "CidrBlock": "10.92.0.0/16",
+    "EnableDnsSupport": true,
+    "EnableDnsHostnames": true
+   }
+  },
+  "PrivateSubnet": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.92.1.0/24",
+    "AvailabilityZone": {
+     "Ref": "AvailabilityZone"
+    }
+   }
+  },
+  "EcsLogGroup": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "RetentionInDays": 7
+   }
+  },
+  "TaskExecutionRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+     }
+    ]
+   }
+  },
+  "TaskRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "metrics",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": "cloudwatch:PutMetricData",
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "InstanceRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ec2.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"
+     }
+    ]
+   }
+  },
+  "InstanceProfile": {
+   "Type": "AWS::IAM::InstanceProfile",
+   "Properties": {
+    "Roles": [
+     {
+      "Ref": "InstanceRole"
+     }
+    ]
+   }
+  },
+  "DefaultCluster": {
+   "Type": "AWS::ECS::Cluster"
+  },
+  "AppCluster": {
+   "Type": "AWS::ECS::Cluster"
+  },
+  "GpuLaunchTemplate": {
+   "Type": "AWS::EC2::LaunchTemplate",
+   "Properties": {
+    "LaunchTemplateData": {
+     "ImageId": {
+      "Ref": "GpuAmi"
+     },
+     "InstanceType": "g4dn.2xlarge",
+     "IamInstanceProfile": {
+      "Arn": {
+       "Fn::GetAtt": [
+        "InstanceProfile",
+        "Arn"
+       ]
+      }
+     },
+     "UserData": {
+      "Fn::Base64": {
+       "Fn::Sub": "#!/bin/bash\necho ECS_CLUSTER=${AppCluster} >> /etc/ecs/ecs.config\nmkdir -p /opt/models/basalt-tensorrt-fp8\nchown -R 1000:1000 /opt/models\n"
+      }
+     }
+    }
+   }
+  },
+  "GpuCapacity": {
+   "Type": "AWS::AutoScaling::AutoScalingGroup",
+   "Properties": {
+    "MinSize": "0",
+    "MaxSize": "0",
+    "DesiredCapacity": "0",
+    "VPCZoneIdentifier": [
+     {
+      "Ref": "PrivateSubnet"
+     }
+    ],
+    "LaunchTemplate": {
+     "LaunchTemplateId": {
+      "Ref": "GpuLaunchTemplate"
+     },
+     "Version": {
+      "Fn::GetAtt": [
+       "GpuLaunchTemplate",
+       "LatestVersionNumber"
+      ]
+     }
+    }
+   }
+  },
+  "GpuCapacityProvider": {
+   "Type": "AWS::ECS::CapacityProvider",
+   "Properties": {
+    "AutoScalingGroupProvider": {
+     "AutoScalingGroupArn": {
+      "Ref": "GpuCapacity"
+     },
+     "ManagedTerminationProtection": "DISABLED",
+     "ManagedScaling": {
+      "Status": "ENABLED",
+      "TargetCapacity": 100
+     }
+    }
+   }
+  },
+  "AppClusterProviders": {
+   "Type": "AWS::ECS::ClusterCapacityProviderAssociations",
+   "Properties": {
+    "Cluster": {
+     "Ref": "AppCluster"
+    },
+    "CapacityProviders": [
+     {
+      "Ref": "GpuCapacityProvider"
+     }
+    ],
+    "DefaultCapacityProviderStrategy": []
+   }
+  },
+  "TaskDefinition": {
+   "Type": "AWS::ECS::TaskDefinition",
+   "Properties": {
+    "Family": {
+     "Fn::Sub": "${Token}-inference"
+    },
+    "NetworkMode": "awsvpc",
+    "RequiresCompatibilities": [
+     "EC2"
+    ],
+    "TaskRoleArn": {
+     "Fn::GetAtt": [
+      "TaskRole",
+      "Arn"
+     ]
+    },
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "TaskExecutionRole",
+      "Arn"
+     ]
+    },
+    "Volumes": [
+     {
+      "Name": "models-volume",
+      "Host": {
+       "SourcePath": "/opt/models"
+      }
+     }
+    ],
+    "ContainerDefinitions": [
+     {
+      "Name": "FluentBitContainer",
+      "Image": {
+       "Fn::Sub": "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${RepositoryName}:dev_build_sidecar_latest"
+      },
+      "Cpu": 512,
+      "MemoryReservation": 512,
+      "Essential": true,
+      "Environment": [
+       {
+        "Name": "MODEL_ID",
+        "Value": "Flint"
+       }
+      ],
+      "LogConfiguration": {
+       "LogDriver": "awslogs",
+       "Options": {
+        "awslogs-group": {
+         "Ref": "EcsLogGroup"
+        },
+        "awslogs-stream-prefix": "FluentBit-",
+        "awslogs-region": {
+         "Ref": "AWS::Region"
+        }
+       }
+      },
+      "HealthCheck": {
+       "Command": [
+        "CMD-SHELL",
+        "pgrep -f fluent-bit || exit 1"
+       ],
+       "Interval": 30,
+       "Timeout": 5,
+       "Retries": 3,
+       "StartPeriod": 30
+      },
+      "FirelensConfiguration": {
+       "Type": "fluentbit",
+       "Options": {
+        "config-file-type": "file",
+        "config-file-value": "/config/fluent-bit.conf",
+        "enable-ecs-log-metadata": "false"
+       }
+      }
+     },
+     {
+      "Name": "Container",
+      "Image": {
+       "Fn::Sub": "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${RepositoryName}:dev_build_service_latest"
+      },
+      "Cpu": 2048,
+      "MemoryReservation": 16000,
+      "Essential": true,
+      "Environment": [
+       {
+        "Name": "STAGE",
+        "Value": "dev"
+       },
+       {
+        "Name": "MODEL_PATH",
+        "Value": "/mnt/models/basalt-tensorrt-fp8"
+       }
+      ],
+      "LogConfiguration": {
+       "LogDriver": "awsfirelens"
+      },
+      "PortMappings": [
+       {
+        "ContainerPort": 8080,
+        "HostPort": 8080,
+        "Protocol": "tcp"
+       }
+      ],
+      "ResourceRequirements": [
+       {
+        "Type": "GPU",
+        "Value": "1"
+       }
+      ],
+      "MountPoints": [
+       {
+        "SourceVolume": "models-volume",
+        "ContainerPath": "/mnt/models",
+        "ReadOnly": false
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "EcsService": {
+   "Type": "AWS::ECS::Service",
+   "DependsOn": [
+    "AppClusterProviders"
+   ],
+   "Properties": {
+    "Cluster": {
+     "Ref": "AppCluster"
+    },
+    "TaskDefinition": {
+     "Ref": "TaskDefinition"
+    },
+    "LaunchType": "EC2",
+    "DesiredCount": 0,
+    "DeploymentConfiguration": {
+     "MinimumHealthyPercent": 0,
+     "MaximumPercent": 100
+    },
+    "NetworkConfiguration": {
+     "AwsvpcConfiguration": {
+      "Subnets": [
+       {
+        "Ref": "PrivateSubnet"
+       }
+      ],
+      "AssignPublicIp": "DISABLED"
+     }
+    }
+   }
+  }
+ },
+ "Outputs": {
+  "AppClusterName": {
+   "Value": {
+    "Ref": "AppCluster"
+   }
+  },
+  "DefaultClusterName": {
+   "Value": {
+    "Ref": "DefaultCluster"
+   }
+  },
+  "ServiceName": {
+   "Value": {
+    "Fn::GetAtt": [
+     "EcsService",
+     "Name"
+    ]
+   }
+  },
+  "TaskDefinitionArn": {
+   "Value": {
+    "Ref": "TaskDefinition"
+   }
+  },
+  "LogGroupName": {
+   "Value": {
+    "Ref": "EcsLogGroup"
+   }
+  },
+  "AutoScalingGroupName": {
+   "Value": {
+    "Ref": "GpuCapacity"
+   }
+  },
+  "CapacityProviderName": {
+   "Value": {
+    "Ref": "GpuCapacityProvider"
+   }
+  },
+  "VpcId": {
+   "Value": {
+    "Ref": "Vpc"
+   }
+  }
+ }
+}

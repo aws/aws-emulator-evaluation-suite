@@ -1,0 +1,791 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudfront-distribution-with-an-oai-s3-origin-round-trips-its-origin-identity",
+  "scenario": "distribution-with-an-oai-s3-origin-round-trips-its-origin-identity",
+  "task": "A disabled distribution fronting an S3 bucket through an origin access identity reads back through GetDistributionConfig with one origin naming the bucket's regional domain and S3OriginConfig.OriginAccessIdentity origin-access-identity/cloudfront/<id>, no CustomOriginConfig and an empty OriginAccessControlId; GetCloudFrontOriginAccessIdentity agrees with the create on S3CanonicalUserId; and GetBucketPolicy returns the OriginIdentityRead statement whose principal names the identity.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "cloudfront",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token_1",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "name_token_2",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "input",
+      "pinned": "sim2real-probe-cf-site-{{name_token_2}}"
+    },
+    {
+      "name": "caller_ref",
+      "kind": "input",
+      "pinned": "sim2real-probe-cf-{{name_token_1}}"
+    },
+    {
+      "name": "oai_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CloudFrontOriginAccessIdentity.Id"
+      }
+    },
+    {
+      "name": "oai_canonical",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CloudFrontOriginAccessIdentity.S3CanonicalUserId"
+      }
+    },
+    {
+      "name": "oai_etag",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$headers.etag"
+      }
+    },
+    {
+      "name": "dist_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.Distribution.Id"
+      }
+    },
+    {
+      "name": "dist_etag",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$headers.etag"
+      }
+    },
+    {
+      "name": "dist_etag_deployed",
+      "kind": "minted",
+      "origin": {
+        "phase": "teardown",
+        "step": 8,
+        "path": "$headers.etag"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "cloudfront",
+      "operation": "CreateCloudFrontOriginAccessIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2020-05-31/origin-access-identity/cloudfront",
+        "headers": {},
+        "body": "<CloudFrontOriginAccessIdentityConfig xmlns=\"http://cloudfront.amazonaws.com/doc/2020-05-31/\"><CallerReference>{{caller_ref}}-oai</CallerReference><Comment>sim2real-probe-cf-oai-s3-origin</Comment></CloudFrontOriginAccessIdentityConfig>"
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "location": "https://cloudfront.amazonaws.com/2020-05-31/origin-access-identity/cloudfront/E2J3IHQL9YLH91",
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"OriginIdentityRead\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::cloudfront:user/CloudFront Origin Access Identity {{oai_id}}\"}, \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::{{bucket}}/*\"}, {\"Sid\": \"EnforceSSL\", \"Effect\": \"Deny\", \"Principal\": {\"AWS\": \"*\"}, \"Action\": \"s3:*\", \"Resource\": [\"arn:aws:s3:::{{bucket}}\", \"arn:aws:s3:::{{bucket}}/*\"], \"Condition\": {\"Bool\": {\"aws:SecureTransport\": \"false\"}}}]}"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "delay_before": 15,
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "cloudfront",
+      "operation": "CreateDistribution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2020-05-31/distribution",
+        "headers": {},
+        "body": "<DistributionConfig xmlns=\"http://cloudfront.amazonaws.com/doc/2020-05-31/\"><CallerReference>{{caller_ref}}</CallerReference><Comment>sim2real-probe-cf-oai-s3-origin</Comment><DefaultRootObject>index.html</DefaultRootObject><Origins><Quantity>1</Quantity><Items><Origin><Id>site-bucket</Id><DomainName>{{bucket}}.s3.{{region}}.amazonaws.com</DomainName><S3OriginConfig><OriginAccessIdentity>origin-access-identity/cloudfront/{{oai_id}}</OriginAccessIdentity></S3OriginConfig></Origin></Items></Origins><DefaultCacheBehavior><TargetOriginId>site-bucket</TargetOriginId><ViewerProtocolPolicy>redirect-to-https</ViewerProtocolPolicy><CachePolicyId>658327ea-f89d-4fab-a63d-7e88639e58f6</CachePolicyId></DefaultCacheBehavior><Enabled>false</Enabled></DistributionConfig>"
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "location": "https://cloudfront.amazonaws.com/2020-05-31/distribution/EQ14X3ZBSIPO",
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudfront",
+      "operation": "GetDistributionConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution/{{dist_id}}/config",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DistributionConfig": {
+            "CallerReference": "{{caller_ref}}",
+            "Aliases": {
+              "Quantity": "0"
+            },
+            "DefaultRootObject": "index.html",
+            "Origins": {
+              "Quantity": "1",
+              "Items": {
+                "Origin": {
+                  "Id": "site-bucket",
+                  "DomainName": "{{bucket}}.s3.{{region}}.amazonaws.com",
+                  "OriginPath": "",
+                  "CustomHeaders": {
+                    "Quantity": "0"
+                  },
+                  "S3OriginConfig": {
+                    "OriginAccessIdentity": "origin-access-identity/cloudfront/{{oai_id}}",
+                    "OriginReadTimeout": "30"
+                  },
+                  "ConnectionAttempts": "3",
+                  "ConnectionTimeout": "10",
+                  "OriginShield": {
+                    "Enabled": "false"
+                  },
+                  "OriginAccessControlId": "",
+                  "CustomOriginConfig": null
+                }
+              }
+            },
+            "OriginGroups": {
+              "Quantity": "0"
+            },
+            "DefaultCacheBehavior": {
+              "TargetOriginId": "site-bucket",
+              "TrustedSigners": {
+                "Enabled": "false",
+                "Quantity": "0"
+              },
+              "TrustedKeyGroups": {
+                "Enabled": "false",
+                "Quantity": "0"
+              },
+              "ViewerProtocolPolicy": "redirect-to-https",
+              "AllowedMethods": {
+                "Quantity": "2",
+                "Items": {
+                  "Method": [
+                    "HEAD",
+                    "GET"
+                  ]
+                },
+                "CachedMethods": {
+                  "Quantity": "2",
+                  "Items": {
+                    "Method": [
+                      "HEAD",
+                      "GET"
+                    ]
+                  }
+                }
+              },
+              "SmoothStreaming": "false",
+              "Compress": "false",
+              "LambdaFunctionAssociations": {
+                "Quantity": "0"
+              },
+              "FunctionAssociations": {
+                "Quantity": "0"
+              },
+              "FieldLevelEncryptionId": "",
+              "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+              "GrpcConfig": {
+                "Enabled": "false"
+              }
+            },
+            "CacheBehaviors": {
+              "Quantity": "0"
+            },
+            "CustomErrorResponses": {
+              "Quantity": "0"
+            },
+            "Comment": "sim2real-probe-cf-oai-s3-origin",
+            "Logging": {
+              "Enabled": "false",
+              "IncludeCookies": "false",
+              "Bucket": "",
+              "Prefix": ""
+            },
+            "PriceClass": "PriceClass_All",
+            "Enabled": "false",
+            "ViewerCertificate": {
+              "CloudFrontDefaultCertificate": "true",
+              "SSLSupportMethod": "vip",
+              "MinimumProtocolVersion": "TLSv1",
+              "CertificateSource": "cloudfront"
+            },
+            "Restrictions": {
+              "GeoRestriction": {
+                "RestrictionType": "none",
+                "Quantity": "0"
+              }
+            },
+            "WebACLId": "",
+            "HttpVersion": "http2",
+            "IsIPV6Enabled": "true",
+            "ContinuousDeploymentPolicyId": "",
+            "Staging": "false"
+          }
+        },
+        "headers": {
+          "etag": "{{dist_etag}}",
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DistributionConfig.Origins.Items.Origin.CustomOriginConfig",
+            "policy": "expect_absent"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudfront",
+      "operation": "GetCloudFrontOriginAccessIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2020-05-31/origin-access-identity/cloudfront/{{oai_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CloudFrontOriginAccessIdentity": {
+            "Id": "{{oai_id}}",
+            "S3CanonicalUserId": "{{oai_canonical}}",
+            "CloudFrontOriginAccessIdentityConfig": {
+              "CallerReference": "{{caller_ref}}-oai",
+              "Comment": "sim2real-probe-cf-oai-s3-origin"
+            }
+          }
+        },
+        "headers": {
+          "etag": "{{oai_etag}}",
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "OriginIdentityRead",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "arn:aws:iam::cloudfront:user/CloudFront Origin Access Identity {{oai_id}}"
+              },
+              "Action": "s3:GetObject",
+              "Resource": "arn:aws:s3:::{{bucket}}/*"
+            },
+            {
+              "Sid": "EnforceSSL",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*"
+              },
+              "Action": "s3:*",
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}",
+                "arn:aws:s3:::{{bucket}}/*"
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "cloudfront",
+      "operation": "GetDistribution",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution/{{dist_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Distribution": {
+            "Id": "{{dist_id}}",
+            "ARN": "arn:aws:cloudfront::{{account}}:distribution/{{dist_id}}",
+            "Status": "Deployed",
+            "LastModifiedTime": "<shaped-not-asserted>",
+            "InProgressInvalidationBatches": "0",
+            "DomainName": "<shaped-not-asserted>",
+            "ActiveTrustedSigners": {
+              "Enabled": "false",
+              "Quantity": "0"
+            },
+            "ActiveTrustedKeyGroups": {
+              "Enabled": "false",
+              "Quantity": "0"
+            },
+            "DistributionConfig": {
+              "CallerReference": "{{caller_ref}}",
+              "Aliases": {
+                "Quantity": "0"
+              },
+              "DefaultRootObject": "index.html",
+              "Origins": {
+                "Quantity": "1",
+                "Items": {
+                  "Origin": {
+                    "Id": "site-bucket",
+                    "DomainName": "{{bucket}}.s3.{{region}}.amazonaws.com",
+                    "OriginPath": "",
+                    "CustomHeaders": {
+                      "Quantity": "0"
+                    },
+                    "S3OriginConfig": {
+                      "OriginAccessIdentity": "origin-access-identity/cloudfront/{{oai_id}}",
+                      "OriginReadTimeout": "30"
+                    },
+                    "ConnectionAttempts": "3",
+                    "ConnectionTimeout": "10",
+                    "OriginShield": {
+                      "Enabled": "false"
+                    },
+                    "OriginAccessControlId": "",
+                    "CustomOriginConfig": null
+                  }
+                }
+              },
+              "OriginGroups": {
+                "Quantity": "0"
+              },
+              "DefaultCacheBehavior": {
+                "TargetOriginId": "site-bucket",
+                "TrustedSigners": {
+                  "Enabled": "false",
+                  "Quantity": "0"
+                },
+                "TrustedKeyGroups": {
+                  "Enabled": "false",
+                  "Quantity": "0"
+                },
+                "ViewerProtocolPolicy": "redirect-to-https",
+                "AllowedMethods": {
+                  "Quantity": "2",
+                  "Items": {
+                    "Method": [
+                      "HEAD",
+                      "GET"
+                    ]
+                  },
+                  "CachedMethods": {
+                    "Quantity": "2",
+                    "Items": {
+                      "Method": [
+                        "HEAD",
+                        "GET"
+                      ]
+                    }
+                  }
+                },
+                "SmoothStreaming": "false",
+                "Compress": "false",
+                "LambdaFunctionAssociations": {
+                  "Quantity": "0"
+                },
+                "FunctionAssociations": {
+                  "Quantity": "0"
+                },
+                "FieldLevelEncryptionId": "",
+                "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+                "GrpcConfig": {
+                  "Enabled": "false"
+                }
+              },
+              "CacheBehaviors": {
+                "Quantity": "0"
+              },
+              "CustomErrorResponses": {
+                "Quantity": "0"
+              },
+              "Comment": "sim2real-probe-cf-oai-s3-origin",
+              "Logging": {
+                "Enabled": "false",
+                "IncludeCookies": "false",
+                "Bucket": "",
+                "Prefix": ""
+              },
+              "PriceClass": "PriceClass_All",
+              "Enabled": "false",
+              "ViewerCertificate": {
+                "CloudFrontDefaultCertificate": "true",
+                "SSLSupportMethod": "vip",
+                "MinimumProtocolVersion": "TLSv1",
+                "CertificateSource": "cloudfront"
+              },
+              "Restrictions": {
+                "GeoRestriction": {
+                  "RestrictionType": "none",
+                  "Quantity": "0"
+                }
+              },
+              "WebACLId": "",
+              "HttpVersion": "http2",
+              "IsIPV6Enabled": "true",
+              "ContinuousDeploymentPolicyId": "",
+              "Staging": "false"
+            }
+          }
+        },
+        "headers": {
+          "etag": "{{dist_etag_deployed}}",
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Distribution.LastModifiedTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.Distribution.DomainName",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.Distribution.Status",
+        "until": [
+          "Deployed"
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "cloudfront",
+      "operation": "DeleteDistribution",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2020-05-31/distribution/{{dist_id}}",
+        "headers": {
+          "If-Match": "{{dist_etag_deployed}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "cloudfront",
+      "operation": "DeleteCloudFrontOriginAccessIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2020-05-31/origin-access-identity/cloudfront/{{oai_id}}",
+        "headers": {
+          "If-Match": "{{oai_etag}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "cloudfront",
+      "operation": "GetDistribution",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2020-05-31/distribution/{{dist_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "NoSuchDistribution",
+              "Message": "The specified distribution does not exist."
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 404
+    }
+  ]
+}

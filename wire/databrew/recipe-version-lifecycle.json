@@ -1,0 +1,800 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "databrew-recipe-version-lifecycle",
+  "scenario": "recipe-version-lifecycle",
+  "task": "Walk a recipe through the draft/published split on the wire: the draft exists at LATEST_WORKING while a versionless describe is still a 404, publishing mints 1.0, updating advances only the draft, and ListRecipeVersions enumerates published versions alone. The two delete APIs then disagree on purpose -- DeleteRecipeVersion RAISES ValidationException for the draft, while BatchDeleteRecipeVersion reports the very same conflict as a per-item Errors entry inside an HTTP 200, with a STRING ErrorCode of 409 (and 404 for a version that never existed). That 200-carrying-an-error envelope is the single most emulator-hostile shape in this service and is the reason this scenario exists.",
+  "metadata": {
+    "source": "recorded",
+    "service": "databrew",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.databrew"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "recipe_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-databrew-rc-db7f31a4"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "{{caller_arn}}",
+              "UserId": "[REDACTED:aws-access-key]",
+              "Account": "{{account}}"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "CreateRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{recipe_name}}",
+          "Description": "wire draft",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "dept"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DescribeRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/recipes/{{recipe_name}}?recipeVersion=LATEST_WORKING",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateDate": 1791753115.884,
+          "CreatedBy": "{{caller_arn}}",
+          "Description": "wire draft",
+          "LastModifiedBy": null,
+          "LastModifiedDate": null,
+          "Name": "{{recipe_name}}",
+          "ProjectName": null,
+          "PublishedBy": null,
+          "PublishedDate": null,
+          "RecipeVersion": "0.1",
+          "ResourceArn": "arn:aws:databrew:{{region}}:{{account}}:recipe/{{recipe_name}}",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "dept"
+                }
+              },
+              "ConditionExpressions": null
+            }
+          ],
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateDate",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DescribeRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/recipes/{{recipe_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "The recipe {{recipe_name}} for version LATEST_PUBLISHED wasn't found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "PublishRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes/{{recipe_name}}/publishRecipe",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "wire published 1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DescribeRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/recipes/{{recipe_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateDate": 1791753115.884,
+          "CreatedBy": "{{caller_arn}}",
+          "Description": "wire published 1",
+          "LastModifiedBy": null,
+          "LastModifiedDate": null,
+          "Name": "{{recipe_name}}",
+          "ProjectName": null,
+          "PublishedBy": "{{caller_arn}}",
+          "PublishedDate": 1791753116.142,
+          "RecipeVersion": "1.0",
+          "ResourceArn": "arn:aws:databrew:{{region}}:{{account}}:recipe/{{recipe_name}}",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "dept"
+                }
+              },
+              "ConditionExpressions": null
+            }
+          ],
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateDate",
+            "policy": "type"
+          },
+          {
+            "path": "$.PublishedDate",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "UpdateRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/recipes/{{recipe_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "wire draft 2",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "dept"
+                }
+              }
+            },
+            {
+              "Action": {
+                "Operation": "RENAME",
+                "Parameters": {
+                  "sourceColumn": "dept",
+                  "targetColumn": "DEPARTMENT"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DescribeRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/recipes/{{recipe_name}}?recipeVersion=LATEST_WORKING",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateDate": 1791753116.142,
+          "CreatedBy": "{{caller_arn}}",
+          "Description": "wire draft 2",
+          "LastModifiedBy": "{{caller_arn}}",
+          "LastModifiedDate": 1791753117.254,
+          "Name": "{{recipe_name}}",
+          "ProjectName": null,
+          "PublishedBy": null,
+          "PublishedDate": null,
+          "RecipeVersion": "1.1",
+          "ResourceArn": "arn:aws:databrew:{{region}}:{{account}}:recipe/{{recipe_name}}",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "dept"
+                }
+              },
+              "ConditionExpressions": null
+            },
+            {
+              "Action": {
+                "Operation": "RENAME",
+                "Parameters": {
+                  "sourceColumn": "dept",
+                  "targetColumn": "DEPARTMENT"
+                }
+              },
+              "ConditionExpressions": null
+            }
+          ],
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateDate",
+            "policy": "type"
+          },
+          {
+            "path": "$.LastModifiedDate",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DescribeRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/recipes/{{recipe_name}}?recipeVersion=1.0",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateDate": 1791753115.884,
+          "CreatedBy": "{{caller_arn}}",
+          "Description": "wire draft",
+          "LastModifiedBy": null,
+          "LastModifiedDate": null,
+          "Name": "{{recipe_name}}",
+          "ProjectName": null,
+          "PublishedBy": "{{caller_arn}}",
+          "PublishedDate": 1791753116.142,
+          "RecipeVersion": "1.0",
+          "ResourceArn": "arn:aws:databrew:{{region}}:{{account}}:recipe/{{recipe_name}}",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "dept"
+                }
+              },
+              "ConditionExpressions": null
+            }
+          ],
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateDate",
+            "policy": "type"
+          },
+          {
+            "path": "$.PublishedDate",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "ListRecipeVersions",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/recipeVersions?name={{recipe_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "Recipes": [
+            {
+              "CreateDate": 1791753115.884,
+              "CreatedBy": "{{caller_arn}}",
+              "Description": "wire draft",
+              "LastModifiedBy": null,
+              "LastModifiedDate": null,
+              "Name": "{{recipe_name}}",
+              "ProjectName": null,
+              "PublishedBy": "{{caller_arn}}",
+              "PublishedDate": 1791753116.142,
+              "RecipeVersion": "1.0",
+              "ResourceArn": "arn:aws:databrew:{{region}}:{{account}}:recipe/{{recipe_name}}",
+              "Steps": [
+                {
+                  "Action": {
+                    "Operation": "UPPER_CASE",
+                    "Parameters": {
+                      "sourceColumn": "dept"
+                    }
+                  },
+                  "ConditionExpressions": null
+                }
+              ],
+              "Tags": null
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Recipes[0].CreateDate",
+            "policy": "type"
+          },
+          {
+            "path": "$.Recipes[0].PublishedDate",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "BatchDeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes/{{recipe_name}}/batchDeleteRecipeVersion",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "RecipeVersions": [
+            "LATEST_WORKING"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [
+            {
+              "ErrorCode": "409",
+              "ErrorMessage": "Recipe {{recipe_name}} version LATEST_WORKING can only be deleted if all other versions got deleted.",
+              "RecipeVersion": "LATEST_WORKING"
+            }
+          ],
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "BatchDeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes/{{recipe_name}}/batchDeleteRecipeVersion",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "RecipeVersions": [
+            "9.0"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [
+            {
+              "ErrorCode": "404",
+              "ErrorMessage": "The recipe {{recipe_name}} version 9.0 wasn't found.",
+              "RecipeVersion": "9.0"
+            }
+          ],
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/recipes/{{recipe_name}}/recipeVersion/LATEST_WORKING",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Recipe version LATEST_WORKING is not allowed to be deleted"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "databrew",
+      "operation": "BatchDeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes/{{recipe_name}}/batchDeleteRecipeVersion",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "RecipeVersions": [
+            "1.0"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [],
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "databrew",
+      "operation": "BatchDeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes/{{recipe_name}}/batchDeleteRecipeVersion",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "RecipeVersions": [
+            "LATEST_WORKING"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [],
+          "Name": "{{recipe_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    }
+  ]
+}

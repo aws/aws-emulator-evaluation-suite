@@ -1,0 +1,283 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "personalize-data-deletion-job-validation",
+  "scenario": "data-deletion-job-validation",
+  "task": "CreateDataDeletionJob is refused against a dataset group that does not exist, and against a real dataset group when the passed role cannot access the S3 location.",
+  "metadata": {
+    "source": "authored",
+    "service": "personalize",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.personalize",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "group_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-personalize-dg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "job_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-personalize-ddj-",
+      "suffix_length": 8
+    },
+    {
+      "name": "fake_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-personalize-bucket-",
+      "suffix_length": 8
+    },
+    {
+      "name": "fake_role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-personalize-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "fake_role_arn",
+      "kind": "input",
+      "pinned": "arn:aws:iam::{{account}}:role/{{fake_role_name}}"
+    },
+    {
+      "name": "missing_group_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-personalize-missing-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_group_arn",
+      "kind": "input",
+      "pinned": "arn:aws:personalize:{{region}}:{{account}}:dataset-group/{{missing_group_name}}"
+    },
+    {
+      "name": "group_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.datasetGroupArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "personalize",
+      "operation": "CreateDatasetGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonPersonalize.CreateDatasetGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "name": "{{group_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "personalize",
+      "operation": "DescribeDatasetGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonPersonalize.DescribeDatasetGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "datasetGroupArn": "{{group_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.datasetGroup.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "delay": 5,
+        "max_attempts": 60
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "personalize",
+      "operation": "CreateDataDeletionJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonPersonalize.CreateDataDeletionJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "jobName": "{{job_name}}",
+          "datasetGroupArn": "{{missing_group_arn}}",
+          "dataSource": {
+            "dataLocation": "s3://{{fake_bucket}}/delete.csv"
+          },
+          "roleArn": "{{fake_role_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "The given dataset group does not exist: arn:aws:personalize:{{region}}:{{account}}:dataset-group/{{missing_group_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "personalize",
+      "operation": "CreateDataDeletionJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonPersonalize.CreateDataDeletionJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "jobName": "{{job_name}}",
+          "datasetGroupArn": "{{group_arn}}",
+          "dataSource": {
+            "dataLocation": "s3://{{fake_bucket}}/delete.csv"
+          },
+          "roleArn": "{{fake_role_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidInputException",
+          "message": "Insufficient privileges for accessing data in S3. Please ensure that the supplied role is configured correctly."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "personalize",
+      "operation": "DeleteDatasetGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonPersonalize.DeleteDatasetGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "datasetGroupArn": "{{group_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

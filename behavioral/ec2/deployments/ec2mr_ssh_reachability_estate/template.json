@@ -1,0 +1,272 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One region's slice of an SSH-reachability estate. Profile 'plain' is a VPC whose public subnet routes to an internet gateway and holds one public-IP instance behind a group with no inbound rules. Profile 'ssh' adds a private subnet with no route to the gateway, an SSH-open group, a launch template, and four more instances that each pass or fail exactly one reachability term (public-subnet route, public IPv4, tcp/22 open to the source range). The SSH source range is a PARAMETER so the caller supplies a documentation range rather than opening a port to every address. Every physical name is CloudFormation-generated; ImageId and AvailabilityZone are derived per region by the caller.",
+  "Parameters": {
+    "Token": {
+      "Type": "String",
+      "Description": "The caller's ctx.unique_name token, applied as the sim2real-probe tag on every resource so a prefix-based cleanup can find anything this stack leaks.",
+      "MinLength": "8"
+    },
+    "Profile": {
+      "Type": "String",
+      "AllowedValues": ["plain", "ssh"],
+      "Description": "'plain' builds only the public-subnet instance with a closed group; 'ssh' adds the reachability matrix."
+    },
+    "SshSourceCidr": {
+      "Type": "String",
+      "Description": "The source range the SSH-open group admits on tcp/22, 80 and 443.",
+      "AllowedPattern": "^[0-9.]+/[0-9]+$"
+    },
+    "ImageId": {
+      "Type": "AWS::EC2::Image::Id",
+      "Description": "Derived by the caller from DescribeImages in THIS region."
+    },
+    "AvailabilityZone": {
+      "Type": "AWS::EC2::AvailabilityZone::Name",
+      "Description": "Derived by the caller as the intersection of DescribeInstanceTypeOfferings and available DescribeAvailabilityZones."
+    }
+  },
+  "Conditions": {
+    "IsSsh": {"Fn::Equals": [{"Ref": "Profile"}, "ssh"]}
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.98.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "InternetGatewayId": {"Ref": "InternetGateway"}
+      }
+    },
+    "PublicSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "CidrBlock": "10.98.1.0/24",
+        "AvailabilityZone": {"Ref": "AvailabilityZone"},
+        "MapPublicIpOnLaunch": true,
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {
+        "RouteTableId": {"Ref": "PublicRouteTable"},
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {"Ref": "InternetGateway"}
+      }
+    },
+    "PublicSubnetRouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "RouteTableId": {"Ref": "PublicRouteTable"}
+      }
+    },
+    "PrivateSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Condition": "IsSsh",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "CidrBlock": "10.98.2.0/24",
+        "AvailabilityZone": {"Ref": "AvailabilityZone"},
+        "MapPublicIpOnLaunch": false,
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "PrivateRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Condition": "IsSsh",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "PrivateSubnetRouteAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Condition": "IsSsh",
+      "Properties": {
+        "SubnetId": {"Ref": "PrivateSubnet"},
+        "RouteTableId": {"Ref": "PrivateRouteTable"}
+      }
+    },
+    "ClosedSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "sim2real ssh-reachability slice: no inbound rules",
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "SshSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Condition": "IsSsh",
+      "Properties": {
+        "GroupDescription": "sim2real ssh-reachability slice: tcp/22, 80, 443 from the source range",
+        "VpcId": {"Ref": "Vpc"},
+        "SecurityGroupIngress": [
+          {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": {"Ref": "SshSourceCidr"}, "Description": "SSH"},
+          {"IpProtocol": "tcp", "FromPort": 80, "ToPort": 80, "CidrIp": {"Ref": "SshSourceCidr"}, "Description": "HTTP"},
+          {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": {"Ref": "SshSourceCidr"}, "Description": "HTTPS"}
+        ],
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "WebOnlySecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Condition": "IsSsh",
+      "Properties": {
+        "GroupDescription": "sim2real ssh-reachability slice: web ports from the source range, SSH from inside the VPC only",
+        "VpcId": {"Ref": "Vpc"},
+        "SecurityGroupIngress": [
+          {"IpProtocol": "tcp", "FromPort": 80, "ToPort": 80, "CidrIp": {"Ref": "SshSourceCidr"}, "Description": "HTTP"},
+          {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "CidrIp": {"Ref": "SshSourceCidr"}, "Description": "HTTPS"},
+          {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "CidrIp": "10.98.0.0/16", "Description": "SSH from the VPC"}
+        ],
+        "Tags": [{"Key": "sim2real-probe", "Value": {"Ref": "Token"}}]
+      }
+    },
+    "LaunchTemplate": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Condition": "IsSsh",
+      "Properties": {
+        "LaunchTemplateData": {
+          "ImageId": {"Ref": "ImageId"},
+          "InstanceType": "t3.micro",
+          "SecurityGroupIds": [{"Ref": "SshSecurityGroup"}],
+          "MetadataOptions": {"HttpTokens": "required"},
+          "TagSpecifications": [
+            {"ResourceType": "instance", "Tags": [
+              {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+              {"Key": "Name", "Value": {"Ref": "Token"}}
+            ]}
+          ]
+        }
+      }
+    },
+    "PlainInstance": {
+      "Type": "AWS::EC2::Instance",
+      "DependsOn": "PublicSubnetRouteAssociation",
+      "Properties": {
+        "ImageId": {"Ref": "ImageId"},
+        "InstanceType": "t3.micro",
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "SecurityGroupIds": [{"Ref": "ClosedSecurityGroup"}],
+        "Tags": [
+          {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+          {"Key": "Name", "Value": {"Ref": "Token"}}
+        ]
+      }
+    },
+    "SshInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "IsSsh",
+      "DependsOn": "PublicSubnetRouteAssociation",
+      "Properties": {
+        "ImageId": {"Ref": "ImageId"},
+        "InstanceType": "t3.micro",
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "SecurityGroupIds": [{"Ref": "SshSecurityGroup"}],
+        "Tags": [
+          {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+          {"Key": "Name", "Value": {"Ref": "Token"}}
+        ]
+      }
+    },
+    "LaunchTemplateInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "IsSsh",
+      "DependsOn": "PublicSubnetRouteAssociation",
+      "Properties": {
+        "LaunchTemplate": {
+          "LaunchTemplateId": {"Ref": "LaunchTemplate"},
+          "Version": {"Fn::GetAtt": ["LaunchTemplate", "LatestVersionNumber"]}
+        },
+        "SubnetId": {"Ref": "PublicSubnet"}
+      }
+    },
+    "NoPublicIpInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "IsSsh",
+      "DependsOn": "PublicSubnetRouteAssociation",
+      "Properties": {
+        "ImageId": {"Ref": "ImageId"},
+        "InstanceType": "t3.micro",
+        "NetworkInterfaces": [
+          {"DeviceIndex": "0", "SubnetId": {"Ref": "PublicSubnet"},
+           "AssociatePublicIpAddress": false, "GroupSet": [{"Ref": "SshSecurityGroup"}]}
+        ],
+        "Tags": [
+          {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+          {"Key": "Name", "Value": {"Ref": "Token"}}
+        ]
+      }
+    },
+    "NoRouteInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "IsSsh",
+      "DependsOn": ["PrivateSubnetRouteAssociation", "GatewayAttachment"],
+      "Properties": {
+        "ImageId": {"Ref": "ImageId"},
+        "InstanceType": "t3.micro",
+        "NetworkInterfaces": [
+          {"DeviceIndex": "0", "SubnetId": {"Ref": "PrivateSubnet"},
+           "AssociatePublicIpAddress": true, "GroupSet": [{"Ref": "SshSecurityGroup"}]}
+        ],
+        "Tags": [
+          {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+          {"Key": "Name", "Value": {"Ref": "Token"}}
+        ]
+      }
+    },
+    "WebOnlyInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Condition": "IsSsh",
+      "DependsOn": "PublicSubnetRouteAssociation",
+      "Properties": {
+        "ImageId": {"Ref": "ImageId"},
+        "InstanceType": "t3.micro",
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "SecurityGroupIds": [{"Ref": "WebOnlySecurityGroup"}],
+        "Tags": [
+          {"Key": "sim2real-probe", "Value": {"Ref": "Token"}},
+          {"Key": "Name", "Value": {"Ref": "Token"}}
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "VpcId": {"Value": {"Ref": "Vpc"}},
+    "PublicSubnetId": {"Value": {"Ref": "PublicSubnet"}},
+    "PlainInstanceId": {"Value": {"Ref": "PlainInstance"}},
+    "SshInstanceId": {"Condition": "IsSsh", "Value": {"Ref": "SshInstance"}},
+    "LaunchTemplateInstanceId": {"Condition": "IsSsh", "Value": {"Ref": "LaunchTemplateInstance"}},
+    "NoPublicIpInstanceId": {"Condition": "IsSsh", "Value": {"Ref": "NoPublicIpInstance"}},
+    "NoRouteInstanceId": {"Condition": "IsSsh", "Value": {"Ref": "NoRouteInstance"}},
+    "WebOnlyInstanceId": {"Condition": "IsSsh", "Value": {"Ref": "WebOnlyInstance"}},
+    "PrivateSubnetId": {"Condition": "IsSsh", "Value": {"Ref": "PrivateSubnet"}},
+    "SshSecurityGroupId": {"Condition": "IsSsh", "Value": {"Ref": "SshSecurityGroup"}}
+  }
+}

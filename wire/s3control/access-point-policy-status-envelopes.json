@@ -1,0 +1,454 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3control-access-point-policy-status-envelopes",
+  "scenario": "access-point-policy-status-envelopes",
+  "task": "The access point policy status has three distinct envelopes for one access point: NoSuchAccessPointPolicy while no policy is attached, IsPublic true under a wildcard-principal policy, and IsPublic false under the same policy scoped to the account — which the service only ACCEPTS once both the bucket's and the access point's own public policy blocks are off.",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3control",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3control"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3c-aps-bkt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "ap",
+      "kind": "input",
+      "pinned": "sim2real-probe-s3c-aps-4d2c9a"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "DeletePublicAccessBlock",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?publicAccessBlock",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "CreateAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<CreateAccessPointRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><Bucket>{{bkt}}</Bucket><PublicAccessBlockConfiguration><BlockPublicAcls>false</BlockPublicAcls><IgnorePublicAcls>false</IgnorePublicAcls><BlockPublicPolicy>false</BlockPublicPolicy><RestrictPublicBuckets>false</RestrictPublicBuckets></PublicAccessBlockConfiguration></CreateAccessPointRequest>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateAccessPointResult": {
+            "AccessPointArn": "arn:aws:s3:{{region}}:{{account}}:accesspoint/{{ap}}",
+            "Alias": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateAccessPointResult.Alias",
+            "policy": "shape:regex:^[a-z0-9][a-z0-9-]{0,61}-s3alias$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPointPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}/policyStatus",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "NoSuchAccessPointPolicy",
+              "Message": "The specified accesspoint policy does not exist",
+              "AccessPointName": "{{ap}}"
+            },
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "PutAccessPointPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/v20180820/accesspoint/{{ap}}/policy",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<PutAccessPointPolicyRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><Policy>{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"sim2realpublic\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:{{region}}:{{account}}:accesspoint/{{ap}}/object/*\"}]}</Policy></PutAccessPointPolicyRequest>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPointPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}/policyStatus",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetAccessPointPolicyStatusResult": {
+            "PolicyStatus": {
+              "IsPublic": "true"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.GetAccessPointPolicyStatusResult.PolicyStatus.IsPublic",
+        "until": [
+          "true"
+        ],
+        "max_attempts": 15,
+        "delay": 2
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "PutAccessPointPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/v20180820/accesspoint/{{ap}}/policy",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<PutAccessPointPolicyRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><Policy>{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"sim2realscoped\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:{{region}}:{{account}}:accesspoint/{{ap}}/object/*\"}]}</Policy></PutAccessPointPolicyRequest>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPointPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}/policyStatus",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetAccessPointPolicyStatusResult": {
+            "PolicyStatus": {
+              "IsPublic": "false"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.GetAccessPointPolicyStatusResult.PolicyStatus.IsPublic",
+        "until": [
+          "false"
+        ],
+        "max_attempts": 15,
+        "delay": 2
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "DeleteAccessPointPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/v20180820/accesspoint/{{ap}}/policy",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPointPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}/policyStatus",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "NoSuchAccessPointPolicy",
+              "Message": "The specified accesspoint policy does not exist",
+              "AccessPointName": "{{ap}}"
+            },
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "NoSuchAccessPointPolicy"
+        ],
+        "max_attempts": 15,
+        "delay": 2
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3control",
+      "operation": "DeleteAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "plane:control"
+  ]
+}

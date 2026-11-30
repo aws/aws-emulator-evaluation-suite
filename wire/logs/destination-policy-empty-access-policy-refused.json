@@ -1,0 +1,522 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "destination-policy-empty-access-policy-refused",
+  "scenario": "destination-policy-empty-access-policy-refused",
+  "task": "A destination refuses an empty access policy and keeps no policy, then accepts a well-formed one naming its own account and returns it on describe.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "logs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudwatchlogs"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "dest",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dst-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dsts-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dstr-",
+      "suffix_length": 8
+    },
+    {
+      "name": "access_policy",
+      "kind": "input",
+      "pinned": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"{{account}}\"}, \"Action\": \"logs:PutSubscriptionFilter\", \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:destination:{{dest}}\"}]}"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Kinesis_20131202.CreateStream"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "ShardCount": 1,
+          "StreamModeDetails": {
+            "StreamMode": "PROVISIONED"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"logs.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "deliver-to-stream",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"kinesis:PutRecord\", \"Resource\": \"arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary"
+        },
+        "body": {
+          "StreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "PutDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{dest}}",
+          "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "logs",
+      "operation": "PutDestinationPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDestinationPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{dest}}",
+          "accessPolicy": ""
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "1 validation error detected: Value at 'accessPolicy' failed to satisfy constraint: Member must have length greater than or equal to 1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "logs",
+      "operation": "DescribeDestinations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DescribeDestinations",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DestinationNamePrefix": "{{dest}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "destinations": [
+            {
+              "arn": "arn:aws:logs:{{region}}:{{account}}:destination:{{dest}}",
+              "creationTime": "<shaped-not-asserted>",
+              "destinationName": "{{dest}}",
+              "roleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+              "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+              "accessPolicy": null
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.destinations[0].creationTime",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.destinations[0].accessPolicy",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "logs",
+      "operation": "PutDestinationPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDestinationPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{dest}}",
+          "accessPolicy": "{{access_policy}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "logs",
+      "operation": "DescribeDestinations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DescribeDestinations",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DestinationNamePrefix": "{{dest}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "destinations": [
+            {
+              "accessPolicy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"{{account}}\"}, \"Action\": \"logs:PutSubscriptionFilter\", \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:destination:{{dest}}\"}]}",
+              "arn": "arn:aws:logs:{{region}}:{{account}}:destination:{{dest}}",
+              "creationTime": "<shaped-not-asserted>",
+              "destinationName": "{{dest}}",
+              "roleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+              "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.destinations[0].creationTime",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{dest}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "deliver-to-stream"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

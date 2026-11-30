@@ -1,0 +1,711 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-partiql-update-returning-modified-nested-paths",
+  "scenario": "partiql-update-returning-modified-nested-paths",
+  "task": "A PartiQL UPDATE that SETs a nested map path together with a list index returns, under RETURNING MODIFIED NEW * and RETURNING MODIFIED OLD *, only the attribute whose addressed element existed on the side named; a SET on a list index beyond the list's length appends the element but is absent from both MODIFIED NEW * and MODIFIED OLD *, even when it is the statement's only clause.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.dynamodb"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddb-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Item": {
+            "pk": {
+              "S": "r1"
+            },
+            "m": {
+              "M": {
+                "a": {
+                  "S": "orig_a"
+                }
+              }
+            },
+            "l": {
+              "L": [
+                {
+                  "S": "x0"
+                },
+                {
+                  "S": "x1"
+                }
+              ]
+            },
+            "untouched": {
+              "S": "same"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "UPDATE \"{{resource_name}}\" SET m.a = ? SET l[5] = ? WHERE pk = ? RETURNING MODIFIED NEW *",
+          "Parameters": [
+            {
+              "S": "new_a"
+            },
+            {
+              "S": "appended5"
+            },
+            {
+              "S": "r1"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "m": {
+                "M": {
+                  "a": {
+                    "S": "new_a"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Key": {
+            "pk": {
+              "S": "r1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "l": {
+              "L": [
+                {
+                  "S": "x0"
+                },
+                {
+                  "S": "x1"
+                },
+                {
+                  "S": "appended5"
+                }
+              ]
+            },
+            "m": {
+              "M": {
+                "a": {
+                  "S": "new_a"
+                }
+              }
+            },
+            "pk": {
+              "S": "r1"
+            },
+            "untouched": {
+              "S": "same"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "UPDATE \"{{resource_name}}\" SET l[1] = ? WHERE pk = ? RETURNING MODIFIED OLD *",
+          "Parameters": [
+            {
+              "S": "replaced1"
+            },
+            {
+              "S": "r1"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "l": {
+                "L": [
+                  {
+                    "S": "x1"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Key": {
+            "pk": {
+              "S": "r1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "l": {
+              "L": [
+                {
+                  "S": "x0"
+                },
+                {
+                  "S": "replaced1"
+                },
+                {
+                  "S": "appended5"
+                }
+              ]
+            },
+            "m": {
+              "M": {
+                "a": {
+                  "S": "new_a"
+                }
+              }
+            },
+            "pk": {
+              "S": "r1"
+            },
+            "untouched": {
+              "S": "same"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "UPDATE \"{{resource_name}}\" SET l[10] = ? WHERE pk = ? RETURNING MODIFIED OLD *",
+          "Parameters": [
+            {
+              "S": "farappend"
+            },
+            {
+              "S": "r1"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Key": {
+            "pk": {
+              "S": "r1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "l": {
+              "L": [
+                {
+                  "S": "x0"
+                },
+                {
+                  "S": "replaced1"
+                },
+                {
+                  "S": "appended5"
+                },
+                {
+                  "S": "farappend"
+                }
+              ]
+            },
+            "m": {
+              "M": {
+                "a": {
+                  "S": "new_a"
+                }
+              }
+            },
+            "pk": {
+              "S": "r1"
+            },
+            "untouched": {
+              "S": "same"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "UPDATE \"{{resource_name}}\" SET l[10] = ? WHERE pk = ? RETURNING MODIFIED NEW *",
+          "Parameters": [
+            {
+              "S": "farappend2"
+            },
+            {
+              "S": "r1"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}",
+          "Key": {
+            "pk": {
+              "S": "r1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "l": {
+              "L": [
+                {
+                  "S": "x0"
+                },
+                {
+                  "S": "replaced1"
+                },
+                {
+                  "S": "appended5"
+                },
+                {
+                  "S": "farappend"
+                },
+                {
+                  "S": "farappend2"
+                }
+              ]
+            },
+            "m": {
+              "M": {
+                "a": {
+                  "S": "new_a"
+                }
+              }
+            },
+            "pk": {
+              "S": "r1"
+            },
+            "untouched": {
+              "S": "same"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{resource_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

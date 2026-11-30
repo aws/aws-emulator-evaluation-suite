@@ -1,0 +1,317 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "glue-get-plan-script-generation",
+  "scenario": "get-plan-script-generation",
+  "task": "GetPlan returns a generated ETL script naming the source and sink tables this fixture created, in the language asked for, and answers InvalidInputException when the request names neither a Sinks entry nor a Location.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "glue",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.glue"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "db_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_glue_plan_db_",
+      "suffix_length": 8
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_glue_plan_tbl_",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-glue-plan-bkt-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{db_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db_name}}",
+          "TableInput": {
+            "Name": "{{table_name}}",
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "id",
+                  "Type": "string"
+                },
+                {
+                  "Name": "name",
+                  "Type": "string"
+                }
+              ],
+              "Location": "s3://{{bucket_name}}/{{db_name}}/{{table_name}}/",
+              "InputFormat": "org.apache.hadoop.mapred.TextInputFormat",
+              "OutputFormat": "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat",
+              "SerdeInfo": {
+                "SerializationLibrary": "org.apache.hadoop.hive.serde2.lazy.LazySimpleSerDe"
+              }
+            },
+            "TableType": "EXTERNAL_TABLE"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetPlan",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetPlan",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Source": {
+            "DatabaseName": "{{db_name}}",
+            "TableName": "{{table_name}}"
+          },
+          "Mapping": [
+            {
+              "SourceTable": "{{table_name}}",
+              "SourcePath": "id",
+              "SourceType": "string",
+              "TargetTable": "{{table_name}}",
+              "TargetPath": "id",
+              "TargetType": "string"
+            }
+          ],
+          "Location": {
+            "S3": [
+              {
+                "Name": "path",
+                "Value": "s3://{{bucket_name}}/{{db_name}}/{{table_name}}-out/"
+              },
+              {
+                "Name": "classification",
+                "Value": "csv"
+              }
+            ]
+          },
+          "Language": "PYTHON"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PythonScript": "import sys\nfrom awsglue.transforms import *\nfrom awsglue.utils import getResolvedOptions\nfrom pyspark.context import SparkContext\nfrom awsglue.context import GlueContext\nfrom awsglue.job import Job\n\n## @params: [JOB_NAME]\nargs = getResolvedOptions(sys.argv, ['JOB_NAME'])\n\nsc = SparkContext()\nglueContext = GlueContext(sc)\nspark = glueContext.spark_session\njob = Job(glueContext)\njob.init(args['JOB_NAME'], args)\n## @type: DataSource\n## @args: [database = \"{{db_name}}\", table_name = \"{{table_name}}\", transformation_ctx = \"datasource0\"]\n## @return: datasource0\n## @inputs: []\ndatasource0 = glueContext.create_dynamic_frame.from_catalog(database = \"{{db_name}}\", table_name = \"{{table_name}}\", transformation_ctx = \"datasource0\")\n## @type: ApplyMapping\n## @args: [mapping = [(\"id\", \"string\", \"id\", \"string\")], transformation_ctx = \"applymapping1\"]\n## @return: applymapping1\n## @inputs: [frame = datasource0]\napplymapping1 = ApplyMapping.apply(frame = datasource0, mappings = [(\"id\", \"string\", \"id\", \"string\")], transformation_ctx = \"applymapping1\")\n## @type: DataSink\n## @args: [connection_type = \"s3\", connection_options = {\"path\": \"s3://{{bucket_name}}/{{db_name}}/{{table_name}}-out/\"}, format = \"csv\", transformation_ctx = \"datasink2\"]\n## @return: datasink2\n## @inputs: [frame = applymapping1]\ndatasink2 = glueContext.write_dynamic_frame.from_options(frame = applymapping1, connection_type = \"s3\", connection_options = {\"path\": \"s3://{{bucket_name}}/{{db_name}}/{{table_name}}-out/\"}, format = \"csv\", transformation_ctx = \"datasink2\")\njob.commit()"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetPlan",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetPlan",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Source": {
+            "DatabaseName": "{{db_name}}",
+            "TableName": "{{table_name}}"
+          },
+          "Mapping": [
+            {
+              "SourceTable": "{{table_name}}",
+              "SourcePath": "id",
+              "SourceType": "string",
+              "TargetTable": "{{table_name}}",
+              "TargetPath": "id",
+              "TargetType": "string"
+            }
+          ],
+          "Language": "PYTHON"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidInputException",
+          "Message": "Either Sinks or Location must be non-empty."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db_name}}",
+          "Name": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control",
+    "dp:api"
+  ]
+}

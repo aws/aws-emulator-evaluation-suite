@@ -1,0 +1,494 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "batch-job-definition-preserves-untagged-image",
+  "scenario": "job-definition-preserves-untagged-image",
+  "task": "A Fargate container job definition registered with an untagged ECR repository URI is revision 1, and DescribeJobDefinitions returns the image verbatim with no tag added, status ACTIVE, type container, platformCapabilities exactly [FARGATE], containerOrchestrationType ECS, the applied fargatePlatformConfiguration {platformVersion: LATEST}, resourceRequirements as sent, NO EC2-only vcpus/memory keys, and an empty parameters map.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "batch",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "repo",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-batch-repo-",
+      "suffix_length": 8
+    },
+    {
+      "name": "jd",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-batch-jd-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-batch-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "uri",
+      "kind": "minted",
+      "origin": {
+        "step": 1,
+        "path": "$.repository.repositoryUri",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "step": 2,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "jd_arn",
+      "kind": "minted",
+      "origin": {
+        "step": 3,
+        "path": "$.jobDefinitionArn",
+        "phase": "task"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "CreateRepository",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.CreateRepository",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ecs-tasks.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "batch",
+      "operation": "RegisterJobDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/registerjobdefinition",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jobDefinitionName": "{{jd}}",
+          "type": "container",
+          "platformCapabilities": [
+            "FARGATE"
+          ],
+          "containerProperties": {
+            "image": "{{uri}}",
+            "executionRoleArn": "{{role_arn}}",
+            "resourceRequirements": [
+              {
+                "type": "VCPU",
+                "value": "0.25"
+              },
+              {
+                "type": "MEMORY",
+                "value": "512"
+              }
+            ],
+            "networkConfiguration": {
+              "assignPublicIp": "ENABLED"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobDefinitionName": "{{jd}}",
+          "jobDefinitionArn": "arn:aws:batch:{{region}}:{{account}}:job-definition/{{jd}}:1",
+          "revision": 1
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "batch",
+      "operation": "DescribeJobDefinitions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/describejobdefinitions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jobDefinitions": [
+            "{{jd_arn}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobDefinitions": [
+            {
+              "jobDefinitionName": "{{jd}}",
+              "jobDefinitionArn": "{{jd_arn}}",
+              "revision": 1,
+              "status": "ACTIVE",
+              "type": "container",
+              "parameters": {},
+              "containerProperties": {
+                "image": "{{uri}}",
+                "command": [],
+                "executionRoleArn": "{{role_arn}}",
+                "volumes": [],
+                "environment": [],
+                "mountPoints": [],
+                "ulimits": [],
+                "resourceRequirements": [
+                  {
+                    "value": "0.25",
+                    "type": "VCPU"
+                  },
+                  {
+                    "value": "512",
+                    "type": "MEMORY"
+                  }
+                ],
+                "secrets": [],
+                "networkConfiguration": {
+                  "assignPublicIp": "ENABLED",
+                  "interfaceConfigurations": []
+                },
+                "fargatePlatformConfiguration": {
+                  "platformVersion": "LATEST"
+                },
+                "vcpus": null,
+                "memory": null
+              },
+              "tags": {},
+              "platformCapabilities": [
+                "FARGATE"
+              ],
+              "containerOrchestrationType": "ECS"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.jobDefinitions[0].containerProperties.vcpus",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.jobDefinitions[0].containerProperties.memory",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.jobDefinitions[0].parameters",
+            "policy": "shape:map-exact"
+          },
+          {
+            "path": "$.jobDefinitions",
+            "policy": "shape:array-unordered-exact"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "batch",
+      "operation": "DeregisterJobDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/deregisterjobdefinition",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jobDefinition": "{{jd_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "batch",
+      "operation": "DescribeJobDefinitions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/describejobdefinitions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jobDefinitions": [
+            "{{jd_arn}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobDefinitions": [
+            {
+              "jobDefinitionName": "{{jd}}",
+              "jobDefinitionArn": "{{jd_arn}}",
+              "revision": 1,
+              "status": "INACTIVE",
+              "type": "container",
+              "parameters": {},
+              "containerProperties": {
+                "image": "{{uri}}",
+                "command": [],
+                "executionRoleArn": "{{role_arn}}",
+                "volumes": [],
+                "environment": [],
+                "mountPoints": [],
+                "ulimits": [],
+                "resourceRequirements": [
+                  {
+                    "value": "0.25",
+                    "type": "VCPU"
+                  },
+                  {
+                    "value": "512",
+                    "type": "MEMORY"
+                  }
+                ],
+                "secrets": [],
+                "networkConfiguration": {
+                  "assignPublicIp": "ENABLED",
+                  "interfaceConfigurations": []
+                },
+                "fargatePlatformConfiguration": {
+                  "platformVersion": "LATEST"
+                }
+              },
+              "tags": {},
+              "platformCapabilities": [
+                "FARGATE"
+              ],
+              "containerOrchestrationType": "ECS"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "ecr",
+      "operation": "DeleteRepository",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.DeleteRepository",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "force": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

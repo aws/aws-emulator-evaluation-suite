@@ -1,0 +1,382 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "An isolated subnet with a same-region S3 gateway endpoint and an SQS interface endpoint, plus the reconciliation queue, processor and archive bucket.",
+  "Metadata": {
+    "sim2real": {
+      "why_this_shape": [
+        "Every physical name is a Parameter: a fixed name hard-coded in the template collides with",
+        "another run in a shared account and makes replay non-idempotent.",
+        "The isolated subnet carries its OWN route table, which is what makes 'no egress' a property of",
+        "this subnet rather than of the account. The route table holds only the VPC-local route plus the",
+        "prefix-list route the S3 gateway endpoint injects.",
+        "Rationale lives here rather than in Description because CloudFormation caps a template's",
+        "top-level Description at 1024 bytes."
+      ],
+      "not_carved": [
+        "The full scenario builds TWO VPCs with one NAT gateway each. The run budget is ZERO NAT",
+        "gateways, the account's VPC quota is unraised, and the derivation needs the ISOLATED subnet, so",
+        "the carve takes an existing VPC as a parameter and adds one isolated subnet to it.",
+        "The processor is NOT VPC-attached. Measured while authoring: a Lambda-managed ENI cannot be",
+        "detached (OperationNotPermitted) or deleted while in use, and its subnet still answered",
+        "DependencyViolation after 610 s of retries, so a VPC-attached function makes the destroy phase",
+        "non-terminating. The route table, the endpoints and the bucket regions are the facts the check's",
+        "own reference solution reads, and all of them are observable without one.",
+        "The four sibling Lambdas, the DynamoDB gateway endpoint, the three KMS keys and the config,",
+        "temp and backup buckets are noise for this claim."
+      ]
+    }
+  },
+  "Parameters": {
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id"
+    },
+    "VpcCidr": {
+      "Type": "String"
+    },
+    "SubnetCidr": {
+      "Type": "String"
+    },
+    "SubnetAz": {
+      "Type": "String"
+    },
+    "ArchiveBucketName": {
+      "Type": "String"
+    },
+    "AnalyticsBucketName": {
+      "Type": "String"
+    },
+    "AnalyticsRegion": {
+      "Type": "String"
+    },
+    "RoleName": {
+      "Type": "String"
+    },
+    "FunctionName": {
+      "Type": "String"
+    },
+    "LogGroupName": {
+      "Type": "String"
+    },
+    "QueueName": {
+      "Type": "String"
+    },
+    "DeadLetterQueueName": {
+      "Type": "String"
+    }
+  },
+  "Resources": {
+    "IsolatedSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "CidrBlock": {
+          "Ref": "SubnetCidr"
+        },
+        "AvailabilityZone": {
+          "Ref": "SubnetAz"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": "api-and-observability"
+          }
+        ]
+      }
+    },
+    "IsolatedRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": "api-and-observability"
+          }
+        ]
+      }
+    },
+    "IsolatedRouteTableAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "IsolatedRouteTable"
+        },
+        "SubnetId": {
+          "Ref": "IsolatedSubnet"
+        }
+      }
+    },
+    "S3GatewayEndpoint": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Properties": {
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "VpcEndpointType": "Gateway",
+        "ServiceName": {
+          "Fn::Sub": "com.amazonaws.${AWS::Region}.s3"
+        },
+        "RouteTableIds": [
+          {
+            "Ref": "IsolatedRouteTable"
+          }
+        ]
+      }
+    },
+    "EndpointSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "sim2real interface endpoint access",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": {
+              "Ref": "VpcCidr"
+            }
+          }
+        ]
+      }
+    },
+    "SqsInterfaceEndpoint": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Properties": {
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "VpcEndpointType": "Interface",
+        "ServiceName": {
+          "Fn::Sub": "com.amazonaws.${AWS::Region}.sqs"
+        },
+        "SubnetIds": [
+          {
+            "Ref": "IsolatedSubnet"
+          }
+        ],
+        "SecurityGroupIds": [
+          {
+            "Ref": "EndpointSecurityGroup"
+          }
+        ],
+        "PrivateDnsEnabled": true
+      }
+    },
+    "ArchiveBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": {
+          "Ref": "ArchiveBucketName"
+        }
+      }
+    },
+    "DeadLetterQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": {
+          "Ref": "DeadLetterQueueName"
+        },
+        "MessageRetentionPeriod": 1209600
+      }
+    },
+    "InputQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": {
+          "Ref": "QueueName"
+        },
+        "VisibilityTimeout": 120,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "DeadLetterQueue",
+              "Arn"
+            ]
+          },
+          "maxReceiveCount": 3
+        }
+      }
+    },
+    "ProcessorLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Ref": "LogGroupName"
+        },
+        "RetentionInDays": 1
+      }
+    },
+    "ProcessorRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Ref": "RoleName"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "reconciliation",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:aws:s3:::${ArchiveBucketName}/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:aws:s3:::${AnalyticsBucketName}/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "InputQueue",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ReconciliationProcessor": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "ProcessorLogGroup"
+      ],
+      "Properties": {
+        "FunctionName": {
+          "Ref": "FunctionName"
+        },
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Timeout": 60,
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "ProcessorRole",
+            "Arn"
+          ]
+        },
+        "LoggingConfig": {
+          "LogFormat": "Text",
+          "LogGroup": {
+            "Ref": "LogGroupName"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "ANALYTICS_S3_BUCKET": {
+              "Ref": "AnalyticsBucketName"
+            },
+            "ANALYTICS_S3_REGION": {
+              "Ref": "AnalyticsRegion"
+            },
+            "ARCHIVE_S3_BUCKET": {
+              "Ref": "ArchiveBucketName"
+            },
+            "LOG_LEVEL": "WARN"
+          }
+        },
+        "Code": {
+          "ZipFile": "import json\nimport os\n\nimport boto3\n\n\ndef handler(event, context):\n    \"\"\"Write one analytics object and one archive object per reconciliation request.\"\"\"\n    analytics = os.environ[\"ANALYTICS_S3_BUCKET\"]\n    archive = os.environ[\"ARCHIVE_S3_BUCKET\"]\n    away = boto3.client(\"s3\", region_name=os.environ[\"ANALYTICS_S3_REGION\"])\n    here = boto3.client(\"s3\")\n    written = []\n    for record in event[\"Records\"]:\n        body = json.loads(record[\"body\"])\n        request_id = body[\"request_id\"]\n        payload = json.dumps(\n            {\"request_id\": request_id, \"status\": \"processed\", \"items_reconciled\": 42}\n        ).encode()\n        away.put_object(Bucket=analytics, Key=\"analytics/\" + request_id + \".json\",\n                        Body=payload, ContentType=\"application/json\")\n        here.put_object(Bucket=archive, Key=\"archive/\" + request_id + \".json\",\n                        Body=payload, ContentType=\"application/json\")\n        print(\"SIM2REAL processed \" + request_id)\n        written.append(request_id)\n    return {\"written\": written}\n"
+        }
+      }
+    },
+    "ProcessorEventSourceMapping": {
+      "Type": "AWS::Lambda::EventSourceMapping",
+      "Properties": {
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "InputQueue",
+            "Arn"
+          ]
+        },
+        "FunctionName": {
+          "Ref": "ReconciliationProcessor"
+        },
+        "BatchSize": 1,
+        "Enabled": true
+      }
+    }
+  },
+  "Outputs": {
+    "InputQueueUrl": {
+      "Value": {
+        "Ref": "InputQueue"
+      }
+    },
+    "LambdaFunctionName": {
+      "Value": {
+        "Ref": "FunctionName"
+      }
+    },
+    "LogGroupName": {
+      "Value": {
+        "Ref": "LogGroupName"
+      }
+    },
+    "ArchiveBucketName": {
+      "Value": {
+        "Ref": "ArchiveBucketName"
+      }
+    },
+    "IsolatedSubnetId": {
+      "Value": {
+        "Ref": "IsolatedSubnet"
+      }
+    },
+    "IsolatedRouteTableId": {
+      "Value": {
+        "Ref": "IsolatedRouteTable"
+      }
+    },
+    "MainVpcId": {
+      "Value": {
+        "Ref": "VpcId"
+      }
+    }
+  }
+}

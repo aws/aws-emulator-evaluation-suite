@@ -1,0 +1,314 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "backup-start-backup-job-omitted-role-refused-as-access-denied",
+  "scenario": "start-backup-job-omitted-role-refused-as-access-denied",
+  "task": "On an existing vault and table, StartBackupJob without IamRoleArn is refused 403 AccessDeniedException, while the same request naming a role that does not exist is refused 400 InvalidParameterValueException for the role's permissions.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "backup",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.backup"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "vault_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-backup-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-backup-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-backup-tbl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "table_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.Table.TableArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "BillingMode": "PAY_PER_REQUEST",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "id",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "id",
+              "KeyType": "HASH"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "backup",
+      "operation": "CreateBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/backup-vaults/{{vault_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "backup",
+      "operation": "StartBackupJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/backup-jobs",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "BackupVaultName": "{{vault_name}}",
+          "ResourceArn": "{{table_arn}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Context": null,
+          "Message": "Insufficient privileges to perform this action."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "backup",
+      "operation": "StartBackupJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/backup-jobs",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "BackupVaultName": "{{vault_name}}",
+          "ResourceArn": "{{table_arn}}",
+          "IamRoleArn": "arn:aws:iam::{{account}}:role/{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Code": "ERROR_3020",
+          "Context": null,
+          "Message": "IAM Role does not have sufficient permissions to execute the backup",
+          "Type": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidParameterValueException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "backup",
+      "operation": "DeleteBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/backup-vaults/{{vault_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

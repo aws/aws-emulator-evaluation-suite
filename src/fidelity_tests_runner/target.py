@@ -11,7 +11,8 @@ import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from urllib.parse import urlparse, urlsplit
+from typing import Any
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import botocore
 import botocore.session
@@ -19,8 +20,32 @@ from botocore.config import Config
 from urllib3.exceptions import LocationParseError
 from urllib3.util import parse_url
 
+from fidelity_tests_runner.botocore_sessions import MODELS
+
 #: The error codes an emulator answers for a request it cannot route to an operation: an
 #: unimplemented, unknown or ambiguous service, operation or query action. Matched
+#: Transport-layer failure text meaning nothing was listening; never anything a serving target says.
+NOT_UP_FAILURE_MARKERS = (
+    "could not connect to the endpoint",
+    "connection refused",
+    "connectionrefused",
+    "endpointconnectionerror",
+    "connecttimeout",
+    "connecttimeouterror",
+    "newconnectionerror",
+    "max retries exceeded",
+    "connection reset",
+    "name or service not known",
+    "failed to establish a new connection",
+)
+
+
+def looks_like_not_up(text: str | None) -> bool:
+    """True when ``text`` reads as "the target was not listening"."""
+    lowered = (text or "").lower()
+    return any(marker in lowered for marker in NOT_UP_FAILURE_MARKERS)
+
+
 #: case-insensitively by both engines.
 UNROUTABLE_ERROR_CODES = (
     "NotImplemented",
@@ -71,10 +96,23 @@ def names_aws_host(url: str) -> bool:
     A real AWS name in any partition or a published data plane; ``amazonaws.com.attacker.example``
     and ``notamazonaws.com`` do not match.
     """
-    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    return _apex_in(url, _AWS_APEXES)
+
+
+def under_partition(host: str) -> bool:
+    """Whether ``host`` is under an AWS partition's DNS suffix, matched on whole labels."""
+    return _host_under(host, partition_suffixes())
+
+
+def _apex_in(url: str, apexes: tuple[str, ...]) -> bool:
+    return _host_under(urlparse(url).hostname or "", apexes)
+
+
+def _host_under(host: str, apexes: tuple[str, ...]) -> bool:
+    host = (host or "").lower().rstrip(".")
     if not host or not all(host.split(".")):
         return False
-    return any(host == apex or host.endswith(f".{apex}") for apex in _AWS_APEXES)
+    return any(host == apex or host.endswith(f".{apex}") for apex in apexes)
 
 
 class EndpointRefused(ValueError):
@@ -94,10 +132,11 @@ def refuse_real_aws(endpoint: str) -> None:
         )
 
 
-#: The private blocks: RFC 1918.
+#: The private blocks: RFC 1918 and IPv6 unique-local.
 PRIVATE_NETWORKS = tuple(
-    ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
 )
+_EC2_RESERVED_V6 = ipaddress.ip_network("fd00:ec2::/32")
 
 #: An endpoint's whole authority: a host name or IP literal and an optional port, nothing else.
 _AUTHORITY_RE = re.compile(
@@ -238,18 +277,26 @@ class NonLocalHostRefused(BaseException):
     """
 
 
-def _is_private_address(host: str) -> bool:
+def is_private_address(text: str) -> bool:
+    """A loopback or private-block IP literal, never link-local or the instance-metadata range."""
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
+        ip = ipaddress.ip_address(text.strip("[]"))
     except ValueError:
         return False
-    return ip.version == 4 and any(ip in n for n in PRIVATE_NETWORKS)
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return True
+    if ip.version == 6 and ip in _EC2_RESERVED_V6:
+        return False
+    return any(ip in n for n in PRIVATE_NETWORKS if n.version == ip.version)
 
 
 def is_local_host(host: str, endpoint: str, own_hosts: Iterable[str] = ()) -> bool:
     """Whether a test may reach ``host`` on a run against ``endpoint``.
 
-    This machine (:func:`is_loopback_host`), a private IPv4 address or a name under one
+    This machine (:func:`is_loopback_host`), a private address (:func:`is_private_address`) or a
+    name under a private IPv4 address
     (:func:`private_suffix`), the endpoint's own host, or a documented own host (``own_hosts``,
     each exact or ``*.<suffix>``).
     """
@@ -258,7 +305,7 @@ def is_local_host(host: str, endpoint: str, own_hosts: Iterable[str] = ()) -> bo
     return bool(host) and (
         host == own
         or is_loopback_host(host)
-        or _is_private_address(host)
+        or is_private_address(host)
         or private_suffix(host) is not None
         or any(host == e or (e.startswith("*.") and host.endswith(e[1:])) for e in own_hosts)
     )
@@ -316,3 +363,71 @@ def bearer_free_config(service: str) -> Config | None:
     """
     env = "AWS_BEARER_TOKEN_" + _signing_name(service).upper().replace("-", "_")
     return Config(auth_scheme_preference="sigv4") if os.environ.get(env) else None
+
+
+def fit_to_emulator(client: Any, endpoint: str) -> None:
+    """Fit ``client`` to the emulator at ``endpoint``.
+
+    Every request goes to its host (:func:`pin_endpoint_host`), and a directory bucket's control
+    calls go without an S3 Express session (:func:`_s3_express_control_operations`).
+    """
+    pin_endpoint_host(client, endpoint)
+    if client.meta.service_model.service_name == "s3":
+        for operation in _s3_express_control_operations():
+            client.meta.events.register_first(
+                f"choose-signer.s3.{operation}", _sign_without_session
+            )
+
+
+#: The signature version botocore signs an S3 Express request with, under a session.
+_S3_EXPRESS_SIGNER = "v4-s3express"
+
+
+@functools.cache
+def _s3_express_control_operations() -> frozenset[str]:
+    """The S3 operations AWS serves at the S3 Express control endpoint, signed without a session.
+
+    At a custom endpoint botocore's ruleset picks session signing for these too, so a directory
+    bucket's ``CreateBucket`` opens a session before the bucket exists; object calls keep theirs.
+    """
+    model = MODELS.get_service_model("s3")
+    return frozenset(
+        name
+        for name in model.operation_names
+        if any(
+            p.name == "UseS3ExpressControlEndpoint" and p.value
+            for p in model.operation_model(name).static_context_parameters
+        )
+    )
+
+
+def _sign_without_session(signature_version: Any, **_: Any) -> str | None:
+    """SigV4 in place of S3 Express session signing, as AWS's control endpoint takes it."""
+    if isinstance(signature_version, str) and signature_version.startswith(_S3_EXPRESS_SIGNER):
+        return "s3v4" + signature_version[len(_S3_EXPRESS_SIGNER) :]
+    return None
+
+
+def pin_endpoint_host(client: Any, endpoint: str) -> None:
+    """Send ``client``'s requests to ``endpoint``'s scheme and authority, wherever a ruleset aims.
+
+    A ruleset may ignore a custom endpoint (signin's control plane) or prepend a label to it (S3
+    Control's ``{AccountId}.``); emulators route on the signing name, X-Amz-Target and path. A
+    named endpoint keeps the label; no resolver answers a name built on an IP literal.
+    """
+    want = urlsplit(endpoint)
+    try:
+        ipaddress.ip_address(want.hostname or "")
+        keeps_labels = False
+    except ValueError:
+        keeps_labels = True
+
+    def pin(request: Any, **_: Any) -> None:
+        url = urlsplit(request.url)
+        if url.scheme == want.scheme and (
+            url.netloc == want.netloc or (keeps_labels and url.netloc.endswith("." + want.netloc))
+        ):
+            return
+        request.url = urlunsplit(url._replace(scheme=want.scheme, netloc=want.netloc))
+
+    client.meta.events.register_first("before-sign", pin)

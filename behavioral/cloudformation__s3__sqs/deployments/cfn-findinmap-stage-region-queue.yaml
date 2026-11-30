@@ -1,0 +1,64 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Every property of the queue below is selected by Fn::FindInMap: two of them keyed by a Stage
+  PARAMETER and two by AWS::Region, plus one nested inside Fn::Sub's substitution map. Nothing is
+  hardcoded, so a front-end that fetches this template but does not evaluate the intrinsics
+  produces a queue whose attributes are wrong or absent rather than a stack that merely completes.
+
+Parameters:
+  NamePrefix:
+    Type: String
+    Description: ctx.unique_name(...) prefix, supplied by the check. Never a fixed name.
+    MinLength: 1
+  Stage:
+    Type: String
+    AllowedValues:
+      - alpha
+      - beta
+      - gamma
+    Default: alpha
+
+Mappings:
+  StageConfig:
+    alpha:
+      Tier: bronze
+      VisibilityTimeout: 31
+    beta:
+      Tier: silver
+      VisibilityTimeout: 47
+    gamma:
+      Tier: gold
+      VisibilityTimeout: 63
+  RegionMap:
+    us-east-1:
+      DelaySeconds: 4
+      MaximumMessageSize: 4096
+    us-west-2:
+      DelaySeconds: 6
+      MaximumMessageSize: 8192
+
+Resources:
+  StageQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # Fn::FindInMap NESTED inside Fn::Sub's substitution map. A front-end that resolves a
+      # top-level FindInMap but not one used as a Sub variable produces a literal here.
+      QueueName: !Sub
+        - '${Prefix}-${Tier}'
+        - Prefix: !Ref NamePrefix
+          Tier: !FindInMap [StageConfig, !Ref Stage, Tier]
+      # keyed by the Stage PARAMETER
+      VisibilityTimeout: !FindInMap [StageConfig, !Ref Stage, VisibilityTimeout]
+      # keyed by the deploy REGION
+      DelaySeconds: !FindInMap [RegionMap, !Ref 'AWS::Region', DelaySeconds]
+      MaximumMessageSize: !FindInMap [RegionMap, !Ref 'AWS::Region', MaximumMessageSize]
+
+Outputs:
+  QueueUrl:
+    Value: !Ref StageQueue
+  QueueName:
+    Value: !GetAtt StageQueue.QueueName
+  MappedTier:
+    Value: !FindInMap [StageConfig, !Ref Stage, Tier]
+  MappedVisibilityTimeout:
+    Value: !FindInMap [StageConfig, !Ref Stage, VisibilityTimeout]

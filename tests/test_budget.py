@@ -4,18 +4,16 @@ calls name (cdk, terraform, tofu, docker), else 60 s; an explicit budget wins.""
 import pytest
 
 from fidelity_tests_runner import VERDICT_PASSED, run_check, tags
+from fidelity_tests_runner.behavioral.context import FIXED_CREDS, Context
+from fidelity_tests_runner.behavioral.harness import required_tools
+from fidelity_tests_runner.behavioral.run import load_check
 from fidelity_tests_runner.budget import (
     EMULATOR_BUDGET_S,
     EMULATOR_MAX_BUDGET_S,
     REAL_TIME_TAG,
     SLOW_TOOLS,
     check_budget,
-    exceeds_emulator_cap,
-    required_tools,
-    stated_period_s,
 )
-from fidelity_tests_runner.context import FIXED_CREDS, Context
-from fidelity_tests_runner.run import load_check
 
 
 def test_the_budgets_are_pinned():
@@ -90,36 +88,3 @@ def test_run_check_reads_the_tools_from_the_test_file(tmp_path, tool, budget):
     )
     assert result.verdict == VERDICT_PASSED
     assert result.budget_s == budget
-
-
-@pytest.mark.parametrize(
-    ("check_tags", "period_s", "aws_s", "expected"),
-    [
-        (("timing:real-time",), 540.0, None, False),
-        (("timing:real-time",), 541.0, None, True),
-        (("timing:real-time",), 60.0, 3546.0, False),
-        (("timing:real-time",), 600.0, None, True),
-        (("timing:real-time",), 600.0, 120.0, True),
-        (("timing:real-time",), None, 540.0, False),
-        (("timing:real-time",), None, 540.5, True),
-        (("timing:real-time",), None, None, False),
-        ((), 900.0, None, False),
-    ],
-)
-def test_a_real_time_test_exceeds_the_cap_by_the_period_it_states(
-    check_tags, period_s, aws_s, expected
-):
-    assert exceeds_emulator_cap(check_tags, period_s, aws_s) is expected
-
-
-@pytest.mark.parametrize(
-    ("source", "period"),
-    [
-        ("# timing:real-time — ttl: 300 s https://docs.aws.amazon.com/x\n@tags()\n", 300.0),
-        ("# timing:real-time — bogus: 300 s\n", None),
-        ("# timing:real-time - ttl: 300 s\n", None),
-        ("x = 1\n", None),
-    ],
-)
-def test_stated_period_reads_the_justification_line(source, period):
-    assert stated_period_s(source) == period

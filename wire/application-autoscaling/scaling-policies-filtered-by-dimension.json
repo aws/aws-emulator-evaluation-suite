@@ -1,0 +1,944 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "applicationautoscaling-scaling-policies-filtered-by-dimension",
+  "scenario": "scaling-policies-filtered-by-dimension",
+  "task": "DescribeScalingPolicies scoped to a ScalableDimension returns only the policy registered on that dimension of a DynamoDB table, not a sibling policy registered on a different dimension of the same resource, while the unscoped call returns both.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "application-autoscaling",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.applicationautoscaling",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.TableDescription.TableName"
+      }
+    },
+    {
+      "name": "read_policy_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.PolicyARN"
+      }
+    },
+    {
+      "name": "write_policy_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.PolicyARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "sim2real-aas-dim-{{$generated_uuid}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "BillingMode": "PROVISIONED",
+          "ProvisionedThroughput": {
+            "ReadCapacityUnits": 5,
+            "WriteCapacityUnits": 5
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TableDescription": {
+            "AttributeDefinitions": [
+              {
+                "AttributeName": "pk",
+                "AttributeType": "S"
+              }
+            ],
+            "CreationDateTime": 1789654978.523,
+            "DeletionProtectionEnabled": false,
+            "ItemCount": 0,
+            "KeySchema": [
+              {
+                "AttributeName": "pk",
+                "KeyType": "HASH"
+              }
+            ],
+            "ProvisionedThroughput": {
+              "NumberOfDecreasesToday": 0,
+              "ReadCapacityUnits": 5,
+              "WriteCapacityUnits": 5
+            },
+            "TableArn": "arn:aws:dynamodb:{{region}}:{{account}}:table/sim2real-aas-dim-22416460-b5f1-44fd-947c-4a1608b3bb4e",
+            "TableId": "<shaped-not-asserted>",
+            "TableName": "<shaped-not-asserted>",
+            "TableSizeBytes": 0,
+            "TableStatus": "CREATING"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.TableDescription.CreationDateTime",
+            "policy": "type"
+          },
+          {
+            "path": "$.TableDescription.TableId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.TableDescription.TableName",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "MinCapacity": 1,
+          "MaxCapacity": 10
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargetARN": "arn:aws:application-autoscaling:{{region}}:{{account}}:scalable-target/0d261ac0bcf78206438b87d81e7fed54e21f"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:WriteCapacityUnits",
+          "MinCapacity": 1,
+          "MaxCapacity": 10
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargetARN": "arn:aws:application-autoscaling:{{region}}:{{account}}:scalable-target/0d26422feca4ff6040ca8b8e25802c1a60c1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "application-autoscaling",
+      "operation": "PutScalingPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.PutScalingPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "PolicyName": "read-{{table_name}}",
+          "PolicyType": "TargetTrackingScaling",
+          "TargetTrackingScalingPolicyConfiguration": {
+            "TargetValue": 60.0,
+            "PredefinedMetricSpecification": {
+              "PredefinedMetricType": "DynamoDBReadCapacityUtilization"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Alarms": [
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmHigh-2f9b1996-10e2-4e3a-9836-88d3e66ad5fc",
+              "AlarmName": "TargetTracking-table/{{table_name}}-AlarmHigh-2f9b1996-10e2-4e3a-9836-88d3e66ad5fc"
+            },
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmLow-34cb119d-182b-4f5d-b85a-5ea395667e81",
+              "AlarmName": "TargetTracking-table/{{table_name}}-AlarmLow-34cb119d-182b-4f5d-b85a-5ea395667e81"
+            },
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-53716c88-ed59-4ec6-8eb9-4f90af1fd8c1",
+              "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-53716c88-ed59-4ec6-8eb9-4f90af1fd8c1"
+            },
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-14d0ab8b-49d1-45dc-badc-ef4fb142ef29",
+              "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-14d0ab8b-49d1-45dc-badc-ef4fb142ef29"
+            }
+          ],
+          "PolicyARN": "arn:aws:autoscaling:{{region}}:{{account}}:scalingPolicy:1ac0bcf7-8206-438b-87d8-1e7fed54e21f:resource/dynamodb/table/{{table_name}}:policyName/read-{{table_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "application-autoscaling",
+      "operation": "PutScalingPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.PutScalingPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:WriteCapacityUnits",
+          "PolicyName": "write-{{table_name}}",
+          "PolicyType": "TargetTrackingScaling",
+          "TargetTrackingScalingPolicyConfiguration": {
+            "TargetValue": 60.0,
+            "PredefinedMetricSpecification": {
+              "PredefinedMetricType": "DynamoDBWriteCapacityUtilization"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Alarms": [
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmHigh-84223f68-28ba-4d06-b6d0-420859054a91",
+              "AlarmName": "TargetTracking-table/{{table_name}}-AlarmHigh-84223f68-28ba-4d06-b6d0-420859054a91"
+            },
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmLow-20ff6c48-dc99-4d2e-8683-163bdb496130",
+              "AlarmName": "TargetTracking-table/{{table_name}}-AlarmLow-20ff6c48-dc99-4d2e-8683-163bdb496130"
+            },
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-60e532ce-ef57-40b0-ac52-7b1aacac76ad",
+              "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-60e532ce-ef57-40b0-ac52-7b1aacac76ad"
+            },
+            {
+              "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-0ac3eb28-436e-42cb-bf5f-02b7dba7adb6",
+              "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-0ac3eb28-436e-42cb-bf5f-02b7dba7adb6"
+            }
+          ],
+          "PolicyARN": "arn:aws:autoscaling:{{region}}:{{account}}:scalingPolicy:422feca4-ff60-40ca-8b8e-25802c1a60c1:resource/dynamodb/table/{{table_name}}:policyName/write-{{table_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalingPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalingPolicies",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPolicies": [
+            {
+              "Alarms": [
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmHigh-2f9b1996-10e2-4e3a-9836-88d3e66ad5fc",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmHigh-2f9b1996-10e2-4e3a-9836-88d3e66ad5fc"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmLow-34cb119d-182b-4f5d-b85a-5ea395667e81",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmLow-34cb119d-182b-4f5d-b85a-5ea395667e81"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-53716c88-ed59-4ec6-8eb9-4f90af1fd8c1",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-53716c88-ed59-4ec6-8eb9-4f90af1fd8c1"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-14d0ab8b-49d1-45dc-badc-ef4fb142ef29",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-14d0ab8b-49d1-45dc-badc-ef4fb142ef29"
+                }
+              ],
+              "CreationTime": 1789655003.913,
+              "PolicyARN": "{{read_policy_arn}}",
+              "PolicyName": "read-{{table_name}}",
+              "PolicyType": "TargetTrackingScaling",
+              "ResourceId": "table/{{table_name}}",
+              "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+              "ServiceNamespace": "dynamodb",
+              "TargetTrackingScalingPolicyConfiguration": {
+                "PredefinedMetricSpecification": {
+                  "PredefinedMetricType": "DynamoDBReadCapacityUtilization"
+                },
+                "TargetValue": 60.0
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ScalingPolicies[0].Alarms",
+          "$.ScalingPolicies[0].CreationTime"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalingPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalingPolicies",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:WriteCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPolicies": [
+            {
+              "Alarms": [
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmHigh-84223f68-28ba-4d06-b6d0-420859054a91",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmHigh-84223f68-28ba-4d06-b6d0-420859054a91"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmLow-20ff6c48-dc99-4d2e-8683-163bdb496130",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmLow-20ff6c48-dc99-4d2e-8683-163bdb496130"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-60e532ce-ef57-40b0-ac52-7b1aacac76ad",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-60e532ce-ef57-40b0-ac52-7b1aacac76ad"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-0ac3eb28-436e-42cb-bf5f-02b7dba7adb6",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-0ac3eb28-436e-42cb-bf5f-02b7dba7adb6"
+                }
+              ],
+              "CreationTime": 1789655004.212,
+              "PolicyARN": "{{write_policy_arn}}",
+              "PolicyName": "write-{{table_name}}",
+              "PolicyType": "TargetTrackingScaling",
+              "ResourceId": "table/{{table_name}}",
+              "ScalableDimension": "dynamodb:table:WriteCapacityUnits",
+              "ServiceNamespace": "dynamodb",
+              "TargetTrackingScalingPolicyConfiguration": {
+                "PredefinedMetricSpecification": {
+                  "PredefinedMetricType": "DynamoDBWriteCapacityUtilization"
+                },
+                "TargetValue": 60.0
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ScalingPolicies[0].Alarms",
+          "$.ScalingPolicies[0].CreationTime"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalingPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalingPolicies",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPolicies": [
+            {
+              "Alarms": [
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmHigh-2f9b1996-10e2-4e3a-9836-88d3e66ad5fc",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmHigh-2f9b1996-10e2-4e3a-9836-88d3e66ad5fc"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmLow-34cb119d-182b-4f5d-b85a-5ea395667e81",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmLow-34cb119d-182b-4f5d-b85a-5ea395667e81"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-53716c88-ed59-4ec6-8eb9-4f90af1fd8c1",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-53716c88-ed59-4ec6-8eb9-4f90af1fd8c1"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-14d0ab8b-49d1-45dc-badc-ef4fb142ef29",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-14d0ab8b-49d1-45dc-badc-ef4fb142ef29"
+                }
+              ],
+              "CreationTime": 1789655003.913,
+              "PolicyARN": "{{read_policy_arn}}",
+              "PolicyName": "read-{{table_name}}",
+              "PolicyType": "TargetTrackingScaling",
+              "ResourceId": "table/{{table_name}}",
+              "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+              "ServiceNamespace": "dynamodb",
+              "TargetTrackingScalingPolicyConfiguration": {
+                "PredefinedMetricSpecification": {
+                  "PredefinedMetricType": "DynamoDBReadCapacityUtilization"
+                },
+                "TargetValue": 60.0
+              }
+            },
+            {
+              "Alarms": [
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmHigh-84223f68-28ba-4d06-b6d0-420859054a91",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmHigh-84223f68-28ba-4d06-b6d0-420859054a91"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-AlarmLow-20ff6c48-dc99-4d2e-8683-163bdb496130",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-AlarmLow-20ff6c48-dc99-4d2e-8683-163bdb496130"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-60e532ce-ef57-40b0-ac52-7b1aacac76ad",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityHigh-60e532ce-ef57-40b0-ac52-7b1aacac76ad"
+                },
+                {
+                  "AlarmARN": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-0ac3eb28-436e-42cb-bf5f-02b7dba7adb6",
+                  "AlarmName": "TargetTracking-table/{{table_name}}-ProvisionedCapacityLow-0ac3eb28-436e-42cb-bf5f-02b7dba7adb6"
+                }
+              ],
+              "CreationTime": 1789655004.212,
+              "PolicyARN": "{{write_policy_arn}}",
+              "PolicyName": "write-{{table_name}}",
+              "PolicyType": "TargetTrackingScaling",
+              "ResourceId": "table/{{table_name}}",
+              "ScalableDimension": "dynamodb:table:WriteCapacityUnits",
+              "ServiceNamespace": "dynamodb",
+              "TargetTrackingScalingPolicyConfiguration": {
+                "PredefinedMetricSpecification": {
+                  "PredefinedMetricType": "DynamoDBWriteCapacityUtilization"
+                },
+                "TargetValue": 60.0
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ScalingPolicies",
+            "policy": "shape:array-unordered-exact"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ScalingPolicies[*].Alarms",
+          "$.ScalingPolicies[*].CreationTime"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "application-autoscaling",
+      "operation": "DeleteScalingPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeleteScalingPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "PolicyName": "read-{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "application-autoscaling",
+      "operation": "DeleteScalingPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeleteScalingPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:WriteCapacityUnits",
+          "PolicyName": "write-{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "application-autoscaling",
+      "operation": "DeregisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeregisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "application-autoscaling",
+      "operation": "DeregisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeregisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:WriteCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TableDescription": {
+            "DeletionProtectionEnabled": false,
+            "ItemCount": 0,
+            "ProvisionedThroughput": {
+              "NumberOfDecreasesToday": 0,
+              "ReadCapacityUnits": 5,
+              "WriteCapacityUnits": 5
+            },
+            "TableArn": "arn:aws:dynamodb:{{region}}:{{account}}:table/{{table_name}}",
+            "TableId": "<shaped-not-asserted>",
+            "TableName": "{{table_name}}",
+            "TableSizeBytes": 0,
+            "TableStatus": "DELETING"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.TableDescription.TableId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

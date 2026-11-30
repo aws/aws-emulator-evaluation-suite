@@ -1,0 +1,475 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesis-video-signaling-channel-ttl-update-version-guard",
+  "scenario": "signaling-channel-ttl-update-version-guard",
+  "task": "Change a signalling channel's message TTL through UpdateSignalingChannel, confirm it on DescribeSignalingChannel, and hold the version guard and the TTL bounds: a stale CurrentVersion is refused, and a TTL below the floor or above the ceiling is refused.",
+  "metadata": {
+    "source": "recorded",
+    "service": "kinesis-video",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesisvideo"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "channel_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kv-cttl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "channel_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.ChannelARN"
+      }
+    },
+    {
+      "name": "version_v1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.ChannelInfo.Version"
+      }
+    },
+    {
+      "name": "version_v2",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.ChannelInfo.Version"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "CreateSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelName": "{{channel_name}}",
+          "ChannelType": "SINGLE_MASTER",
+          "SingleMasterConfiguration": {
+            "MessageTtlSeconds": 60
+          },
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "kv-channel-ttl"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ChannelARN": "{{channel_arn}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [],
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelName": "{{channel_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ChannelInfo": {
+            "ChannelARN": "{{channel_arn}}",
+            "ChannelName": "{{channel_name}}",
+            "ChannelStatus": "ACTIVE",
+            "ChannelType": "SINGLE_MASTER",
+            "CreationTime": "<shaped-not-asserted>",
+            "FullMeshConfiguration": null,
+            "SingleMasterConfiguration": {
+              "MessageTtlSeconds": 60
+            },
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ChannelInfo.Version",
+            "policy": "shape:regex:^[a-zA-Z0-9]{20}$"
+          },
+          {
+            "path": "$.ChannelInfo.CreationTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.ChannelInfo.ChannelStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelARN": "{{channel_arn}}",
+          "CurrentVersion": "{{version_v1}}",
+          "SingleMasterConfiguration": {
+            "MessageTtlSeconds": 100
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelName": "{{channel_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ChannelInfo": {
+            "ChannelARN": "{{channel_arn}}",
+            "ChannelName": "{{channel_name}}",
+            "ChannelStatus": "ACTIVE",
+            "ChannelType": "SINGLE_MASTER",
+            "CreationTime": "<shaped-not-asserted>",
+            "FullMeshConfiguration": null,
+            "SingleMasterConfiguration": {
+              "MessageTtlSeconds": 100
+            },
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ChannelInfo.Version",
+            "policy": "shape:regex:^[a-zA-Z0-9]{20}$"
+          },
+          {
+            "path": "$.ChannelInfo.CreationTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.ChannelInfo.ChannelStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelARN": "{{channel_arn}}",
+          "CurrentVersion": "{{version_v1}}",
+          "SingleMasterConfiguration": {
+            "MessageTtlSeconds": 90
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "The provided channel version does not match the existing channel version."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^VersionMismatchException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelARN": "{{channel_arn}}",
+          "CurrentVersion": "{{version_v2}}",
+          "SingleMasterConfiguration": {
+            "MessageTtlSeconds": 3
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "1 validation error detected: Value at 'singleMasterConfiguration.messageTtlSeconds' failed to satisfy constraint: Member must have value greater than or equal to 5"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidArgumentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "UpdateSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/updateSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelARN": "{{channel_arn}}",
+          "CurrentVersion": "{{version_v2}}",
+          "SingleMasterConfiguration": {
+            "MessageTtlSeconds": 121
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "1 validation error detected: Value at 'singleMasterConfiguration.messageTtlSeconds' failed to satisfy constraint: Member must have value less than or equal to 120"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidArgumentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "kinesisvideo",
+      "operation": "DeleteSignalingChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/deleteSignalingChannel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ChannelARN": "{{channel_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [],
+        "mode": "status-only"
+      },
+      "optional": true
+    }
+  ],
+  "tags": [
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control",
+    "axis:happy-path"
+  ]
+}

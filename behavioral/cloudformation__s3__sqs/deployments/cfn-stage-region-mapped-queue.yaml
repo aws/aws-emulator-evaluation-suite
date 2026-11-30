@@ -1,0 +1,55 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  A queue whose every configured property comes from a two-level Fn::FindInMap - one lookup keyed by
+  a stack PARAMETER, one keyed by AWS::Region, and a third nested inside Fn::Sub's substitution map.
+  The template carries a Stage parameter, a StageConfig mapping and a RegionMap, and the resource
+  selects from both. An SQS queue stands in for an OpenSearch domain so the same intrinsic-evaluation
+  claim is gradeable without a cluster. No physical name is pinned: NamePrefix is supplied by the caller.
+
+Parameters:
+  Stage:
+    Type: String
+    AllowedValues:
+      - alpha
+      - beta
+      - gamma
+    Description: Selects the StageConfig row the queue takes its retention and tier from.
+  NamePrefix:
+    Type: String
+    MinLength: '3'
+    Description: Caller-supplied unique prefix, so the stack is idempotent across leases.
+
+Mappings:
+  StageConfig:
+    alpha:
+      RetentionSeconds: '3600'
+      Tier: bronze
+    beta:
+      RetentionSeconds: '7200'
+      Tier: silver
+    gamma:
+      RetentionSeconds: '14400'
+      Tier: gold
+  RegionMap:
+    us-east-1:
+      VisibilityTimeout: '41'
+    us-west-2:
+      VisibilityTimeout: '53'
+
+Resources:
+  MappedQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub
+        - '${NamePrefix}-${Tier}'
+        - Tier: !FindInMap [StageConfig, !Ref Stage, Tier]
+      MessageRetentionPeriod: !FindInMap [StageConfig, !Ref Stage, RetentionSeconds]
+      VisibilityTimeout: !FindInMap [RegionMap, !Ref 'AWS::Region', VisibilityTimeout]
+
+Outputs:
+  QueueUrl:
+    Description: The deployed queue's URL.
+    Value: !Ref MappedQueue
+  QueueArn:
+    Description: The deployed queue's ARN.
+    Value: !GetAtt MappedQueue.Arn

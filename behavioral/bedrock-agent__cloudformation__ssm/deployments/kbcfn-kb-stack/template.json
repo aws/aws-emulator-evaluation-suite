@@ -1,0 +1,218 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Bedrock knowledge base stack: two S3-Vectors-backed knowledge bases whose ids are exported for a consumer stack.",
+  "Parameters": {
+    "NamePrefix": {
+      "Type": "String"
+    },
+    "EmbeddingModelId": {
+      "Type": "String",
+      "Default": "amazon.titan-embed-text-v2:0"
+    },
+    "Generation": {
+      "Type": "String",
+      "Default": "g1"
+    }
+  },
+  "Resources": {
+    "VectorBucket": {
+      "Type": "AWS::S3Vectors::VectorBucket",
+      "Properties": {
+        "VectorBucketName": {
+          "Fn::Sub": "${NamePrefix}-vec"
+        }
+      }
+    },
+    "MetadataVectorIndex": {
+      "Type": "AWS::S3Vectors::Index",
+      "Properties": {
+        "VectorBucketName": {
+          "Fn::Sub": "${NamePrefix}-vec"
+        },
+        "IndexName": "meta-idx",
+        "DataType": "float32",
+        "Dimension": 1024,
+        "DistanceMetric": "cosine"
+      },
+      "DependsOn": "VectorBucket"
+    },
+    "EscalationVectorIndex": {
+      "Type": "AWS::S3Vectors::Index",
+      "Properties": {
+        "VectorBucketName": {
+          "Fn::Sub": "${NamePrefix}-vec"
+        },
+        "IndexName": "esc-idx",
+        "DataType": "float32",
+        "Dimension": 1024,
+        "DistanceMetric": "cosine"
+      },
+      "DependsOn": "VectorBucket"
+    },
+    "KBRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "bedrock.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "kb-access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "bedrock:InvokeModel",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3vectors:GetIndex",
+                    "s3vectors:PutVectors",
+                    "s3vectors:GetVectors",
+                    "s3vectors:DeleteVectors",
+                    "s3vectors:QueryVectors",
+                    "s3vectors:ListVectors"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "MetadataKB": {
+      "Type": "AWS::Bedrock::KnowledgeBase",
+      "DependsOn": [
+        "MetadataVectorIndex"
+      ],
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${NamePrefix}-metadata-kb-${Generation}"
+        },
+        "Description": "Metadata knowledge base",
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "KBRole",
+            "Arn"
+          ]
+        },
+        "KnowledgeBaseConfiguration": {
+          "Type": "VECTOR",
+          "VectorKnowledgeBaseConfiguration": {
+            "EmbeddingModelArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}"
+            }
+          }
+        },
+        "StorageConfiguration": {
+          "Type": "S3_VECTORS",
+          "S3VectorsConfiguration": {
+            "VectorBucketArn": {
+              "Fn::GetAtt": [
+                "VectorBucket",
+                "VectorBucketArn"
+              ]
+            },
+            "IndexName": "meta-idx"
+          }
+        }
+      }
+    },
+    "EscalationKB": {
+      "Type": "AWS::Bedrock::KnowledgeBase",
+      "DependsOn": [
+        "EscalationVectorIndex"
+      ],
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${NamePrefix}-escalation-kb-${Generation}"
+        },
+        "Description": "Escalation writeups knowledge base",
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "KBRole",
+            "Arn"
+          ]
+        },
+        "KnowledgeBaseConfiguration": {
+          "Type": "VECTOR",
+          "VectorKnowledgeBaseConfiguration": {
+            "EmbeddingModelArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}"
+            }
+          }
+        },
+        "StorageConfiguration": {
+          "Type": "S3_VECTORS",
+          "S3VectorsConfiguration": {
+            "VectorBucketArn": {
+              "Fn::GetAtt": [
+                "VectorBucket",
+                "VectorBucketArn"
+              ]
+            },
+            "IndexName": "esc-idx"
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "MetadataKBKnowledgeBaseId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "MetadataKB",
+          "KnowledgeBaseId"
+        ]
+      },
+      "Export": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-MetadataKBKnowledgeBaseId"
+        }
+      }
+    },
+    "EscalationWriteupsKBKnowledgeBaseId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "EscalationKB",
+          "KnowledgeBaseId"
+        ]
+      },
+      "Export": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-EscalationWriteupsKBKnowledgeBaseId"
+        }
+      }
+    },
+    "VectorBucketArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "VectorBucket",
+          "VectorBucketArn"
+        ]
+      }
+    }
+  }
+}

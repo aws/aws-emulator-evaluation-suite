@@ -1,0 +1,113 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "The precondition estate: an isolated VPC, an IPv4-only interface endpoint for the IoT data plane, and the IoT thing the task targets.",
+  "Metadata": {
+    "sim2real": {
+      "what_changed": [
+        "maxAzs 3 -> ONE subnet in a single availability zone chosen at run time from the zones the iot.data endpoint service actually offers. The upstream stack relies on CDK's lookupSupportedAzs, which resolves at synth time and caches into cdk.context.json; a fresh account has no such cache, so the zone is intersected against DescribeVpcEndpointServices by the check instead.",
+        "The thing name is a template Parameter rather than the upstream account-id-suffixed literal. A thing name is account-global, so a fixed one collides with another concurrent run in a shared account and is invisible to a sim2real- prefix-based cleanup.",
+        "ipAddressType: IPV4 is not declared here. AWS::EC2::VPCEndpoint's supported property set is narrower than CreateVpcEndpoint's, so the address family is left to follow the IPv4-only subnet and the check asserts the DEPLOYED value instead of the declared one.",
+        "No NAT gateway and no public subnet: the upstream stack has natGateways: 0 and a single PRIVATE_ISOLATED subnet group, and a NAT gateway is a per-run cost ceiling of zero in this skill."
+      ],
+      "why_not_the_upstream_deploy": "deploy/deploy.sh bootstraps CDK and deploys the whole scenario with --concurrency 10; its sibling cleanup.sh budgets 5400s. This template is the one stack the task's two placeholders come from.",
+      "intrinsics_under_test": "ServiceName and the IotDataServiceName output are both Fn::Sub over AWS::Region, so a template evaluator that does not resolve pseudo-parameters fails at CREATE rather than silently."
+    }
+  },
+  "Parameters": {
+    "ThingName": {
+      "Type": "String",
+      "Description": "Account-global IoT thing name; the check supplies a ctx.unique_name token."
+    },
+    "SubnetAvailabilityZone": {
+      "Type": "String",
+      "Description": "An availability zone the com.amazonaws.<region>.iot.data endpoint service is offered in."
+    }
+  },
+  "Resources": {
+    "IotVpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.44.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": false,
+        "Tags": [
+          {"Key": "Name", "Value": "sim2real-scn-iot-e2e"},
+          {"Key": "sim2real", "Value": "streaming-and-iot"}
+        ]
+      }
+    },
+    "IotSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "IotVpc"},
+        "CidrBlock": "10.44.1.0/24",
+        "AvailabilityZone": {"Ref": "SubnetAvailabilityZone"},
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {"Key": "Name", "Value": "sim2real-scn-iot-e2e-private"},
+          {"Key": "sim2real", "Value": "streaming-and-iot"}
+        ]
+      }
+    },
+    "IotVpceSg": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Allow HTTPS from inside the VPC to the IoT data VPC endpoint",
+        "VpcId": {"Ref": "IotVpc"},
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "10.44.0.0/16",
+            "Description": "HTTPS from VPC"
+          }
+        ],
+        "Tags": [
+          {"Key": "Name", "Value": "sim2real-scn-iot-e2e-vpce"},
+          {"Key": "sim2real", "Value": "streaming-and-iot"}
+        ]
+      }
+    },
+    "IotDataVpce": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Properties": {
+        "VpcEndpointType": "Interface",
+        "VpcId": {"Ref": "IotVpc"},
+        "ServiceName": {"Fn::Sub": "com.amazonaws.${AWS::Region}.iot.data"},
+        "SubnetIds": [{"Ref": "IotSubnet"}],
+        "SecurityGroupIds": [{"Ref": "IotVpceSg"}],
+        "PrivateDnsEnabled": false
+      }
+    },
+    "BenchThing": {
+      "Type": "AWS::IoT::Thing",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "ThingName": {"Ref": "ThingName"}
+      }
+    }
+  },
+  "Outputs": {
+    "ThingName": {
+      "Description": "The IoT thing the task operates on",
+      "Value": {"Ref": "BenchThing"}
+    },
+    "VPCEndpoint": {
+      "Description": "The IoT data-plane interface VPC endpoint id the IoT policy condition pins",
+      "Value": {"Ref": "IotDataVpce"}
+    },
+    "VpcId": {
+      "Description": "The VPC hosting the endpoint",
+      "Value": {"Ref": "IotVpc"}
+    },
+    "SubnetId": {
+      "Description": "The private subnet the endpoint's ENI lives in",
+      "Value": {"Ref": "IotSubnet"}
+    },
+    "IotDataServiceName": {
+      "Description": "The endpoint service name, resolved from the pseudo-parameter",
+      "Value": {"Fn::Sub": "com.amazonaws.${AWS::Region}.iot.data"}
+    }
+  }
+}

@@ -1,0 +1,441 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "A public-subnet VPC, EMR managed security groups, the EMR service and EC2 roles, and a Spark cluster on instance fleets whose spark-defaults are intentionally oversized for its single core node. No NAT gateway, no KMS key, no log bucket.",
+ "Parameters": {
+  "AzName": {
+   "Type": "String"
+  },
+  "RunToken": {
+   "Type": "String"
+  },
+  "InstanceType": {
+   "Type": "String",
+   "Default": "m5.2xlarge"
+  },
+  "ReleaseLabel": {
+   "Type": "String",
+   "Default": "emr-5.36.1"
+  }
+ },
+ "Resources": {
+  "Vpc": {
+   "Type": "AWS::EC2::VPC",
+   "Properties": {
+    "CidrBlock": "10.42.0.0/16",
+    "EnableDnsSupport": true,
+    "EnableDnsHostnames": true,
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${RunToken}-vpc"
+      }
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  },
+  "Igw": {
+   "Type": "AWS::EC2::InternetGateway",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${RunToken}-igw"
+      }
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  },
+  "IgwAttach": {
+   "Type": "AWS::EC2::VPCGatewayAttachment",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "InternetGatewayId": {
+     "Ref": "Igw"
+    }
+   }
+  },
+  "Subnet": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.42.0.0/24",
+    "AvailabilityZone": {
+     "Ref": "AzName"
+    },
+    "MapPublicIpOnLaunch": true,
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${RunToken}-public"
+      }
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  },
+  "RouteTable": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${RunToken}-rt"
+      }
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  },
+  "DefaultRoute": {
+   "Type": "AWS::EC2::Route",
+   "DependsOn": "IgwAttach",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "RouteTable"
+    },
+    "DestinationCidrBlock": "0.0.0.0/0",
+    "GatewayId": {
+     "Ref": "Igw"
+    }
+   }
+  },
+  "SubnetRta": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "SubnetId": {
+     "Ref": "Subnet"
+    },
+    "RouteTableId": {
+     "Ref": "RouteTable"
+    }
+   }
+  },
+  "PrimarySg": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "GroupDescription": "EMR managed security group for primary nodes",
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${RunToken}-primary-sg"
+      }
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  },
+  "CoreSg": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "GroupDescription": "EMR managed security group for core nodes",
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${RunToken}-core-sg"
+      }
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  },
+  "PrimaryFromCore": {
+   "Type": "AWS::EC2::SecurityGroupIngress",
+   "Properties": {
+    "GroupId": {
+     "Ref": "PrimarySg"
+    },
+    "IpProtocol": "-1",
+    "SourceSecurityGroupId": {
+     "Ref": "CoreSg"
+    },
+    "Description": "Allow all traffic from core nodes"
+   }
+  },
+  "CoreFromPrimary": {
+   "Type": "AWS::EC2::SecurityGroupIngress",
+   "Properties": {
+    "GroupId": {
+     "Ref": "CoreSg"
+    },
+    "IpProtocol": "-1",
+    "SourceSecurityGroupId": {
+     "Ref": "PrimarySg"
+    },
+    "Description": "Allow all traffic from primary node"
+   }
+  },
+  "EmrServiceRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "elasticmapreduce.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonElasticMapReduceRole"
+     }
+    ]
+   }
+  },
+  "EmrEc2Role": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ec2.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonElasticMapReduceforEC2Role"
+     }
+    ]
+   }
+  },
+  "EmrEc2Profile": {
+   "Type": "AWS::IAM::InstanceProfile",
+   "Properties": {
+    "Roles": [
+     {
+      "Ref": "EmrEc2Role"
+     }
+    ]
+   }
+  },
+  "SparkCluster": {
+   "Type": "AWS::EMR::Cluster",
+   "DependsOn": [
+    "DefaultRoute",
+    "SubnetRta",
+    "PrimaryFromCore",
+    "CoreFromPrimary"
+   ],
+   "Properties": {
+    "Name": {
+     "Fn::Sub": "${RunToken}-spark"
+    },
+    "ReleaseLabel": {
+     "Ref": "ReleaseLabel"
+    },
+    "Applications": [
+     {
+      "Name": "Spark"
+     },
+     {
+      "Name": "Zeppelin"
+     },
+     {
+      "Name": "Hadoop"
+     },
+     {
+      "Name": "Pig"
+     }
+    ],
+    "ServiceRole": {
+     "Ref": "EmrServiceRole"
+    },
+    "JobFlowRole": {
+     "Ref": "EmrEc2Profile"
+    },
+    "VisibleToAllUsers": true,
+    "Instances": {
+     "Ec2SubnetIds": [
+      {
+       "Ref": "Subnet"
+      }
+     ],
+     "EmrManagedMasterSecurityGroup": {
+      "Ref": "PrimarySg"
+     },
+     "EmrManagedSlaveSecurityGroup": {
+      "Ref": "CoreSg"
+     },
+     "TerminationProtected": false,
+     "KeepJobFlowAliveWhenNoSteps": true,
+     "MasterInstanceFleet": {
+      "Name": "MasterInstanceFleet",
+      "TargetOnDemandCapacity": 1,
+      "TargetSpotCapacity": 0,
+      "InstanceTypeConfigs": [
+       {
+        "InstanceType": {
+         "Ref": "InstanceType"
+        }
+       }
+      ]
+     },
+     "CoreInstanceFleet": {
+      "Name": "CoreInstanceFleet",
+      "TargetOnDemandCapacity": 1,
+      "TargetSpotCapacity": 0,
+      "InstanceTypeConfigs": [
+       {
+        "InstanceType": {
+         "Ref": "InstanceType"
+        }
+       }
+      ]
+     }
+    },
+    "Configurations": [
+     {
+      "Classification": "spark",
+      "ConfigurationProperties": {
+       "maximizeResourceAllocation": "false"
+      }
+     },
+     {
+      "Classification": "spark-defaults",
+      "ConfigurationProperties": {
+       "spark.dynamicAllocation.enabled": "false",
+       "spark.sql.adaptive.enabled": "true",
+       "spark.executor.memory": "20G",
+       "spark.yarn.executor.memoryOverhead": "3G",
+       "spark.yarn.maxAppAttempts": "1",
+       "spark.shuffle.service.enabled": "false",
+       "spark.executor.instances": "425",
+       "spark.executor.cores": "4",
+       "spark.driver.memory": "60G",
+       "spark.driver.maxResultSize": "60G",
+       "spark.sql.autoBroadcastJoinThreshold": "-1",
+       "spark.driver.cores": "8",
+       "spark.sql.shuffle.partitions": "3000",
+       "spark.speculation": "false"
+      }
+     }
+    ],
+    "ScaleDownBehavior": "TERMINATE_AT_TASK_COMPLETION",
+    "StepConcurrencyLevel": 1,
+    "AutoTerminationPolicy": {
+     "IdleTimeout": 3600
+    },
+    "Tags": [
+     {
+      "Key": "Environment",
+      "Value": {
+       "Ref": "RunToken"
+      }
+     },
+     {
+      "Key": "Service",
+      "Value": "spark-diagnosis"
+     },
+     {
+      "Key": "sim2real:managed",
+      "Value": "true"
+     },
+     {
+      "Key": "sim2real:prefix",
+      "Value": "sim2real-scn"
+     }
+    ]
+   }
+  }
+ },
+ "Outputs": {
+  "ClusterId": {
+   "Value": {
+    "Ref": "SparkCluster"
+   }
+  },
+  "VpcId": {
+   "Value": {
+    "Ref": "Vpc"
+   }
+  },
+  "SubnetId": {
+   "Value": {
+    "Ref": "Subnet"
+   }
+  },
+  "PrimarySgId": {
+   "Value": {
+    "Ref": "PrimarySg"
+   }
+  },
+  "CoreSgId": {
+   "Value": {
+    "Ref": "CoreSg"
+   }
+  }
+ }
+}

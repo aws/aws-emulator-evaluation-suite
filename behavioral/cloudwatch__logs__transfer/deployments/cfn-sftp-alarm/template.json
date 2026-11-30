@@ -1,0 +1,109 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A Transfer Family SFTP estate: the SFTP server with its legacy loggingRole, the declared log group, the ERROR metric filter and the Sum>=1 alarm with no actions. The VPC, its two Elastic IPs, the security group, the data bucket with autoDeleteObjects and the SFTP user are NOT here - none of them is what the alarm question turns on, the EIPs are billable, and the autoDeleteObjects provider is a Lambda plus a bootstrap asset that does not exist in a fresh account. Every physical name is a parameter the check tokenises.",
+  "Parameters": {
+    "LogGroupName": {"Type": "String"},
+    "AlarmName": {"Type": "String"},
+    "MetricNamespace": {"Type": "String"}
+  },
+  "Resources": {
+    "TransferLoggingRole": {
+      "Type": "AWS::IAM::Role",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "Description": "IAM role for Transfer Family CloudWatch logging",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "transfer.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "transfer-logging",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents",
+                    "logs:DescribeLogStreams"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/transfer/*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "SftpLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "LogGroupName": {"Ref": "LogGroupName"},
+        "RetentionInDays": 30
+      }
+    },
+    "SftpErrorMetricFilter": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": {"Ref": "SftpLogGroup"},
+        "FilterPattern": "ERROR",
+        "MetricTransformations": [
+          {
+            "MetricName": "SftpErrors",
+            "MetricNamespace": {"Ref": "MetricNamespace"},
+            "MetricValue": "1",
+            "DefaultValue": 0
+          }
+        ]
+      }
+    },
+    "SftpServer": {
+      "Type": "AWS::Transfer::Server",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "EndpointType": "PUBLIC",
+        "Protocols": ["SFTP"],
+        "IdentityProviderType": "SERVICE_MANAGED",
+        "LoggingRole": {"Fn::GetAtt": ["TransferLoggingRole", "Arn"]}
+      }
+    },
+    "SftpErrorAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "AlarmName": {"Ref": "AlarmName"},
+        "AlarmDescription": "Alarm when SFTP transfer errors exceed threshold",
+        "MetricName": "SftpErrors",
+        "Namespace": {"Ref": "MetricNamespace"},
+        "Statistic": "Sum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    }
+  },
+  "Outputs": {
+    "ServerId": {"Value": {"Fn::GetAtt": ["SftpServer", "ServerId"]}},
+    "ServerArn": {"Value": {"Fn::GetAtt": ["SftpServer", "Arn"]}},
+    "LoggingRoleArn": {"Value": {"Fn::GetAtt": ["TransferLoggingRole", "Arn"]}},
+    "LogGroupName": {"Value": {"Ref": "SftpLogGroup"}},
+    "AlarmName": {"Value": {"Ref": "SftpErrorAlarm"}},
+    "MetricNamespace": {"Value": {"Ref": "MetricNamespace"}}
+  }
+}

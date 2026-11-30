@@ -1,0 +1,83 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One fine-grained-access-control OpenSearch domain publishing audit, application, slow-search and slow-index logs, each to its own CloudWatch Logs group, granted by an account-scoped logs resource policy. Every physical name is a parameter minted by the check.",
+  "Parameters": {
+    "DomainName": {"Type": "String"},
+    "GroupPrefix": {"Type": "String"},
+    "PolicyName": {"Type": "String"},
+    "MasterUserArn": {"Type": "String"}
+  },
+  "Resources": {
+    "AuditLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "Properties": {"LogGroupName": {"Fn::Sub": "${GroupPrefix}-audit"}, "RetentionInDays": 3653}
+    },
+    "AppLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "Properties": {"LogGroupName": {"Fn::Sub": "${GroupPrefix}-app"}, "RetentionInDays": 3653}
+    },
+    "SlowIndexLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "Properties": {"LogGroupName": {"Fn::Sub": "${GroupPrefix}-slow-index"}, "RetentionInDays": 3653}
+    },
+    "SlowSearchLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "Properties": {"LogGroupName": {"Fn::Sub": "${GroupPrefix}-slow-search"}, "RetentionInDays": 3653}
+    },
+    "LogDeliveryPolicy": {
+      "Type": "AWS::Logs::ResourcePolicy",
+      "Properties": {
+        "PolicyName": {"Ref": "PolicyName"},
+        "PolicyDocument": {"Fn::Sub": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"es.amazonaws.com\"},\"Action\":[\"logs:PutLogEvents\",\"logs:CreateLogStream\"],\"Resource\":[\"${AuditLogGroup.Arn}\",\"${AppLogGroup.Arn}\",\"${SlowIndexLogGroup.Arn}\",\"${SlowSearchLogGroup.Arn}\"]}]}"}
+      }
+    },
+    "Domain": {
+      "Type": "AWS::OpenSearchService::Domain",
+      "DependsOn": "LogDeliveryPolicy",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "DomainName": {"Ref": "DomainName"},
+        "EngineVersion": "OpenSearch_2.11",
+        "ClusterConfig": {"InstanceType": "t3.small.search", "InstanceCount": 1},
+        "EBSOptions": {"EBSEnabled": true, "VolumeType": "gp3", "VolumeSize": 10},
+        "EncryptionAtRestOptions": {"Enabled": true},
+        "NodeToNodeEncryptionOptions": {"Enabled": true},
+        "DomainEndpointOptions": {"EnforceHTTPS": true},
+        "AdvancedSecurityOptions": {
+          "Enabled": true,
+          "InternalUserDatabaseEnabled": false,
+          "MasterUserOptions": {"MasterUserARN": {"Ref": "MasterUserArn"}}
+        },
+        "AccessPolicies": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}},
+            "Action": "es:*",
+            "Resource": {"Fn::Sub": "arn:${AWS::Partition}:es:${AWS::Region}:${AWS::AccountId}:domain/${DomainName}/*"}
+          }]
+        },
+        "LogPublishingOptions": {
+          "AUDIT_LOGS": {"Enabled": true, "CloudWatchLogsLogGroupArn": {"Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AuditLogGroup}"}},
+          "ES_APPLICATION_LOGS": {"Enabled": true, "CloudWatchLogsLogGroupArn": {"Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AppLogGroup}"}},
+          "INDEX_SLOW_LOGS": {"Enabled": true, "CloudWatchLogsLogGroupArn": {"Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SlowIndexLogGroup}"}},
+          "SEARCH_SLOW_LOGS": {"Enabled": true, "CloudWatchLogsLogGroupArn": {"Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SlowSearchLogGroup}"}}
+        },
+        "Tags": [{"Key": "sim2real", "Value": "osdocstat-lifecycle"}]
+      }
+    }
+  },
+  "Outputs": {
+    "OpenSearchDomainName": {"Value": {"Ref": "Domain"}},
+    "OpenSearchDomainEndpoint": {"Value": {"Fn::GetAtt": ["Domain", "DomainEndpoint"]}},
+    "OpenSearchDomainArn": {"Value": {"Fn::GetAtt": ["Domain", "Arn"]}},
+    "AuditLogGroupName": {"Value": {"Ref": "AuditLogGroup"}},
+    "AppLogGroupName": {"Value": {"Ref": "AppLogGroup"}},
+    "SlowIndexLogGroupName": {"Value": {"Ref": "SlowIndexLogGroup"}},
+    "SlowSearchLogGroupName": {"Value": {"Ref": "SlowSearchLogGroup"}}
+  }
+}

@@ -1,0 +1,499 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3w-object-lock-legal-hold-delete",
+  "scenario": "object-lock-legal-hold-delete",
+  "task": "An object version written with legal hold ON cannot be deleted: a versioned DeleteObject is 403 AccessDenied, and so is the same delete carrying x-amz-bypass-governance-retention (a legal hold is not a governance retention), with the version still readable; releasing the hold (PutObjectLegalHold OFF, read back) then lets the delete succeed and the version is gone.",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3w-legalhold-",
+      "suffix_length": 8
+    },
+    {
+      "name": "version_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$headers.x-amz-version-id"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 7,
+          "path": "$.body.VersionId"
+        },
+        {
+          "phase": "task",
+          "step": 9,
+          "path": "$.body.VersionId"
+        },
+        {
+          "phase": "task",
+          "step": 10,
+          "path": "$.body.Error.VersionId"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data",
+    "cap:c1"
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {
+          "x-amz-bucket-object-lock-enabled": "true"
+        },
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/held.txt",
+        "headers": {
+          "Content-Type": "text/plain",
+          "x-amz-object-lock-legal-hold": "ON"
+        },
+        "body": "legal-hold-payload"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "\"1d7b7fbcc8dfe188e8c7dc0cb05526b8\"",
+          "x-amz-checksum-crc32": "7HCVUQ==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectLegalHold",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/held.txt?legal-hold&versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "LegalHold": {
+            "Status": "ON"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/held.txt?versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "Access Denied because object protected by object lock.",
+            "RequestId": "0AAAE4C4VK6AU04O",
+            "HostId": "00aaCRH3XADhJ6faXAMx3Tboiurg0SIbcKG8hNaKzMwnoPgzqgBl77cKnBwt9+OxU0FOlgMk+QXAecipA6fhnGCFwFB91OhF"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/held.txt?versionId={{version_id}}",
+        "headers": {
+          "x-amz-bypass-governance-retention": "true"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "Access Denied because object protected by object lock.",
+            "RequestId": "0AAAQTXL6CQVLAE4",
+            "HostId": "A0aamwbPNEPNWIL/v0mV4KMY31pszSW1e2xCIg30mc1PEvqD+fAp40RYmoqWdyBc6Vi+yonfabG/MrVO/4eQXtXGa6cxTMn+"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/held.txt?versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "legal-hold-payload",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "Thu, 01 Oct 2026 19:56:15 GMT",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "content-type": "text/plain",
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-object-lock-legal-hold": "ON"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObjectLegalHold",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/held.txt?legal-hold&versionId={{version_id}}",
+        "headers": {},
+        "body": "<LegalHold xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>OFF</Status></LegalHold>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-version-id": "{{version_id}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectLegalHold",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/held.txt?legal-hold&versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "LegalHold": {
+            "Status": "OFF"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/held.txt?versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "x-amz-version-id": "{{version_id}}"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/held.txt?versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchVersion",
+            "Message": "The specified version does not exist.",
+            "Key": "held.txt",
+            "VersionId": "{{version_id}}",
+            "RequestId": "0AAAX1A836LIMRKM",
+            "HostId": "A/aAagz4hQCK1JzpU1rf3ZLTfATtklU+JzxGU+InAfdeMj4c3GFShfWEw7ZMTuX7Mrl86xiddgByyUpgJ9GG3zdB7pB8tuK3"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "PutObjectLegalHold",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/held.txt?legal-hold&versionId={{version_id}}",
+        "headers": {},
+        "body": "<LegalHold xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>OFF</Status></LegalHold>"
+      },
+      "output": {
+        "status": 404,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/held.txt?versionId={{version_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    }
+  ]
+}

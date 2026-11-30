@@ -130,7 +130,7 @@ def _requests_tagged(ec2, marker):
     """Every spot request carrying our one-run marker tag, off a PAGINATED describe.
 
     Scoped to a tag only this run mints, so the assertion is about what THIS check created and not
-    about the account being otherwise empty — a sibling suite's spot requests are invisible to it.
+    about the account being otherwise empty — another run's spot requests are invisible to it.
     """
     found = []
     for page in ec2.get_paginator("describe_spot_instance_requests").paginate(

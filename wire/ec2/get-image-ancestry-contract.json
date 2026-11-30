@@ -1,0 +1,209 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ec2-get-image-ancestry-contract",
+  "scenario": "get-image-ancestry-contract",
+  "task": "GetImageAncestry reports the requested AMI as the first entry of its own ancestry chain, and rejects a well-formed but nonexistent AMI ID with InvalidAMIID.Malformed rather than NotFound.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "ec2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.ec2",
+    "catalog_operations": [
+      "DescribeImages"
+    ]
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "image_id",
+      "kind": "minted",
+      "origin": {
+        "step": 1,
+        "phase": "setup",
+        "path": "$.Parameter.Value"
+      },
+      "uses": [
+        {
+          "step": 2,
+          "phase": "task",
+          "path": "$.body.ImageId"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ssm",
+      "operation": "GetParameter",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.GetParameter",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Parameter": {
+            "ARN": "arn:aws:ssm:{{region}}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+            "DataType": "text",
+            "LastModifiedDate": 1790811428.523,
+            "Name": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+            "Type": "String",
+            "Value": "ami-0d53cc9bd365ad65b",
+            "Version": 190
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "GetImageAncestry",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetImageAncestry",
+          "Version": "2016-11-15",
+          "ImageId": "{{image_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetImageAncestryResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "imageAncestryEntrySet": {
+              "item": {
+                "creationDate": "<shaped-not-asserted>",
+                "imageId": "{{image_id}}",
+                "imageOwnerAlias": "amazon"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetImageAncestryResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.GetImageAncestryResponse.imageAncestryEntrySet.item.creationDate",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "GetImageAncestry",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetImageAncestry",
+          "Version": "2016-11-15",
+          "ImageId": "ami-0123456789abcdef0"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Response": {
+            "Errors": {
+              "Error": {
+                "Code": "InvalidAMIID.Malformed",
+                "Message": "The image ID 'ami-0123456789abcdef0' is malformed"
+              }
+            },
+            "RequestID": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Response.RequestID",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "plane:control"
+  ]
+}

@@ -1,0 +1,182 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "A multi-tenant CloudFront estate: a versioned tenant-services bucket whose policy denies non-TLS access and grants CloudFront nothing, an S3 origin access control, and a tenant-only distribution with no tenants.",
+ "Parameters": {
+  "BucketName": {
+   "Type": "String",
+   "Description": "Minted per run by the check."
+  },
+  "OacName": {
+   "Type": "String",
+   "Description": "Minted per run by the check."
+  }
+ },
+ "Resources": {
+  "TenantServicesBucket": {
+   "Type": "AWS::S3::Bucket",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "BucketName": {
+     "Ref": "BucketName"
+    },
+    "VersioningConfiguration": {
+     "Status": "Enabled"
+    },
+    "BucketEncryption": {
+     "ServerSideEncryptionConfiguration": [
+      {
+       "ServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "AES256"
+       }
+      }
+     ]
+    },
+    "PublicAccessBlockConfiguration": {
+     "BlockPublicAcls": true,
+     "BlockPublicPolicy": true,
+     "IgnorePublicAcls": true,
+     "RestrictPublicBuckets": true
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Ref": "BucketName"
+      }
+     }
+    ]
+   }
+  },
+  "TenantServicesBucketPolicy": {
+   "Type": "AWS::S3::BucketPolicy",
+   "Properties": {
+    "Bucket": {
+     "Ref": "TenantServicesBucket"
+    },
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "DenyNonSSL",
+       "Effect": "Deny",
+       "Principal": {
+        "AWS": "*"
+       },
+       "Action": "s3:*",
+       "Resource": [
+        {
+         "Fn::Sub": "arn:aws:s3:::${TenantServicesBucket}"
+        },
+        {
+         "Fn::Sub": "arn:aws:s3:::${TenantServicesBucket}/*"
+        }
+       ],
+       "Condition": {
+        "Bool": {
+         "aws:SecureTransport": "false"
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "TenantOAC": {
+   "Type": "AWS::CloudFront::OriginAccessControl",
+   "Properties": {
+    "OriginAccessControlConfig": {
+     "Name": {
+      "Ref": "OacName"
+     },
+     "OriginAccessControlOriginType": "s3",
+     "SigningBehavior": "always",
+     "SigningProtocol": "sigv4"
+    }
+   }
+  },
+  "MultiTenantDistribution": {
+   "Type": "AWS::CloudFront::Distribution",
+   "Properties": {
+    "DistributionConfig": {
+     "Enabled": true,
+     "Comment": "sim2real multi-tenant tenant services",
+     "ConnectionMode": "tenant-only",
+     "Origins": [
+      {
+       "Id": "S3Origin",
+       "DomainName": {
+        "Fn::GetAtt": [
+         "TenantServicesBucket",
+         "RegionalDomainName"
+        ]
+       },
+       "OriginPath": "/{{TenantPath}}",
+       "OriginAccessControlId": {
+        "Fn::GetAtt": [
+         "TenantOAC",
+         "Id"
+        ]
+       },
+       "S3OriginConfig": {
+        "OriginAccessIdentity": ""
+       }
+      }
+     ],
+     "DefaultCacheBehavior": {
+      "TargetOriginId": "S3Origin",
+      "ViewerProtocolPolicy": "redirect-to-https",
+      "AllowedMethods": [
+       "GET",
+       "HEAD"
+      ],
+      "CachedMethods": [
+       "GET",
+       "HEAD"
+      ],
+      "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+      "Compress": true
+     },
+     "HttpVersion": "http2",
+     "ViewerCertificate": {
+      "CloudFrontDefaultCertificate": true,
+      "MinimumProtocolVersion": "TLSv1.2_2021"
+     },
+     "TenantConfig": {
+      "ParameterDefinitions": [
+       {
+        "Name": "TenantPath",
+        "Definition": {
+         "StringSchema": {
+          "Comment": "S3 keyspace prefix for this tenant",
+          "Required": true
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "Outputs": {
+  "TenantServicesBucketName": {
+   "Value": {
+    "Ref": "TenantServicesBucket"
+   }
+  },
+  "DistributionId": {
+   "Value": {
+    "Ref": "MultiTenantDistribution"
+   }
+  },
+  "OACId": {
+   "Value": {
+    "Fn::GetAtt": [
+     "TenantOAC",
+     "Id"
+    ]
+   }
+  }
+ }
+}

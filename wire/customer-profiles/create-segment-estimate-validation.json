@@ -1,0 +1,258 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-create-segment-estimate-validation",
+  "scenario": "create-segment-estimate-validation",
+  "task": "CreateSegmentEstimate with a SegmentQuery dimension returns a StatusCode and an EstimateId; GetSegmentEstimate on that id is polled to a terminal Status and the result graded; a request naming neither SegmentQuery nor SegmentSqlQuery is rejected with BadRequestException.",
+  "metadata": {
+    "source": "recorded",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "estimate_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.EstimateId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 30,
+          "Tags": {
+            "sim2real": "create-segment-estimate-validation"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "CreateSegmentEstimate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/segment-estimates",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "SegmentQuery": {
+            "Groups": [
+              {
+                "Dimensions": [
+                  {
+                    "ProfileAttributes": {
+                      "FirstName": {
+                        "DimensionType": "INCLUSIVE",
+                        "Values": [
+                          "Jamie"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "Type": "ALL"
+              }
+            ],
+            "Include": "ALL"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DomainName": "{{domain_name}}",
+          "EstimateId": "<shaped-not-asserted>",
+          "GenerateSummaryResponse": null,
+          "SegmentRecommendationResponse": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.EstimateId",
+            "policy": "shape:regex:^[0-9a-f]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetSegmentEstimate",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/segment-estimates/{{estimate_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DomainName": "{{domain_name}}",
+          "Estimate": "0",
+          "EstimateId": "{{estimate_id}}",
+          "Message": null,
+          "SegmentRecommendationResponse": null,
+          "Status": "SUCCEEDED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "SUCCEEDED",
+          "FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "CreateSegmentEstimate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/segment-estimates",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Segment query is null"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

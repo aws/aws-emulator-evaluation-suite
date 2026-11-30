@@ -1,0 +1,1002 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-bap-reference-policy-and-identity-walk",
+  "scenario": "bap-reference-policy-and-identity-walk",
+  "task": "The reference walk answers the access question from three sources that must agree: the bucket policy names exactly the dev user's ARN for GetObject/ListBucket beside a TLS deny, the ACL grants only the owner, the bucket is not public, it holds one JSON object whose body round-trips, and both path-scoped users carry empty attached/inline/group listings.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "input",
+      "pinned": "sim2real-probe-bap-ref-{{name_token}}"
+    },
+    {
+      "name": "upath",
+      "kind": "input",
+      "pinned": "/sim2real-probe-bap-users-{{name_token}}/"
+    },
+    {
+      "name": "dev",
+      "kind": "input",
+      "pinned": "sim2real-probe-bap-dev-{{name_token}}"
+    },
+    {
+      "name": "stg",
+      "kind": "input",
+      "pinned": "sim2real-probe-bap-stg{{name_token}}"
+    },
+    {
+      "name": "dev_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateUserResponse.CreateUserResult.User.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateUser",
+          "Version": "2010-05-08",
+          "UserName": "{{dev}}",
+          "Path": "{{upath}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateUser",
+          "Version": "2010-05-08",
+          "UserName": "{{stg}}",
+          "Path": "{{upath}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/test-data.json",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"message\":\"Profile access test file\",\"timestamp\":\"2026-10-09T00:00:00.000Z\",\"testData\":{\"id\":1,\"status\":\"active\"}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "H553Mg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*"
+              },
+              "Action": "s3:*",
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}",
+                "arn:aws:s3:::{{bucket}}/*"
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "AllowDevProfileRead",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "{{dev_arn}}"
+              },
+              "Action": [
+                "s3:GetObject",
+                "s3:ListBucket"
+              ],
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}",
+                "arn:aws:s3:::{{bucket}}/*"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "delay_before": 15.0,
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*"
+              },
+              "Action": "s3:*",
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}",
+                "arn:aws:s3:::{{bucket}}/*"
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "AllowDevProfileRead",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": "{{dev_arn}}"
+              },
+              "Action": [
+                "s3:GetObject",
+                "s3:ListBucket"
+              ],
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}",
+                "arn:aws:s3:::{{bucket}}/*"
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketPolicyStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?policyStatus",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PolicyStatus": {
+            "IsPublic": "false"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?acl",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccessControlPolicy": {
+            "Owner": {
+              "ID": "75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a"
+            },
+            "AccessControlList": {
+              "Grant": {
+                "Grantee": {
+                  "ID": "75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a"
+                },
+                "Permission": "FULL_CONTROL"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AccessControlPolicy.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.AccessControlPolicy.AccessControlList.Grant.Grantee.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "test-data.json",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "\"f8ceefc9ef6eab6100853c58e45ebeec\"",
+              "ChecksumAlgorithm": "CRC32",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "115",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/test-data.json",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "message": "Profile access test file",
+          "timestamp": "2026-10-09T00:00:00.000Z",
+          "testData": {
+            "id": 1,
+            "status": "active"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "H553Mg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "application/json",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^[A-Z][a-z]{2}, \\d{2} [A-Z][a-z]{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "iam",
+      "operation": "ListUsers",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ListUsers",
+          "Version": "2010-05-08",
+          "PathPrefix": "{{upath}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListUsersResponse": {
+            "ListUsersResult": {
+              "IsTruncated": "false",
+              "Users": {
+                "member": [
+                  {
+                    "Path": "{{upath}}",
+                    "UserName": "{{dev}}",
+                    "Arn": "{{dev_arn}}",
+                    "UserId": "[REDACTED:aws-access-key]",
+                    "CreateDate": "<shaped-not-asserted>"
+                  },
+                  {
+                    "Path": "{{upath}}",
+                    "UserName": "{{stg}}",
+                    "Arn": "arn:aws:iam::{{account}}:user{{upath}}{{stg}}",
+                    "UserId": "[REDACTED:aws-access-key]",
+                    "CreateDate": "<shaped-not-asserted>"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListUsersResponse.ListUsersResult.Users.member[0].CreateDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListUsersResponse.ListUsersResult.Users.member[1].CreateDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListUsersResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.ListUsersResponse.ListUsersResult.Users.member[0].UserId",
+            "policy": "shape:regex:^AIDA[A-Z0-9]{17}$"
+          },
+          {
+            "path": "$.ListUsersResponse.ListUsersResult.Users.member[1].UserId",
+            "policy": "shape:regex:^AIDA[A-Z0-9]{17}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "iam",
+      "operation": "ListAttachedUserPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ListAttachedUserPolicies",
+          "Version": "2010-05-08",
+          "UserName": "{{dev}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListAttachedUserPoliciesResponse": {
+            "ListAttachedUserPoliciesResult": {
+              "IsTruncated": "false",
+              "AttachedPolicies": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListAttachedUserPoliciesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "iam",
+      "operation": "ListUserPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ListUserPolicies",
+          "Version": "2010-05-08",
+          "UserName": "{{dev}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListUserPoliciesResponse": {
+            "ListUserPoliciesResult": {
+              "IsTruncated": "false",
+              "PolicyNames": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListUserPoliciesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "iam",
+      "operation": "ListGroupsForUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ListGroupsForUser",
+          "Version": "2010-05-08",
+          "UserName": "{{dev}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListGroupsForUserResponse": {
+            "ListGroupsForUserResult": {
+              "IsTruncated": "false",
+              "Groups": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListGroupsForUserResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "iam",
+      "operation": "ListAttachedUserPolicies",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ListAttachedUserPolicies",
+          "Version": "2010-05-08",
+          "UserName": "{{stg}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListAttachedUserPoliciesResponse": {
+            "ListAttachedUserPoliciesResult": {
+              "IsTruncated": "false",
+              "AttachedPolicies": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListAttachedUserPoliciesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "iam",
+      "operation": "ListGroupsForUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ListGroupsForUser",
+          "Version": "2010-05-08",
+          "UserName": "{{stg}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListGroupsForUserResponse": {
+            "ListGroupsForUserResult": {
+              "IsTruncated": "false",
+              "Groups": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListGroupsForUserResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/test-data.json",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteUser",
+          "Version": "2010-05-08",
+          "UserName": "{{dev}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteUser",
+          "Version": "2010-05-08",
+          "UserName": "{{stg}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A helper instance whose role reads Secrets Manager but holds no kms:Decrypt on the CMK that wraps the secret. No physical names; the two VPCs, the secondary ENI and the 30 GiB volume are cut.",
+  "Parameters": {
+    "SubnetId": {"Type": "AWS::EC2::Subnet::Id"},
+    "ImageId": {"Type": "AWS::EC2::Image::Id"},
+    "Marker": {"Type": "String"}
+  },
+  "Resources": {
+    "AppProxyKey": {
+      "Type": "AWS::KMS::Key",
+      "Properties": {
+        "Description": "sim2real App Proxy Certificate Encryption Key",
+        "EnableKeyRotation": true,
+        "PendingWindowInDays": 7,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}},
+            "Action": "kms:*",
+            "Resource": "*"
+          }]
+        },
+        "Tags": [{"Key": "sim2real", "Value": {"Ref": "Marker"}}]
+      }
+    },
+    "HelperInstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "Description": "sim2real helper instance role (no kms:Decrypt by design)",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"},
+            {"Effect": "Allow", "Principal": {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}}, "Action": "sts:AssumeRole"}
+          ]
+        },
+        "Policies": [{
+          "PolicyName": "HelperInstanceRoleDefaultPolicy",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
+              "Resource": "*"
+            }]
+          }
+        }],
+        "Tags": [{"Key": "sim2real", "Value": {"Ref": "Marker"}}]
+      }
+    },
+    "HelperInstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {"Roles": [{"Ref": "HelperInstanceRole"}]}
+    },
+    "AppProxyCertificate": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Description": "sim2real App Proxy Server Certificate and private key",
+        "KmsKeyId": {"Ref": "AppProxyKey"},
+        "GenerateSecretString": {
+          "SecretStringTemplate": "{\"certificate\":\"placeholder-certificate-data\",\"privateKey\":\"placeholder-private-key-data\"}",
+          "GenerateStringKey": "password"
+        },
+        "Tags": [{"Key": "sim2real", "Value": {"Ref": "Marker"}}]
+      }
+    },
+    "HelperInstance": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "InstanceType": "t3.micro",
+        "ImageId": {"Ref": "ImageId"},
+        "SubnetId": {"Ref": "SubnetId"},
+        "IamInstanceProfile": {"Ref": "HelperInstanceProfile"},
+        "Tags": [{"Key": "sim2real", "Value": {"Ref": "Marker"}}, {"Key": "AppVersion", "Value": "2"}]
+      }
+    }
+  },
+  "Outputs": {
+    "InstanceId": {"Value": {"Ref": "HelperInstance"}},
+    "InstanceProfileArn": {"Value": {"Fn::GetAtt": ["HelperInstanceProfile", "Arn"]}},
+    "SecretArn": {"Value": {"Ref": "AppProxyCertificate"}},
+    "KmsKeyId": {"Value": {"Ref": "AppProxyKey"}},
+    "KmsKeyArn": {"Value": {"Fn::GetAtt": ["AppProxyKey", "Arn"]}}
+  }
+}

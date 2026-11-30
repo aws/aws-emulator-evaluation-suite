@@ -16,17 +16,18 @@ from urllib.parse import urlsplit
 
 import certifi
 
-from fidelity_tests_runner import credentials
+from fidelity_tests_runner import minted_credentials
 from fidelity_tests_runner.target import is_loopback_endpoint
 
 #: The variables a CLI or IaC tool reads its trust bundle from: botocore, requests, OpenSSL and Go,
-#: curl, and Node.
+#: curl, Node, and git, whose libcurl reads none of the others.
 BUNDLE_ENV = (
     "AWS_CA_BUNDLE",
     "REQUESTS_CA_BUNDLE",
     "SSL_CERT_FILE",
     "CURL_CA_BUNDLE",
     "NODE_EXTRA_CA_CERTS",
+    "GIT_SSL_CAINFO",
 )
 
 #: The CA an emulator publishes beside its key file, for a leaf that CA issued.
@@ -75,7 +76,7 @@ def emulator_tls(
             pinned = _pins.get(key)
         if pinned and time.monotonic() - pinned[0] < _PIN_TTL_S:
             return pinned[1], pinned[2]
-        bundle = _bundle(credentials.read_published(path).strip())
+        bundle = _bundle(minted_credentials.read_published(path).strip())
         verify_handshake(address, bundle)
         verified: tuple[bool | str, str] = (bundle, TLS_PINNED)
     except ssl.SSLError:
@@ -89,7 +90,9 @@ def emulator_tls(
 
 def _published_ca_file(port: int) -> Path | None:
     """The CA file the emulator on ``port`` published under the key home, or None."""
-    return credentials.published_file(port, credentials.key_home or Path.home(), CA_FILE)
+    return minted_credentials.published_file(
+        port, minted_credentials.key_home or Path.home(), CA_FILE
+    )
 
 
 def _identity(path: Path) -> tuple[int, int, int, int]:

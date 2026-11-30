@@ -1,0 +1,325 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sqs-message-system-attribute-name-is-case-sensitive",
+  "scenario": "message-system-attribute-name-is-case-sensitive",
+  "task": "Setup: CreateQueue. Graded task: SendMessage naming the system attribute awstraceheader in lower case is refused; SendMessageBatch with one entry naming AWSTraceHeader exactly and one naming AWSTRACEHEADER succeeds for the first entry only, failing the second with the same refusal; ReceiveMessage returns only the exactly named entry, carrying its trace header. Teardown: DeleteQueue.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sqs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sqs"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "queue_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-syscase-",
+      "suffix_length": 8
+    },
+    {
+      "name": "queue_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "exact_message_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.Successful[0].MessageId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{queue_name}}",
+          "tags": {
+            "sim2real": "system-attribute-name-case"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "MessageBody": "lowercase-system-attribute",
+          "MessageSystemAttributes": {
+            "awstraceheader": {
+              "DataType": "String",
+              "StringValue": "Root=1-6740a1b2-0123456789abcdef01234567;Parent=0123456789abcdef;Sampled=1"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "Message system attribute name 'awstraceheader' is invalid."
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessageBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessageBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "Entries": [
+            {
+              "Id": "exact",
+              "MessageBody": "exact-case-system-attribute",
+              "MessageSystemAttributes": {
+                "AWSTraceHeader": {
+                  "DataType": "String",
+                  "StringValue": "Root=1-6740a1b2-0123456789abcdef01234567;Parent=0123456789abcdef;Sampled=1"
+                }
+              }
+            },
+            {
+              "Id": "upper",
+              "MessageBody": "uppercase-system-attribute",
+              "MessageSystemAttributes": {
+                "AWSTRACEHEADER": {
+                  "DataType": "String",
+                  "StringValue": "Root=1-6740a1b2-0123456789abcdef01234567;Parent=0123456789abcdef;Sampled=1"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failed": [
+            {
+              "Code": "InvalidParameterValue",
+              "Id": "upper",
+              "Message": "Message system attribute name 'AWSTRACEHEADER' is invalid.",
+              "SenderFault": true
+            }
+          ],
+          "Successful": [
+            {
+              "Id": "exact",
+              "MD5OfMessageBody": "a28c257d6884a7836a8be7179bfd5b4e",
+              "MD5OfMessageSystemAttributes": "1dcc78c683f6acaf6bdc0d927b24728c",
+              "MessageId": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.Successful[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "MaxNumberOfMessages": 10,
+          "WaitTimeSeconds": 10,
+          "MessageSystemAttributeNames": [
+            "AWSTraceHeader"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "AWSTraceHeader": "Root=1-6740a1b2-0123456789abcdef01234567;Parent=0123456789abcdef;Sampled=1"
+              },
+              "Body": "exact-case-system-attribute",
+              "MD5OfBody": "a28c257d6884a7836a8be7179bfd5b4e",
+              "MessageId": "{{exact_message_id}}",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

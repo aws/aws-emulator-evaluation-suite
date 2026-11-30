@@ -10,7 +10,7 @@ CHECK = "deploy-cfn-msk-serverless-cluster-rejects-iam-auth-disabled"
 GROUP = "deploy"
 SERVICES = ["cloudformation", "kafka"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

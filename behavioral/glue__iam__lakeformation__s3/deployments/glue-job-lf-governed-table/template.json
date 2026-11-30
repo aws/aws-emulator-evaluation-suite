@@ -1,0 +1,104 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A Glue Spark job whose role holds AWSLakeFormationDataAdmin, reading a table in a database whose CreateTableDefaultPermissions is empty (Lake Formation governs the table, no grants exist). The check's setup phase uploads the ETL script and its cleanup phase empties the bucket.",
+  "Parameters": {
+    "BucketName": {"Type": "String"},
+    "DatabaseName": {"Type": "String"},
+    "JobName": {"Type": "String"}
+  },
+  "Resources": {
+    "ScriptBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "BucketName": {"Ref": "BucketName"},
+        "BucketEncryption": {"ServerSideEncryptionConfiguration": [
+          {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]}
+      }
+    },
+    "GlueDatabase": {
+      "Type": "AWS::Glue::Database",
+      "Properties": {
+        "CatalogId": {"Ref": "AWS::AccountId"},
+        "DatabaseInput": {
+          "Name": {"Ref": "DatabaseName"},
+          "Description": "Database for usage events data",
+          "CreateTableDefaultPermissions": []
+        }
+      }
+    },
+    "GlueTable": {
+      "Type": "AWS::Glue::Table",
+      "Properties": {
+        "CatalogId": {"Ref": "AWS::AccountId"},
+        "DatabaseName": {"Ref": "GlueDatabase"},
+        "TableInput": {
+          "Name": "usage_events",
+          "Description": "Usage events data",
+          "TableType": "EXTERNAL_TABLE",
+          "Parameters": {"classification": "csv", "EXTERNAL": "TRUE"},
+          "StorageDescriptor": {
+            "Columns": [
+              {"Name": "accountid", "Type": "string"},
+              {"Name": "eventname", "Type": "string"},
+              {"Name": "timestamp", "Type": "bigint"}
+            ],
+            "Location": {"Fn::Sub": "s3://${BucketName}/data/usage/"},
+            "InputFormat": "org.apache.hadoop.mapred.TextInputFormat",
+            "OutputFormat": "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat",
+            "SerdeInfo": {
+              "SerializationLibrary": "org.apache.hadoop.hive.serde2.lazy.LazySimpleSerDe",
+              "Parameters": {"field.delim": ","}
+            }
+          }
+        }
+      }
+    },
+    "GlueServiceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{"Effect": "Allow", "Principal": {"Service": "glue.amazonaws.com"},
+                         "Action": "sts:AssumeRole"}]
+        },
+        "ManagedPolicyArns": [
+          {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSGlueServiceRole"},
+          {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonS3FullAccess"},
+          {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AWSLakeFormationDataAdmin"}
+        ]
+      }
+    },
+    "GlueJob": {
+      "Type": "AWS::Glue::Job",
+      "DependsOn": ["GlueTable"],
+      "Properties": {
+        "Name": {"Ref": "JobName"},
+        "Role": {"Fn::GetAtt": ["GlueServiceRole", "Arn"]},
+        "Command": {
+          "Name": "glueetl",
+          "PythonVersion": "3",
+          "ScriptLocation": {"Fn::Sub": "s3://${BucketName}/scripts/etl.py"}
+        },
+        "GlueVersion": "4.0",
+        "WorkerType": "G.1X",
+        "NumberOfWorkers": 2,
+        "Timeout": 10,
+        "MaxRetries": 0,
+        "DefaultArguments": {
+          "--database": {"Ref": "GlueDatabase"},
+          "--table": {"Ref": "GlueTable"},
+          "--out_bucket": {"Ref": "BucketName"},
+          "--out_key": "out/count.txt"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "GlueDatabaseName": {"Value": {"Ref": "GlueDatabase"}},
+    "GlueTableName": {"Value": {"Ref": "GlueTable"}},
+    "GlueJobName": {"Value": {"Ref": "GlueJob"}},
+    "GlueServiceRoleArn": {"Value": {"Fn::GetAtt": ["GlueServiceRole", "Arn"]}},
+    "ScriptBucketName": {"Value": {"Ref": "ScriptBucket"}}
+  }
+}

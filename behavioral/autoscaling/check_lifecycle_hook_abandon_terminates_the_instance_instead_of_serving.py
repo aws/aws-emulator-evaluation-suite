@@ -271,7 +271,7 @@ def _create_asg(ctx, lt_name: str, subnets, *, min_size: int, max_size: int, des
 
 
 def _describe_groups(ctx, name: str) -> list:
-    """Paginated: the pool is shared, and a filtered Describe still returns pages."""
+    """Paginated: the account is shared, and a filtered Describe still returns pages."""
     groups = []
     for page in ctx.client("autoscaling").get_paginator(
         "describe_auto_scaling_groups"

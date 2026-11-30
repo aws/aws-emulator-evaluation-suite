@@ -57,7 +57,7 @@ def _poll(probe, predicate, *, timeout_s, interval_s, description):
 
 
 def _members(iam, group):
-    """Every member of the group, paginated -- a shared pool can push a user off page one."""
+    """Every member of the group, paginated -- a shared account can push a user off page one."""
     names = []
     paginator = iam.get_paginator("get_group")
     for page in paginator.paginate(GroupName=group):

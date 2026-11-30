@@ -1,0 +1,198 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudformation-validate-template-named-iam-and-dangling-getatt",
+  "scenario": "validate-template-named-iam-and-dangling-getatt",
+  "task": "ValidateTemplate reports CAPABILITY_NAMED_IAM for a template with two named IAM::Role resources and no Parameters, rejects the same template with one dangling !GetAtt reference (Outputs.FunctionArn -> GhostFn, undeclared in Resources) with a ValidationError naming GhostFn, then accepts the original template again with unchanged Capabilities.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "cloudformation",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudformation"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15",
+          "TemplateBody": "\nAWSTemplateFormatVersion: '2010-09-09'\nDescription: SFN + Lambda + SQS cross-service stack\n\nResources:\n  ResultQueue:\n    Type: AWS::SQS::Queue\n    Properties:\n      QueueName: !Sub 'sim2real-xsvc-result-${AWS::StackName}'\n\n  LambdaRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: !Sub 'sim2real-xsvc-lrole-${AWS::StackName}'\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              Service: lambda.amazonaws.com\n            Action: sts:AssumeRole\n      Policies:\n        - PolicyName: LambdaPolicy\n          PolicyDocument:\n            Version: '2012-10-17'\n            Statement:\n              - Effect: Allow\n                Action:\n                  - sqs:SendMessage\n                Resource: !GetAtt ResultQueue.Arn\n              - Effect: Allow\n                Action:\n                  - logs:CreateLogGroup\n                  - logs:CreateLogStream\n                  - logs:PutLogEvents\n                Resource: '*'\n\n  ProcessorFn:\n    Type: AWS::Lambda::Function\n    Properties:\n      FunctionName: !Sub 'sim2real-xsvc-proc-${AWS::StackName}'\n      Runtime: python3.11\n      Handler: index.lambda_handler\n      Role: !GetAtt LambdaRole.Arn\n      Environment:\n        Variables:\n          RESULT_QUEUE_URL: !Ref ResultQueue\n      Code:\n        ZipFile: |\n          import boto3, os, json\n          def lambda_handler(event, context):\n              sqs = boto3.client('sqs')\n              sqs.send_message(QueueUrl=os.environ['RESULT_QUEUE_URL'], MessageBody=json.dumps(event))\n              return {'ok': True}\n\n  SfnRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: !Sub 'sim2real-xsvc-sfnrole-${AWS::StackName}'\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              Service: states.amazonaws.com\n            Action: sts:AssumeRole\n      Policies:\n        - PolicyName: SfnPolicy\n          PolicyDocument:\n            Version: '2012-10-17'\n            Statement:\n              - Effect: Allow\n                Action:\n                  - lambda:InvokeFunction\n                Resource: !GetAtt ProcessorFn.Arn\n\n  StateMachine:\n    Type: AWS::StepFunctions::StateMachine\n    Properties:\n      StateMachineName: !Sub 'sim2real-xsvc-sm-${AWS::StackName}'\n      RoleArn: !GetAtt SfnRole.Arn\n      DefinitionString: !Sub |\n        {\n          \"Comment\": \"Invoke Lambda\",\n          \"StartAt\": \"InvokeLambda\",\n          \"States\": {\n            \"InvokeLambda\": {\n              \"Type\": \"Task\",\n              \"Resource\": \"arn:aws:states:::lambda:invoke\",\n              \"Parameters\": {\n                \"FunctionName\": \"${ProcessorFn.Arn}\",\n                \"Payload.$\": \"$\"\n              },\n              \"ResultSelector\": {\n                \"body.$\": \"$.Payload\"\n              },\n              \"End\": true\n            }\n          }\n        }\n\nOutputs:\n  StateMachineArn:\n    Value: !Ref StateMachine\n  ResultQueueUrl:\n    Value: !Ref ResultQueue\n  FunctionArn:\n    Value: !GetAtt ProcessorFn.Arn\n"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ValidateTemplateResponse": {
+            "ValidateTemplateResult": {
+              "Capabilities": {
+                "member": "CAPABILITY_NAMED_IAM"
+              },
+              "Description": "SFN + Lambda + SQS cross-service stack",
+              "CapabilitiesReason": "The following resource(s) require capabilities: [AWS::IAM::Role]",
+              "Parameters": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "00006d8f-2cf5-e0a7-2183-fdacb57c84fd"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ValidateTemplateResponse.ResponseMetadata",
+          "$.ValidateTemplateResponse.ResponseMetadata.RequestId"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15",
+          "TemplateBody": "\nAWSTemplateFormatVersion: '2010-09-09'\nDescription: SFN + Lambda + SQS cross-service stack\n\nResources:\n  ResultQueue:\n    Type: AWS::SQS::Queue\n    Properties:\n      QueueName: !Sub 'sim2real-xsvc-result-${AWS::StackName}'\n\n  LambdaRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: !Sub 'sim2real-xsvc-lrole-${AWS::StackName}'\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              Service: lambda.amazonaws.com\n            Action: sts:AssumeRole\n      Policies:\n        - PolicyName: LambdaPolicy\n          PolicyDocument:\n            Version: '2012-10-17'\n            Statement:\n              - Effect: Allow\n                Action:\n                  - sqs:SendMessage\n                Resource: !GetAtt ResultQueue.Arn\n              - Effect: Allow\n                Action:\n                  - logs:CreateLogGroup\n                  - logs:CreateLogStream\n                  - logs:PutLogEvents\n                Resource: '*'\n\n  ProcessorFn:\n    Type: AWS::Lambda::Function\n    Properties:\n      FunctionName: !Sub 'sim2real-xsvc-proc-${AWS::StackName}'\n      Runtime: python3.11\n      Handler: index.lambda_handler\n      Role: !GetAtt LambdaRole.Arn\n      Environment:\n        Variables:\n          RESULT_QUEUE_URL: !Ref ResultQueue\n      Code:\n        ZipFile: |\n          import boto3, os, json\n          def lambda_handler(event, context):\n              sqs = boto3.client('sqs')\n              sqs.send_message(QueueUrl=os.environ['RESULT_QUEUE_URL'], MessageBody=json.dumps(event))\n              return {'ok': True}\n\n  SfnRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: !Sub 'sim2real-xsvc-sfnrole-${AWS::StackName}'\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              Service: states.amazonaws.com\n            Action: sts:AssumeRole\n      Policies:\n        - PolicyName: SfnPolicy\n          PolicyDocument:\n            Version: '2012-10-17'\n            Statement:\n              - Effect: Allow\n                Action:\n                  - lambda:InvokeFunction\n                Resource: !GetAtt ProcessorFn.Arn\n\n  StateMachine:\n    Type: AWS::StepFunctions::StateMachine\n    Properties:\n      StateMachineName: !Sub 'sim2real-xsvc-sm-${AWS::StackName}'\n      RoleArn: !GetAtt SfnRole.Arn\n      DefinitionString: !Sub |\n        {\n          \"Comment\": \"Invoke Lambda\",\n          \"StartAt\": \"InvokeLambda\",\n          \"States\": {\n            \"InvokeLambda\": {\n              \"Type\": \"Task\",\n              \"Resource\": \"arn:aws:states:::lambda:invoke\",\n              \"Parameters\": {\n                \"FunctionName\": \"${ProcessorFn.Arn}\",\n                \"Payload.$\": \"$\"\n              },\n              \"ResultSelector\": {\n                \"body.$\": \"$.Payload\"\n              },\n              \"End\": true\n            }\n          }\n        }\n\nOutputs:\n  StateMachineArn:\n    Value: !Ref StateMachine\n  ResultQueueUrl:\n    Value: !Ref ResultQueue\n  FunctionArn:\n    Value: !GetAtt GhostFn.Arn\n"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "Template error: instance of Fn::GetAtt references undefined resource GhostFn"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15",
+          "TemplateBody": "\nAWSTemplateFormatVersion: '2010-09-09'\nDescription: SFN + Lambda + SQS cross-service stack\n\nResources:\n  ResultQueue:\n    Type: AWS::SQS::Queue\n    Properties:\n      QueueName: !Sub 'sim2real-xsvc-result-${AWS::StackName}'\n\n  LambdaRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: !Sub 'sim2real-xsvc-lrole-${AWS::StackName}'\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              Service: lambda.amazonaws.com\n            Action: sts:AssumeRole\n      Policies:\n        - PolicyName: LambdaPolicy\n          PolicyDocument:\n            Version: '2012-10-17'\n            Statement:\n              - Effect: Allow\n                Action:\n                  - sqs:SendMessage\n                Resource: !GetAtt ResultQueue.Arn\n              - Effect: Allow\n                Action:\n                  - logs:CreateLogGroup\n                  - logs:CreateLogStream\n                  - logs:PutLogEvents\n                Resource: '*'\n\n  ProcessorFn:\n    Type: AWS::Lambda::Function\n    Properties:\n      FunctionName: !Sub 'sim2real-xsvc-proc-${AWS::StackName}'\n      Runtime: python3.11\n      Handler: index.lambda_handler\n      Role: !GetAtt LambdaRole.Arn\n      Environment:\n        Variables:\n          RESULT_QUEUE_URL: !Ref ResultQueue\n      Code:\n        ZipFile: |\n          import boto3, os, json\n          def lambda_handler(event, context):\n              sqs = boto3.client('sqs')\n              sqs.send_message(QueueUrl=os.environ['RESULT_QUEUE_URL'], MessageBody=json.dumps(event))\n              return {'ok': True}\n\n  SfnRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: !Sub 'sim2real-xsvc-sfnrole-${AWS::StackName}'\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              Service: states.amazonaws.com\n            Action: sts:AssumeRole\n      Policies:\n        - PolicyName: SfnPolicy\n          PolicyDocument:\n            Version: '2012-10-17'\n            Statement:\n              - Effect: Allow\n                Action:\n                  - lambda:InvokeFunction\n                Resource: !GetAtt ProcessorFn.Arn\n\n  StateMachine:\n    Type: AWS::StepFunctions::StateMachine\n    Properties:\n      StateMachineName: !Sub 'sim2real-xsvc-sm-${AWS::StackName}'\n      RoleArn: !GetAtt SfnRole.Arn\n      DefinitionString: !Sub |\n        {\n          \"Comment\": \"Invoke Lambda\",\n          \"StartAt\": \"InvokeLambda\",\n          \"States\": {\n            \"InvokeLambda\": {\n              \"Type\": \"Task\",\n              \"Resource\": \"arn:aws:states:::lambda:invoke\",\n              \"Parameters\": {\n                \"FunctionName\": \"${ProcessorFn.Arn}\",\n                \"Payload.$\": \"$\"\n              },\n              \"ResultSelector\": {\n                \"body.$\": \"$.Payload\"\n              },\n              \"End\": true\n            }\n          }\n        }\n\nOutputs:\n  StateMachineArn:\n    Value: !Ref StateMachine\n  ResultQueueUrl:\n    Value: !Ref ResultQueue\n  FunctionArn:\n    Value: !GetAtt ProcessorFn.Arn\n"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ValidateTemplateResponse": {
+            "ValidateTemplateResult": {
+              "Capabilities": {
+                "member": "CAPABILITY_NAMED_IAM"
+              },
+              "Description": "SFN + Lambda + SQS cross-service stack",
+              "CapabilitiesReason": "The following resource(s) require capabilities: [AWS::IAM::Role]",
+              "Parameters": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "0000783e-4ea1-f36d-9608-0f7d3b7d673a"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ValidateTemplateResponse.ResponseMetadata",
+          "$.ValidateTemplateResponse.ResponseMetadata.RequestId"
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:unclassified"
+  ]
+}

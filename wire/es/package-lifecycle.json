@@ -1,0 +1,473 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "elasticsearch-service-package-lifecycle",
+  "scenario": "package-lifecycle",
+  "task": "Create an S3-backed custom package, read it back scoped to its own id, read its (empty) version history, exercise two distinct validation failures, then delete it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "es",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.elasticsearchservice"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-es-pkg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "package_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2realprobepkg",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-es-nopkg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "package_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.PackageDetails.PackageID"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/pkg.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "foo,bar\nbaz,qux\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "xvz/Wg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "es",
+      "operation": "CreatePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PackageName": "{{package_name}}",
+          "PackageType": "TXT-DICTIONARY",
+          "PackageSource": {
+            "S3BucketName": "{{bucket_name}}",
+            "S3Key": "pkg.txt"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PackageDetails": {
+            "AvailablePackageVersion": null,
+            "CreatedAt": 1793166672.379,
+            "ErrorDetails": null,
+            "LastUpdatedAt": 1793166672.379,
+            "PackageDescription": null,
+            "PackageID": "<shaped-not-asserted>",
+            "PackageName": "{{package_name}}",
+            "PackageStatus": "COPYING",
+            "PackageType": "TXT-DICTIONARY"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.PackageDetails.CreatedAt",
+            "policy": "type"
+          },
+          {
+            "path": "$.PackageDetails.LastUpdatedAt",
+            "policy": "type"
+          },
+          {
+            "path": "$.PackageDetails.PackageID",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "es",
+      "operation": "DescribePackages",
+      "region": "us-west-2",
+      "poll": {
+        "path": "$.PackageDetailsList[0].PackageStatus",
+        "until": [
+          "AVAILABLE"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages/describe",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Filters": [
+            {
+              "Name": "PackageID",
+              "Value": [
+                "{{package_id}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "PackageDetailsList": [
+            {
+              "AvailablePackageVersion": "v1",
+              "CreatedAt": 1793166672.379,
+              "ErrorDetails": null,
+              "LastUpdatedAt": 1793166672.379,
+              "PackageDescription": null,
+              "PackageID": "{{package_id}}",
+              "PackageName": "{{package_name}}",
+              "PackageStatus": "AVAILABLE",
+              "PackageType": "TXT-DICTIONARY"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.PackageDetailsList[0].CreatedAt",
+            "policy": "type"
+          },
+          {
+            "path": "$.PackageDetailsList[0].LastUpdatedAt",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "es",
+      "operation": "GetPackageVersionHistory",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-01-01/packages/{{package_id}}/history",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "PackageID": "{{package_id}}",
+          "PackageVersionHistoryList": [
+            {
+              "CommitMessage": null,
+              "CreatedAt": 1793166672.379,
+              "PackageVersion": "v1"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.PackageVersionHistoryList[0].CreatedAt",
+            "policy": "type"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "es",
+      "operation": "CreatePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PackageName": "{{package_name}}x",
+          "PackageType": "TXT-DICTIONARY",
+          "PackageSource": {
+            "S3BucketName": "{{missing_bucket_name}}",
+            "S3Key": "pkg.txt"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Package file not accessible. Please validate that you have access to the S3 object and S3 bucket is present in the same region."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "es",
+      "operation": "GetPackageVersionHistory",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-01-01/packages/not-a-valid-id/history",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value 'not-a-valid-id' at 'packageID' failed to satisfy constraint: Member must satisfy regular expression pattern: ^([FG][0-9]+)$|^(pkg-[a-f0-9]+)$"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "es",
+      "operation": "DeletePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-01-01/packages/{{package_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/pkg.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

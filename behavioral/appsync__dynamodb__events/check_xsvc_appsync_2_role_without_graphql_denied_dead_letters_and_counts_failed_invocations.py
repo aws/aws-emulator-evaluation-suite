@@ -167,7 +167,7 @@ def _create_api(ctx, name, ds_role_arn, table):
 
 
 def _signed_graphql(ctx, uri, query, variables):
-    """SigV4-signed POST to the GraphQL endpoint with the LEASED keys -> (status, body)."""
+    """SigV4-signed POST to the GraphQL endpoint with the runner's credentials -> (status, body)."""
     env = ctx.subprocess_env()
     assert env.get("AWS_ACCESS_KEY_ID"), "ctx.subprocess_env() exposes no signing credentials"
     creds = Credentials(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"))

@@ -1,0 +1,88 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A versioned SSE-S3 bucket with every Block Public Access flag on, an enforce-TLS Deny, and a bucket-policy read grant to ONE of two IAM profile users, each holding one access key. No fixed physical names; the BucketDeployment and autoDeleteObjects custom resources are carved away into the replay's setup and cleanup phases.",
+  "Parameters": {
+    "ProfilePath": {
+      "Type": "String",
+      "Description": "IAM path both profile users live under, so the replay's user enumeration is bounded to this stack.",
+      "AllowedPattern": "^/[A-Za-z0-9-]+/$"
+    }
+  },
+  "Resources": {
+    "Bucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "VersioningConfiguration": {"Status": "Enabled"},
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        }
+      }
+    },
+    "DevProfileUser": {
+      "Type": "AWS::IAM::User",
+      "DeletionPolicy": "Delete",
+      "Properties": {"Path": {"Ref": "ProfilePath"}}
+    },
+    "StagingProfileUser": {
+      "Type": "AWS::IAM::User",
+      "DeletionPolicy": "Delete",
+      "Properties": {"Path": {"Ref": "ProfilePath"}}
+    },
+    "DevProfileAccessKey": {
+      "Type": "AWS::IAM::AccessKey",
+      "Properties": {"UserName": {"Ref": "DevProfileUser"}}
+    },
+    "StagingProfileAccessKey": {
+      "Type": "AWS::IAM::AccessKey",
+      "Properties": {"UserName": {"Ref": "StagingProfileUser"}}
+    },
+    "BucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {"Ref": "Bucket"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": {"AWS": "*"},
+              "Action": "s3:*",
+              "Resource": [
+                {"Fn::GetAtt": ["Bucket", "Arn"]},
+                {"Fn::Join": ["", [{"Fn::GetAtt": ["Bucket", "Arn"]}, "/*"]]}
+              ],
+              "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+            },
+            {
+              "Sid": "AllowDevProfileRead",
+              "Effect": "Allow",
+              "Principal": {"AWS": {"Fn::GetAtt": ["DevProfileUser", "Arn"]}},
+              "Action": ["s3:GetObject", "s3:ListBucket"],
+              "Resource": [
+                {"Fn::GetAtt": ["Bucket", "Arn"]},
+                {"Fn::Join": ["", [{"Fn::GetAtt": ["Bucket", "Arn"]}, "/*"]]}
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {"Value": {"Ref": "Bucket"}},
+    "DevProfileUserName": {"Value": {"Ref": "DevProfileUser"}},
+    "DevProfileUserArn": {"Value": {"Fn::GetAtt": ["DevProfileUser", "Arn"]}},
+    "StagingProfileUserName": {"Value": {"Ref": "StagingProfileUser"}}
+  }
+}

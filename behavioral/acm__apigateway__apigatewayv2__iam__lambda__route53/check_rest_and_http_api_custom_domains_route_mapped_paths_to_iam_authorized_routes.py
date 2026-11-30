@@ -1,13 +1,17 @@
 """rest-and-http-api-custom-domains-route-mapped-paths-to-iam-authorized-routes."""
 from __future__ import annotations
 
+import base64
 import http.client
 import io
 import json
+import secrets
 import socket
 import ssl
+import struct
 import time
 import zipfile
+from urllib.parse import urlsplit
 
 from botocore.exceptions import ClientError
 
@@ -33,6 +37,48 @@ import os
 def handler(event, context):
     return {"statusCode": 200, "headers": {"content-type": "text/plain"}, "body": os.environ["MARKER"]}
 '''
+
+# A DNS relay run from a VPC-less function: the runner may have no egress on port 53. "resolver"
+# names the function's own recursive resolver; the replies are decoded and judged by the check.
+_RELAY_SRC = r'''
+import base64
+import socket
+
+
+def _address(server):
+    if server != "resolver":
+        return socket.getaddrinfo(server, 53, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    with open("/etc/resolv.conf") as conf:
+        for line in conf:
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == "nameserver":
+                return parts[1]
+    raise OSError("no nameserver in /etc/resolv.conf")
+
+
+def _ask(server, query):
+    try:
+        with socket.create_connection((_address(server), 53), timeout=5) as sock:
+            sock.settimeout(5)
+            message = base64.b64decode(query)
+            sock.sendall(len(message).to_bytes(2, "big") + message)
+            buf = b""
+            while len(buf) < 2 or len(buf) < 2 + int.from_bytes(buf[:2], "big"):
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        if len(buf) < 2 or len(buf) < 2 + int.from_bytes(buf[:2], "big"):
+            return {"ok": False, "error": "a truncated reply of %d bytes" % len(buf)}
+        return {"ok": True, "raw": base64.b64encode(buf[2:]).decode()}
+    except OSError as exc:
+        return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
+def handler(event, context):
+    return {server: [_ask(server, q) for q in event["queries"]] for server in event["servers"]}
+'''
+_TYPE_A, _TYPE_NS, _TYPE_CNAME, _TYPE_SOA = 1, 2, 5, 6
 
 
 # ===== helpers (self-contained) =====
@@ -214,23 +260,23 @@ def _delete_log_group(ctx, fn_name):
             raise
 
 
-def _deploy_function(ctx, marker):
-    """A function returning marker as a text/plain 200, under a role with no permissions."""
+def _deploy_function(ctx, src, kind, what, *, env=None, timeout=10):
+    """A VPC-less function running src under a role with no permissions, Active."""
     iam = ctx.client("iam")
     lam = ctx.client("lambda")
-    role_name = ctx.unique_name("sim2real-behav-apidom-role-")
+    role_name = ctx.unique_name(f"sim2real-behav-{kind}-role-")
     role_arn = iam.create_role(
         RoleName=role_name, AssumeRolePolicyDocument=json.dumps(_LAMBDA_TRUST), Tags=_TAGS,
     )["Role"]["Arn"]
     ctx.on_cleanup(lambda: _delete_role(iam, role_name))
-    fn_name = ctx.unique_name("sim2real-behav-apidom-fn-")
+    fn_name = ctx.unique_name(f"sim2real-behav-{kind}-fn-")
     deadline = time.monotonic() + _budget_s(ctx, 120)
     while True:
         try:
             fn_arn = lam.create_function(
                 FunctionName=fn_name, Runtime="python3.12", Handler="index.handler",
-                Role=role_arn, Code={"ZipFile": _zipped(_HANDLER_SRC)}, Timeout=10,
-                Environment={"Variables": {"MARKER": marker}},
+                Role=role_arn, Code={"ZipFile": _zipped(src)}, Timeout=timeout,
+                Environment={"Variables": env or {}},
                 Tags={t["Key"]: t["Value"] for t in _TAGS},
             )["FunctionArn"]
             break
@@ -248,10 +294,126 @@ def _deploy_function(ctx, marker):
     state = _poll_until(
         ctx, lambda: lam.get_function_configuration(FunctionName=fn_name)["State"],
         lambda s: s in ("Active", "Failed"), timeout_s=180, interval_s=3,
-        description="the integration function becoming Active",
+        description=f"the {what} function becoming Active",
     )
-    assert state == "Active", f"the integration function ended {state!r}"
+    assert state == "Active", f"the {what} function ended {state!r}"
     return lam, fn_name, fn_arn
+
+
+def _dns_query(name, qtype, *, recursive=False):
+    """(transaction id, message) of a query for name and qtype."""
+    qid = secrets.randbits(16)
+    qname = b"".join(bytes([len(p)]) + p.encode("ascii") for p in name.split(".")) + b"\x00"
+    flags = 0x0100 if recursive else 0
+    header = struct.pack(">HHHHHH", qid, flags, 1, 0, 0, 0)
+    return qid, header + qname + struct.pack(">HH", qtype, 1)
+
+
+def _read_name(buf, off):
+    """A possibly compressed name at off: (lower-case name, offset after it)."""
+    labels, end, hops = [], None, 0
+    while True:
+        length = buf[off]
+        if length & 0xC0 == 0xC0:
+            end = off + 2 if end is None else end
+            off = ((length & 0x3F) << 8) | buf[off + 1]
+            hops += 1
+            assert hops < 32, "a DNS compression pointer loop"
+            continue
+        if length == 0:
+            return ".".join(labels).lower(), off + 1 if end is None else end
+        labels.append(buf[off + 1:off + 1 + length].decode("ascii"))
+        off += 1 + length
+
+
+def _dns_reply(raw, qid):
+    """(rcode, authoritative, answers, authority) of the reply to qid; each record is
+    (owner, type, value), a name for NS, CNAME and SOA (its primary server), an address for A."""
+    rid, flags, qdcount, ancount, nscount, _ar = struct.unpack(">HHHHHH", raw[:12])
+    assert rid == qid and flags & 0x8000, f"not the reply to query {qid}: {raw[:12].hex()}"
+    off = 12
+    for _ in range(qdcount):
+        off = _read_name(raw, off)[1] + 4
+    sections = []
+    for count in (ancount, nscount):
+        records = []
+        for _ in range(count):
+            owner, off = _read_name(raw, off)
+            rtype, _cls, _ttl, length = struct.unpack(">HHIH", raw[off:off + 10])
+            off += 10
+            if rtype == _TYPE_A:
+                value = socket.inet_ntop(socket.AF_INET, raw[off:off + length])
+            elif rtype in (_TYPE_NS, _TYPE_CNAME, _TYPE_SOA):
+                value = _read_name(raw, off)[0]
+            else:
+                value = raw[off:off + length].hex()
+            records.append((owner, rtype, value))
+            off += length
+        sections.append(records)
+    return flags & 0x000F, bool(flags & 0x0400), sections[0], sections[1]
+
+
+def _relay(lam, fn_name, servers, name, qtype, *, recursive=False):
+    """{server: reply} for one query sent from the relay function, or None when a server could
+    not be reached this time, for the caller to ask again."""
+    qid, message = _dns_query(name, qtype, recursive=recursive)
+    resp = lam.invoke(FunctionName=fn_name, Payload=json.dumps({
+        "servers": servers, "queries": [base64.b64encode(message).decode()],
+    }).encode())
+    payload = resp["Payload"].read()
+    if resp.get("FunctionError"):
+        return None
+    replies = json.loads(payload)
+    if not all(replies[server][0]["ok"] for server in servers):
+        return None
+    return {server: _dns_reply(base64.b64decode(replies[server][0]["raw"]), qid)
+            for server in servers}
+
+
+def _zone_servers(lam, fn_name, host):
+    """The name servers of the zone holding host, asked of the relay's recursive resolver: the
+    NS set of host's parent, else of the zone a reply's SOA names. None to ask again."""
+    zone = host.split(".", 1)[1]
+    for _ in range(8):
+        reply = _relay(lam, fn_name, ["resolver"], zone, _TYPE_NS, recursive=True)
+        if reply is None:
+            return None
+        rcode, _aa, answers, authority = reply["resolver"]
+        if rcode not in (0, 3):  # SERVFAIL, REFUSED and the like are asked again
+            return None
+        servers = sorted(v for owner, rtype, v in answers if rtype == _TYPE_NS and owner == zone)
+        if servers:
+            return servers
+        soa = [owner for owner, rtype, _v in authority if rtype == _TYPE_SOA]
+        assert soa and soa[0] != zone, (
+            f"no name servers found for the zone holding {host!r}: {zone!r} answered {reply!r}"
+        )
+        zone = soa[0]
+    raise AssertionError(f"no name servers found for the zone holding {host!r}")
+
+
+def _answered(lam, fn_name, servers, host):
+    """Whether every name server answers host authoritatively with an address or an alias."""
+    replies = _relay(lam, fn_name, servers, host, _TYPE_A)
+    return replies is not None and all(
+        rcode == 0 and aa and any(owner == host and rtype in (_TYPE_A, _TYPE_CNAME)
+                                  for owner, rtype, _v in answers)
+        for rcode, aa, answers, _authority in replies.values()
+    )
+
+
+def _wait_published(ctx, lam, fn_name, host):
+    """Wait until host's own zone answers it: a runner's resolver keeps an early NXDOMAIN for the
+    zone's negative TTL (15 minutes for execute-api), longer than the request polls here."""
+    host = host.lower().rstrip(".")
+    servers = _poll_until(
+        ctx, lambda: _zone_servers(lam, fn_name, host), lambda s: s is not None,
+        timeout_s=120, interval_s=5, description=f"the name servers of {host!r}'s zone",
+    )
+    _poll_until(
+        ctx, lambda: _answered(lam, fn_name, servers, host), bool, timeout_s=600, interval_s=10,
+        description=f"each of {servers!r} answering {host!r}",
+    )
 
 
 def _https_context(verify) -> ssl.SSLContext:
@@ -272,7 +434,8 @@ def _https_get(ctx, published_host, name, path, headers=None):
     """GET https://{name}{path} sent to the published host with SNI and Host set to name, the
     served certificate verified for name. Returns (status, headers, body, peer certificate)."""
     extra = "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items())
-    with socket.create_connection(ctx.endpoint_host(published_host, 443), timeout=15) as raw:
+    target = urlsplit(ctx.endpoint_url(published_host, scheme="https"))
+    with socket.create_connection((target.hostname, target.port or 443), timeout=15) as raw:
         with _https_context(ctx.http_verify).wrap_socket(raw, server_hostname=name) as tls:
             peer = tls.getpeercert()
             tls.sendall(
@@ -375,7 +538,9 @@ def run(ctx) -> None:
     ))
 
     # HTTP API: GET /items is AWS_IAM-authorized and proxies to a function returning a marker.
-    lam, fn_name, fn_arn = _deploy_function(ctx, http_marker)
+    lam, fn_name, fn_arn = _deploy_function(
+        ctx, _HANDLER_SRC, "apidom", "integration", env={"MARKER": http_marker},
+    )
     http_api_id = apigw2.create_api(
         Name=ctx.unique_name("sim2real-behav-apidom-http-"), ProtocolType="HTTP",
         DisableExecuteApiEndpoint=True, Tags={"sim2real": CHECK},
@@ -444,6 +609,11 @@ def run(ctx) -> None:
         lambda c: c.get("DomainNameStatus") == "AVAILABLE", timeout_s=600, interval_s=5,
         description=f"the HTTP API custom domain {http_name!r} reaching AVAILABLE",
     )["ApiGatewayDomainName"]
+
+    # The runner looks each regional host up only once its own zone answers it.
+    _lam, relay_fn, _arn = _deploy_function(ctx, _RELAY_SRC, "apidns", "DNS relay", timeout=60)
+    for host in (rest_host, http_host):
+        _wait_published(ctx, lam, relay_fn, host)
 
     # A REST method answers an unsigned caller with its missing-token envelope, an HTTP API route
     # with a plain Forbidden.

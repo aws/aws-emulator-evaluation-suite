@@ -1,0 +1,284 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "oam-link-not-found-family-and-account-listing",
+  "scenario": "link-not-found-family-and-account-listing",
+  "task": "A well-formed link ARN that was never created is rejected distinctly by three operations: GetLink and DeleteLink reach the service's own not-found, but UpdateLink is refused earlier by the IAM resource-based-policy check against the wildcard link resource, before the service's own not-found logic runs. ListLinks stays a well-formed page throughout -- none of these four calls ever requires an existing link to observe its envelope.",
+  "metadata": {
+    "source": "recorded",
+    "service": "oam",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.oam"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "absent_link_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 32
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "<shaped-not-asserted>",
+              "UserId": "<shaped-not-asserted>",
+              "Account": "{{account}}"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.UserId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn",
+            "policy": "shape:regex:^arn:aws:iam::\\d{12}:user/[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "oam",
+      "operation": "GetLink",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/GetLink",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Identifier": "arn:aws:oam:{{region}}:{{account}}:link/{{absent_link_id}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Resource not found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "oam",
+      "operation": "UpdateLink",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateLink",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Identifier": "arn:aws:oam:{{region}}:{{account}}:link/{{absent_link_id}}",
+          "ResourceTypes": [
+            "AWS::CloudWatch::Metric"
+          ]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Message": "User: {{caller_arn}} is not authorized to perform: oam:UpdateLink on resource: arn:aws:oam:{{region}}:{{account}}:link/* with an explicit deny in a resource-based policy"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "oam",
+      "operation": "DeleteLink",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteLink",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Identifier": "arn:aws:oam:{{region}}:{{account}}:link/{{absent_link_id}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Resource not found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "oam",
+      "operation": "ListLinks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/ListLinks",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "MaxResults": 5
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Items",
+            "policy": "shape:list"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    }
+  ]
+}

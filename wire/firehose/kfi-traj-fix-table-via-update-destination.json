@@ -1,0 +1,1403 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "firehose-kfi-traj-fix-table-via-update-destination",
+  "scenario": "kfi-traj-fix-table-via-update-destination",
+  "task": "A KDS-sourced Iceberg stream pointed at the wrong table is repointed with UpdateDestination: version 1 is accepted and bumps VersionId to 2; a replay with the stale version that changes nothing is still accepted, one that changes the table is refused ConcurrentModificationException and leaves VersionId 2; a wrong DestinationId and a switch to ExtendedS3 are refused, and PutRecord on the KDS-sourced stream is refused.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "firehose",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bkt",
+      "kind": "input",
+      "pinned": "sim2real-probe-kfi-{{name_token}}"
+    },
+    {
+      "name": "role",
+      "kind": "input",
+      "pinned": "sim2real-probe-kfi-role-{{name_token}}"
+    },
+    {
+      "name": "kds",
+      "kind": "input",
+      "pinned": "sim2real-probe-kfi-kds-{{name_token}}"
+    },
+    {
+      "name": "db",
+      "kind": "input",
+      "pinned": "sim2real_probe_kfi_{{name_token}}"
+    },
+    {
+      "name": "tbl",
+      "kind": "input",
+      "pinned": "sim2real_probe_kfi_tbl_{{name_token}}"
+    },
+    {
+      "name": "tbl2",
+      "kind": "input",
+      "pinned": "sim2real_probe_kfi_tbl2_{{name_token}}"
+    },
+    {
+      "name": "ds",
+      "kind": "input",
+      "pinned": "sim2real-probe-kfi-ds-{{name_token}}"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"firehose.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "firehose-iceberg",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\", \"s3:GetBucketLocation\", \"s3:ListBucket\", \"s3:ListBucketMultipartUploads\", \"s3:AbortMultipartUpload\"], \"Resource\": [\"arn:aws:s3:::{{bkt}}\", \"arn:aws:s3:::{{bkt}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"kinesis:DescribeStream\", \"kinesis:DescribeStreamSummary\", \"kinesis:GetRecords\", \"kinesis:GetShardIterator\", \"kinesis:ListShards\"], \"Resource\": \"*\"}, {\"Effect\": \"Allow\", \"Action\": [\"glue:GetTable\", \"glue:GetTableVersion\", \"glue:GetTableVersions\", \"glue:GetDatabase\", \"glue:UpdateTable\"], \"Resource\": \"*\"}, {\"Effect\": \"Allow\", \"Action\": [\"logs:PutLogEvents\", \"logs:CreateLogStream\"], \"Resource\": \"*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{kds}}",
+          "ShardCount": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{db}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "TableInput": {
+            "Name": "{{tbl}}",
+            "TableType": "EXTERNAL_TABLE",
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "id",
+                  "Type": "string"
+                },
+                {
+                  "Name": "data",
+                  "Type": "string"
+                },
+                {
+                  "Name": "timestamp",
+                  "Type": "timestamp"
+                }
+              ],
+              "Location": "s3://{{bkt}}/iceberg/{{tbl}}/",
+              "InputFormat": "org.apache.iceberg.mr.hive.HiveIcebergInputFormat",
+              "OutputFormat": "org.apache.iceberg.mr.hive.HiveIcebergOutputFormat",
+              "SerdeInfo": {
+                "SerializationLibrary": "org.apache.iceberg.mr.hive.HiveIcebergSerDe"
+              }
+            },
+            "Parameters": {
+              "table_type": "ICEBERG"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{kds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 10,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "TableInput": {
+            "Name": "{{tbl2}}",
+            "TableType": "EXTERNAL_TABLE",
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "id",
+                  "Type": "string"
+                },
+                {
+                  "Name": "data",
+                  "Type": "string"
+                },
+                {
+                  "Name": "timestamp",
+                  "Type": "timestamp"
+                }
+              ],
+              "Location": "s3://{{bkt}}/iceberg/{{tbl2}}/",
+              "InputFormat": "org.apache.iceberg.mr.hive.HiveIcebergInputFormat",
+              "OutputFormat": "org.apache.iceberg.mr.hive.HiveIcebergOutputFormat",
+              "SerdeInfo": {
+                "SerializationLibrary": "org.apache.iceberg.mr.hive.HiveIcebergSerDe"
+              }
+            },
+            "Parameters": {
+              "table_type": "ICEBERG"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "CreateDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.CreateDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "DeliveryStreamType": "KinesisStreamAsSource",
+          "KinesisStreamSourceConfiguration": {
+            "KinesisStreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{kds}}",
+            "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+          },
+          "IcebergDestinationConfiguration": {
+            "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}",
+            "CatalogConfiguration": {
+              "CatalogARN": "arn:aws:glue:{{region}}:{{account}}:catalog"
+            },
+            "DestinationTableConfigurationList": [
+              {
+                "DestinationDatabaseName": "{{db}}",
+                "DestinationTableName": "{{tbl2}}"
+              }
+            ],
+            "S3Configuration": {
+              "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}",
+              "BucketARN": "arn:aws:s3:::{{bkt}}",
+              "ErrorOutputPrefix": "errors/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "delay_before": 30
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": 1791553217.813,
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}",
+            "DeliveryStreamName": "{{ds}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "KinesisStreamAsSource",
+            "Destinations": [
+              {
+                "DestinationId": "destinationId-000000000001",
+                "IcebergDestinationDescription": {
+                  "AppendOnly": false,
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CatalogConfiguration": {
+                    "CatalogARN": "arn:aws:glue:{{region}}:{{account}}:catalog"
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "DestinationTableConfigurationList": [
+                    {
+                      "DestinationDatabaseName": "{{db}}",
+                      "DestinationTableName": "{{tbl2}}"
+                    }
+                  ],
+                  "RetryOptions": {
+                    "DurationInSeconds": 300
+                  },
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}",
+                  "S3BackupMode": "FailedDataOnly",
+                  "S3DestinationDescription": {
+                    "BucketARN": "arn:aws:s3:::{{bkt}}",
+                    "BufferingHints": {
+                      "IntervalInSeconds": 300,
+                      "SizeInMBs": 5
+                    },
+                    "CloudWatchLoggingOptions": {
+                      "Enabled": false
+                    },
+                    "CompressionFormat": "UNCOMPRESSED",
+                    "EncryptionConfiguration": {
+                      "NoEncryptionConfig": "NoEncryption"
+                    },
+                    "ErrorOutputPrefix": "errors/",
+                    "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+                  }
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "Source": {
+              "KinesisStreamSourceDescription": {
+                "DeliveryStartTimestamp": 1791553217.813,
+                "KinesisStreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{kds}}",
+                "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+              }
+            },
+            "VersionId": "1"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.Source.KinesisStreamSourceDescription.DeliveryStartTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.DeliveryStreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 12,
+        "delay": 5
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "1",
+          "DestinationId": "destinationId-000000000001",
+          "IcebergDestinationUpdate": {
+            "DestinationTableConfigurationList": [
+              {
+                "DestinationDatabaseName": "{{db}}",
+                "DestinationTableName": "{{tbl}}"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": 1791553217.813,
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}",
+            "DeliveryStreamName": "{{ds}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "KinesisStreamAsSource",
+            "Destinations": [
+              {
+                "DestinationId": "destinationId-000000000001",
+                "IcebergDestinationDescription": {
+                  "AppendOnly": false,
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CatalogConfiguration": {
+                    "CatalogARN": "arn:aws:glue:{{region}}:{{account}}:catalog"
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "DestinationTableConfigurationList": [
+                    {
+                      "DestinationDatabaseName": "{{db}}",
+                      "DestinationTableName": "{{tbl}}"
+                    }
+                  ],
+                  "RetryOptions": {
+                    "DurationInSeconds": 300
+                  },
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}",
+                  "S3BackupMode": "FailedDataOnly",
+                  "S3DestinationDescription": {
+                    "BucketARN": "arn:aws:s3:::{{bkt}}",
+                    "BufferingHints": {
+                      "IntervalInSeconds": 300,
+                      "SizeInMBs": 5
+                    },
+                    "CloudWatchLoggingOptions": {
+                      "Enabled": false
+                    },
+                    "CompressionFormat": "UNCOMPRESSED",
+                    "EncryptionConfiguration": {
+                      "NoEncryptionConfig": "NoEncryption"
+                    },
+                    "ErrorOutputPrefix": "errors/",
+                    "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+                  }
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "LastUpdateTimestamp": 1791553248.097,
+            "Source": {
+              "KinesisStreamSourceDescription": {
+                "DeliveryStartTimestamp": 1791553217.813,
+                "KinesisStreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{kds}}",
+                "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+              }
+            },
+            "VersionId": "2"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.LastUpdateTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.Source.KinesisStreamSourceDescription.DeliveryStartTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.VersionId",
+        "until": [
+          "2"
+        ],
+        "max_attempts": 10,
+        "delay": 5
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "1",
+          "DestinationId": "destinationId-000000000001",
+          "IcebergDestinationUpdate": {
+            "DestinationTableConfigurationList": [
+              {
+                "DestinationDatabaseName": "{{db}}",
+                "DestinationTableName": "{{tbl}}"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "1",
+          "DestinationId": "destinationId-000000000001",
+          "IcebergDestinationUpdate": {
+            "DestinationTableConfigurationList": [
+              {
+                "DestinationDatabaseName": "{{db}}",
+                "DestinationTableName": "{{tbl2}}"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ConcurrentModificationException",
+          "message": "Cannot update firehose: {{ds}} since the current version id: 2 and specified version id: 1 do not match"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": 1791553217.813,
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}",
+            "DeliveryStreamName": "{{ds}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "KinesisStreamAsSource",
+            "Destinations": [
+              {
+                "DestinationId": "destinationId-000000000001",
+                "IcebergDestinationDescription": {
+                  "AppendOnly": false,
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CatalogConfiguration": {
+                    "CatalogARN": "arn:aws:glue:{{region}}:{{account}}:catalog"
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "DestinationTableConfigurationList": [
+                    {
+                      "DestinationDatabaseName": "{{db}}",
+                      "DestinationTableName": "{{tbl}}"
+                    }
+                  ],
+                  "RetryOptions": {
+                    "DurationInSeconds": 300
+                  },
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}",
+                  "S3BackupMode": "FailedDataOnly",
+                  "S3DestinationDescription": {
+                    "BucketARN": "arn:aws:s3:::{{bkt}}",
+                    "BufferingHints": {
+                      "IntervalInSeconds": 300,
+                      "SizeInMBs": 5
+                    },
+                    "CloudWatchLoggingOptions": {
+                      "Enabled": false
+                    },
+                    "CompressionFormat": "UNCOMPRESSED",
+                    "EncryptionConfiguration": {
+                      "NoEncryptionConfig": "NoEncryption"
+                    },
+                    "ErrorOutputPrefix": "errors/",
+                    "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+                  }
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "LastUpdateTimestamp": 1791553248.097,
+            "Source": {
+              "KinesisStreamSourceDescription": {
+                "DeliveryStartTimestamp": 1791553217.813,
+                "KinesisStreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{kds}}",
+                "RoleARN": "arn:aws:iam::{{account}}:role/{{role}}"
+              }
+            },
+            "VersionId": "2"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.LastUpdateTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.Source.KinesisStreamSourceDescription.DeliveryStartTimestamp",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.VersionId",
+        "until": [
+          "2"
+        ],
+        "max_attempts": 10,
+        "delay": 5
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "2",
+          "DestinationId": "destinationId-000000000002",
+          "IcebergDestinationUpdate": {
+            "DestinationTableConfigurationList": [
+              {
+                "DestinationDatabaseName": "{{db}}",
+                "DestinationTableName": "{{tbl}}"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "Destination Id destinationId-000000000002 not found"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "2",
+          "DestinationId": "destinationId-000000000001",
+          "ExtendedS3DestinationUpdate": {
+            "BucketARN": "arn:aws:s3:::{{bkt}}"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "Changing the destination type to or from Iceberg is not supported at this time."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "PutRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.PutRecord",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "Record": {
+            "Data": "eyJpZCI6ICIxIn0="
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "This operation is not permitted on KinesisStreamAsSource delivery stream type."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DeleteDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DeleteDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "AllowForceDelete": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 40,
+        "delay": 10.0
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{kds}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "Name": "{{tbl}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "Name": "{{tbl2}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "firehose-iceberg"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

@@ -1,0 +1,398 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "SSM managed-node fleet: a public-subnet VPC (no NAT gateway), an SSM-core instance role, and four managed nodes - Amazon Linux 2023, Ubuntu 22.04, Windows Server 2022, Windows Server 2016.",
+  "Parameters": {
+    "FleetTag": {
+      "Type": "String",
+      "Description": "sim2real tag value scoping this fleet"
+    },
+    "InstanceAz": {
+      "Type": "AWS::EC2::AvailabilityZone::Name"
+    },
+    "Windows2022Ami": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base"
+    },
+    "Windows2016Ami": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-windows-latest/Windows_Server-2016-English-Full-Base"
+    },
+    "AmazonLinux2023Ami": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    },
+    "Ubuntu2204Ami": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id"
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.89.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          }
+        ]
+      }
+    },
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          }
+        ]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "InternetGateway"
+        }
+      }
+    },
+    "Subnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.89.1.0/24",
+        "AvailabilityZone": {
+          "Ref": "InstanceAz"
+        },
+        "MapPublicIpOnLaunch": true,
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          }
+        ]
+      }
+    },
+    "RouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          }
+        ]
+      }
+    },
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": [
+        "GatewayAttachment"
+      ],
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "RouteTable"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "InternetGateway"
+        }
+      }
+    },
+    "SubnetRouteTableAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "RouteTableId": {
+          "Ref": "RouteTable"
+        }
+      }
+    },
+    "NodeSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "sim2real managed nodes - no ingress, default egress",
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "NodeRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          }
+        ]
+      }
+    },
+    "InstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "NodeRole"
+          }
+        ]
+      }
+    },
+    "AmazonLinux2023Node": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "AmazonLinux2023Ami"
+        },
+        "InstanceType": "t3.micro",
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "NodeSecurityGroup"
+          }
+        ],
+        "IamInstanceProfile": {
+          "Ref": "InstanceProfile"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${FleetTag}-amazon-linux-2023"
+            }
+          },
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          },
+          {
+            "Key": "fleet-role",
+            "Value": "amazon-linux-2023"
+          }
+        ]
+      },
+      "DependsOn": [
+        "DefaultRoute"
+      ]
+    },
+    "Ubuntu2204Node": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "Ubuntu2204Ami"
+        },
+        "InstanceType": "t3.micro",
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "NodeSecurityGroup"
+          }
+        ],
+        "IamInstanceProfile": {
+          "Ref": "InstanceProfile"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${FleetTag}-ubuntu-22-04"
+            }
+          },
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          },
+          {
+            "Key": "fleet-role",
+            "Value": "ubuntu-22-04"
+          }
+        ]
+      },
+      "DependsOn": [
+        "DefaultRoute"
+      ]
+    },
+    "Windows2022Node": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "Windows2022Ami"
+        },
+        "InstanceType": "t3.medium",
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "NodeSecurityGroup"
+          }
+        ],
+        "IamInstanceProfile": {
+          "Ref": "InstanceProfile"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${FleetTag}-windows-2022-full"
+            }
+          },
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          },
+          {
+            "Key": "fleet-role",
+            "Value": "windows-2022-full"
+          }
+        ]
+      },
+      "DependsOn": [
+        "DefaultRoute"
+      ]
+    },
+    "Windows2016Node": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "Windows2016Ami"
+        },
+        "InstanceType": "t3.medium",
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "NodeSecurityGroup"
+          }
+        ],
+        "IamInstanceProfile": {
+          "Ref": "InstanceProfile"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${FleetTag}-windows-2016-full"
+            }
+          },
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "FleetTag"
+            }
+          },
+          {
+            "Key": "fleet-role",
+            "Value": "windows-2016-full"
+          }
+        ]
+      },
+      "DependsOn": [
+        "DefaultRoute"
+      ]
+    }
+  },
+  "Outputs": {
+    "AmazonLinux2023NodeId": {
+      "Value": {
+        "Ref": "AmazonLinux2023Node"
+      }
+    },
+    "Ubuntu2204NodeId": {
+      "Value": {
+        "Ref": "Ubuntu2204Node"
+      }
+    },
+    "Windows2022NodeId": {
+      "Value": {
+        "Ref": "Windows2022Node"
+      }
+    },
+    "Windows2016NodeId": {
+      "Value": {
+        "Ref": "Windows2016Node"
+      }
+    },
+    "InstanceProfileArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "InstanceProfile",
+          "Arn"
+        ]
+      }
+    },
+    "SubnetId": {
+      "Value": {
+        "Ref": "Subnet"
+      }
+    }
+  }
+}

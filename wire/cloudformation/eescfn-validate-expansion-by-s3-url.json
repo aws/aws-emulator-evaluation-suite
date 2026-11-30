@@ -1,0 +1,547 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudformation-eescfn-validate-expansion-by-s3-url",
+  "scenario": "eescfn-validate-expansion-by-s3-url",
+  "task": "ValidateTemplate refuses the expanded Elasticsearch template addressed by its s3:// URI and by an https URL to a key that is not in the bucket, accepts the https object URL of the uploaded key and reports its four parameters, and GetTemplateSummary on the same URL reports the Stage AllowedValues and the single AWS::Elasticsearch::Domain resource type.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudformation",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "input",
+      "pinned": "sim2real-probe-eescfn-url-{{name_token}}"
+    },
+    {
+      "name": "v1",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$headers.x-amz-version-id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketVersioning",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?versioning",
+        "headers": {},
+        "body": "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Enabled</Status></VersioningConfiguration>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/elasticsearch-template-multi.yaml",
+        "headers": {},
+        "body": "AWSTemplateFormatVersion: '2010-09-09'\nDescription: 'Elasticsearch with Kibana and SAML Federation - Multi-region and multi-stage'\n\nParameters:\n  DomainName:\n    Type: String\n    Default: my-es-domain\n  Stage:\n    Type: String\n    AllowedValues:\n      - alpha\n      - beta\n      - gamma\n    Default: alpha\n  SAMLEntityId:\n    Type: String\n    Default: https://your-idp.example.com\n  SAMLMetadataURL:\n    Type: String\n    Default: https://your-idp.example.com/metadata\n\nMappings:\n  StageConfig:\n    alpha:\n      InstanceType: t3.small.elasticsearch\n      InstanceCount: 2\n      MasterInstanceType: t3.small.elasticsearch\n      MasterCount: 3\n      VolumeSize: 100\n    beta:\n      InstanceType: t3.medium.elasticsearch\n      InstanceCount: 3\n      MasterInstanceType: t3.medium.elasticsearch\n      MasterCount: 3\n      VolumeSize: 200\n    gamma:\n      InstanceType: r6g.large.elasticsearch\n      InstanceCount: 4\n      MasterInstanceType: r6g.large.elasticsearch\n      MasterCount: 3\n      VolumeSize: 500\n  RegionMap:\n    us-east-1:\n      LambdaAccount1: '{{account}}'\n      LambdaAccount2: '{{account}}'\n      AvailabilityZoneCount: 2\n    us-west-2:\n      LambdaAccount1: '{{account}}'\n      LambdaAccount2: '{{account}}'\n      AvailabilityZoneCount: 3\n\nResources:\n  ElasticsearchDomain:\n    Type: AWS::Elasticsearch::Domain\n    Properties:\n      DomainName: !Sub '${DomainName}-${Stage}'\n      ElasticsearchVersion: '7.10'\n      ElasticsearchClusterConfig:\n        InstanceType: !FindInMap [StageConfig, !Ref Stage, InstanceType]\n        InstanceCount: !FindInMap [StageConfig, !Ref Stage, InstanceCount]\n        DedicatedMasterEnabled: true\n        DedicatedMasterType: !FindInMap [StageConfig, !Ref Stage, MasterInstanceType]\n        DedicatedMasterCount: !FindInMap [StageConfig, !Ref Stage, MasterCount]\n        ZoneAwarenessEnabled: true\n        ZoneAwarenessConfig:\n          AvailabilityZoneCount: !FindInMap [RegionMap, !Ref 'AWS::Region', AvailabilityZoneCount]\n      EBSOptions:\n        EBSEnabled: true\n        VolumeSize: !FindInMap [StageConfig, !Ref Stage, VolumeSize]\n        VolumeType: gp3\n      EncryptionAtRestOptions:\n        Enabled: true\n      NodeToNodeEncryptionOptions:\n        Enabled: true\n      DomainEndpointOptions:\n        EnforceHTTPS: true\n        TLSSecurityPolicy: Policy-Min-TLS-1-2-2019-07\n      AdvancedSecurityOptions:\n        Enabled: true\n        InternalUserDatabaseEnabled: false\n        SAMLOptions:\n          Enabled: true\n          Idp:\n            EntityId: !Ref SAMLEntityId\n            MetadataContent: !Ref SAMLMetadataURL\n          RolesKey: Role\n          SessionTimeoutMinutes: 60\n      AccessPolicies:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              AWS:\n                - !Sub\n                  - 'arn:aws:iam::${Acct}:root'\n                  - Acct: !FindInMap [RegionMap, !Ref 'AWS::Region', LambdaAccount1]\n                - !Sub\n                  - 'arn:aws:iam::${Acct}:root'\n                  - Acct: !FindInMap [RegionMap, !Ref 'AWS::Region', LambdaAccount2]\n            Action: 'es:*'\n            Resource: !Sub 'arn:aws:es:${AWS::Region}:${AWS::AccountId}:domain/${DomainName}-${Stage}/*'\n\nOutputs:\n  DomainEndpoint:\n    Value: !GetAtt ElasticsearchDomain.DomainEndpoint\n  KibanaEndpoint:\n    Value: !Sub 'https://${ElasticsearchDomain.DomainEndpoint}/_plugin/kibana/'\n  DomainArn:\n    Value: !GetAtt ElasticsearchDomain.Arn\n  Stage:\n    Value: !Ref Stage\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "Pqgxxw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15",
+          "TemplateURL": "s3://{{bucket}}/elasticsearch-template-multi.yaml"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "The location for an Amazon S3 bucket must start with https://"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15",
+          "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/elasticsearch-template-multi.yml"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "S3 object does not exist. Bucket: {{bucket}}, Key: elasticsearch-template-multi.yml. Error: NoSuchKey"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "Either Template URL or Template Body must be specified."
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "ValidateTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ValidateTemplate",
+          "Version": "2010-05-15",
+          "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/elasticsearch-template-multi.yaml"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ValidateTemplateResponse": {
+            "ValidateTemplateResult": {
+              "Description": "Elasticsearch with Kibana and SAML Federation - Multi-region and multi-stage",
+              "Parameters": {
+                "member": [
+                  {
+                    "NoEcho": "false",
+                    "DefaultValue": "my-es-domain",
+                    "ParameterKey": "DomainName"
+                  },
+                  {
+                    "NoEcho": "false",
+                    "DefaultValue": "https://your-idp.example.com/metadata",
+                    "ParameterKey": "SAMLMetadataURL"
+                  },
+                  {
+                    "NoEcho": "false",
+                    "DefaultValue": "alpha",
+                    "ParameterKey": "Stage"
+                  },
+                  {
+                    "NoEcho": "false",
+                    "DefaultValue": "https://your-idp.example.com",
+                    "ParameterKey": "SAMLEntityId"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ValidateTemplateResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.ValidateTemplateResponse.ValidateTemplateResult.Parameters.member",
+            "policy": "shape:array-unordered-exact"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "GetTemplateSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetTemplateSummary",
+          "Version": "2010-05-15",
+          "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/elasticsearch-template-multi.yaml"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetTemplateSummaryResponse": {
+            "GetTemplateSummaryResult": {
+              "ResourceTypes": {
+                "member": "AWS::Elasticsearch::Domain"
+              },
+              "Description": "Elasticsearch with Kibana and SAML Federation - Multi-region and multi-stage",
+              "Version": "2010-09-09",
+              "Parameters": {
+                "member": [
+                  {
+                    "ParameterType": "String",
+                    "ParameterConstraints": "",
+                    "NoEcho": "false",
+                    "DefaultValue": "my-es-domain",
+                    "ParameterKey": "DomainName"
+                  },
+                  {
+                    "ParameterType": "String",
+                    "ParameterConstraints": "",
+                    "NoEcho": "false",
+                    "DefaultValue": "https://your-idp.example.com/metadata",
+                    "ParameterKey": "SAMLMetadataURL"
+                  },
+                  {
+                    "ParameterType": "String",
+                    "ParameterConstraints": {
+                      "AllowedValues": {
+                        "member": [
+                          "alpha",
+                          "beta",
+                          "gamma"
+                        ]
+                      }
+                    },
+                    "NoEcho": "false",
+                    "DefaultValue": "alpha",
+                    "ParameterKey": "Stage"
+                  },
+                  {
+                    "ParameterType": "String",
+                    "ParameterConstraints": "",
+                    "NoEcho": "false",
+                    "DefaultValue": "https://your-idp.example.com",
+                    "ParameterKey": "SAMLEntityId"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetTemplateSummaryResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.GetTemplateSummaryResponse.GetTemplateSummaryResult.Parameters.member",
+            "policy": "shape:array-unordered-exact"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/elasticsearch-template-multi.yaml?versionId={{v1}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "x-amz-version-id": "{{v1}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

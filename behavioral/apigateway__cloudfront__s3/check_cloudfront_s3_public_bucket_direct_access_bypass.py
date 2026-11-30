@@ -83,7 +83,7 @@ def run(ctx: Any) -> None:
     assert status == 200, f"expected 200 via CloudFront OAC origin, got {status}: {resp_body!r}"
     assert resp_body == body, f"content served via CloudFront did not match the S3 object: {resp_body!r}"
 
-    # Positive control 2: the object exists and is readable with the leased credentials,
+    # Positive control 2: the object exists and is readable with the runner's credentials,
     # straight at S3. Isolates "the object exists" from "the policy permits CloudFront", so
     # the anonymous 403 below cannot be attributed to a missing object.
     own_read = s3.get_object(Bucket=bucket, Key=key)["Body"].read()

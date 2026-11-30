@@ -1,0 +1,613 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-pab-acl-enabled-bucket-block-public-acls-classifies-grants",
+  "scenario": "pab-acl-enabled-bucket-block-public-acls-classifies-grants",
+  "task": "On an ObjectWriter bucket under the default block, BlockPublicAcls refuses every public ACL route 403 AccessDenied -- canned public-read and authenticated-read, an AuthenticatedUsers grant header, a public-read PutObject (nothing stored) -- while an owner-id grant and a private PutObject are accepted and the object ACL reads owner-only.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c7",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "b",
+      "kind": "input",
+      "pinned": "sim2real-probe-pab-ow-{{name_token}}"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "owner",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.AccessControlPolicy.Owner.ID"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {
+          "x-amz-object-ownership": "ObjectWriter",
+          "x-amz-acl": "private"
+        },
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{b}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?acl",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccessControlPolicy": {
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "AccessControlList": {
+              "Grant": {
+                "Grantee": {
+                  "ID": "<shaped-not-asserted>"
+                },
+                "Permission": "FULL_CONTROL"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AccessControlPolicy.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.AccessControlPolicy.AccessControlList.Grant.Grantee.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-acl": "public-read"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutBucketAcl on resource: \"arn:aws:s3:::{{b}}\" because public ACLs are prevented by the BlockPublicAcls setting in S3 Block Public Access.",
+            "RequestId": "A00A5ZL6SC020D8T",
+            "HostId": "aAAaVrhYHj6fOKX3raQRiEVRbS5PSDsAvJziqqy8ZDH4HBIIMQ7MT05hqIxJoKhsaY0OtXqtfdRF6x767XHVmvD0pk6fGZth"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-grant-read": "uri=http://acs.amazonaws.com/groups/global/AuthenticatedUsers"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutBucketAcl on resource: \"arn:aws:s3:::{{b}}\" because public ACLs are prevented by the BlockPublicAcls setting in S3 Block Public Access.",
+            "RequestId": "A00AEQ8BYWEX8M59",
+            "HostId": "AaAAlCBeCfZK5GVMdIq+r2Kue4RyXdgLPBTE1cRxulhKYbPQiDjbWl20cYzBGRoNHc8sIBSQbUDzEj3hFyH+LVqv5CVi+KWL"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-acl": "authenticated-read"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutBucketAcl on resource: \"arn:aws:s3:::{{b}}\" because public ACLs are prevented by the BlockPublicAcls setting in S3 Block Public Access.",
+            "RequestId": "A00A0QRDJLX0KO7Q",
+            "HostId": "aaAAnHf/ms+0dbh5Nns3Ql8A1M52X1PcOB+EKYsbG+WKypt2NaeF8TPPG9+eARkCQNnv0TnjgEQLrnkenXETedE51Nmps3Ji"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}/probe.txt",
+        "headers": {
+          "x-amz-acl": "public-read",
+          "content-type": "text/plain"
+        },
+        "body": "x"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "User: {{caller_arn}} is not authorized to perform: s3:PutObject on resource: \"arn:aws:s3:::{{b}}/probe.txt\" because public ACLs are prevented by the BlockPublicAcls setting in S3 Block Public Access.",
+            "RequestId": "A00AKA76E6W0WYAT",
+            "HostId": "AA0aoHRPIOR0ynyaZ4HpntCkMa4EmkoKbZqvffs+IayGAs5JoHFrmrqKeS9UVGx8D7qN8ONSuFcr3TKUX2iLnF+ntkfQH0kA"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{b}}/probe.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {},
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?acl",
+        "headers": {
+          "x-amz-grant-full-control": "id={{owner}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "0"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?acl",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccessControlPolicy": {
+            "Owner": {
+              "ID": "{{owner}}"
+            },
+            "AccessControlList": {
+              "Grant": {
+                "Grantee": {
+                  "ID": "{{owner}}"
+                },
+                "Permission": "FULL_CONTROL"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AccessControlPolicy.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.AccessControlPolicy.AccessControlList.Grant.Grantee.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}/probe.txt",
+        "headers": {
+          "x-amz-acl": "private",
+          "content-type": "text/plain"
+        },
+        "body": "x"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "\"9dd4e461268c8034f5c8564e155c67a6\"",
+          "x-amz-checksum-crc32": "jNwWgw==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "0"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectAcl",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}/probe.txt?acl",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccessControlPolicy": {
+            "Owner": {
+              "ID": "{{owner}}"
+            },
+            "AccessControlList": {
+              "Grant": {
+                "Grantee": {
+                  "ID": "{{owner}}"
+                },
+                "Permission": "FULL_CONTROL"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}/probe.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

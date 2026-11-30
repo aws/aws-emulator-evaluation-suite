@@ -1,0 +1,277 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3control-multi-region-access-point-create-accepted-asynchronously",
+  "scenario": "multi-region-access-point-create-accepted-asynchronously",
+  "task": "A Multi-Region Access Point create is accepted SYNCHRONOUSLY with only a request token, even when the member bucket does not exist: the account listing is still empty before it, and the bucket is only validated later, off the response (measured: the async request ends FAILED with NoSuchBucket, so nothing is created).",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3control",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3control"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "absent",
+      "kind": "input",
+      "pinned": "sim2real-probe-s3c-absent-4d2c9a"
+    },
+    {
+      "name": "mrap",
+      "kind": "input",
+      "pinned": "sim2real-probe-s3c-mrap-4d2c9a"
+    },
+    {
+      "name": "request_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.CreateMultiRegionAccessPointResult.RequestTokenARN"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 3,
+          "path": "$.path"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "ListMultiRegionAccessPoints",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/mrap/instances",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListMultiRegionAccessPointsResult": {
+            "AccessPoints": ""
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "CreateMultiRegionAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v20180820/async-requests/mrap/create",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<CreateMultiRegionAccessPointRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><ClientToken>{{$generated_uuid}}</ClientToken><Details><Name>{{mrap}}</Name><Regions><Region><Bucket>{{absent}}</Bucket></Region></Regions></Details></CreateMultiRegionAccessPointRequest>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateMultiRegionAccessPointResult": {
+            "RequestTokenARN": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateMultiRegionAccessPointResult.RequestTokenARN",
+            "policy": "shape:regex:^arn:aws:s3:[a-z0-9-]+:[0-9]{12}:async-request/mrap/create/[A-Za-z0-9_-]{20,}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "DescribeMultiRegionAccessPointOperation",
+      "region": "us-west-2",
+      "poll": {
+        "path": "$.DescribeMultiRegionAccessPointOperationResult.AsyncOperation.RequestStatus",
+        "until": [
+          "SUCCEEDED",
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      },
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/async-requests/mrap/arn%3Aaws%3As3%3A{{region}}%3A{{account}}%3Aasync-request/mrap/create/{{request_token}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeMultiRegionAccessPointOperationResult": {
+            "AsyncOperation": {
+              "CreationTime": "<shaped-not-asserted>",
+              "RequestTokenARN": "arn:aws:s3:{{region}}:{{account}}:async-request/mrap/create/{{request_token}}",
+              "RequestParameters": {
+                "CreateMultiRegionAccessPointRequest": {
+                  "PublicAccessBlock": {
+                    "BlockPublicPolicy": "true",
+                    "RestrictPublicBuckets": "true",
+                    "BlockPublicAcls": "true",
+                    "IgnorePublicAcls": "true"
+                  },
+                  "Regions": {
+                    "Region": {
+                      "Bucket": "{{absent}}"
+                    }
+                  },
+                  "Name": "{{mrap}}"
+                }
+              },
+              "ResponseDetails": {
+                "MultiRegionAccessPointDetails": {
+                  "Regions": ""
+                },
+                "ErrorDetails": {
+                  "Code": "NoSuchBucket",
+                  "Resource": "{{mrap}}",
+                  "RequestId": "<shaped-not-asserted>",
+                  "Message": "The specified bucket does not exist."
+                }
+              },
+              "Operation": "CreateMultiRegionAccessPoint",
+              "RequestStatus": "FAILED"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeMultiRegionAccessPointOperationResult.AsyncOperation.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeMultiRegionAccessPointOperationResult.AsyncOperation.RequestTokenARN",
+            "policy": "shape:regex:^arn:aws:s3:[a-z0-9-]+:[0-9]{12}:async-request/mrap/create/[A-Za-z0-9_-]{20,}$"
+          },
+          {
+            "path": "$.DescribeMultiRegionAccessPointOperationResult.AsyncOperation.ResponseDetails.ErrorDetails.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetMultiRegionAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/mrap/instances/{{mrap}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "NoSuchMultiRegionAccessPoint",
+              "Message": "The specified Multi-Region Access Point does not exist.",
+              "MultiRegionAccessPointName": "{{mrap}}",
+              "AccountId": "{{account}}"
+            },
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "plane:control"
+  ]
+}

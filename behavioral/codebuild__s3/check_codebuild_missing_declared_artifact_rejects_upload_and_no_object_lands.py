@@ -80,7 +80,7 @@ def _empty_and_delete_bucket(s3, bucket_name):
 
 
 def _list_keys(s3, bucket, prefix=""):
-    """Every key under `prefix`, paginated: the pool is shared and page one is not a bound."""
+    """Every key under `prefix`, paginated: the account is shared and page one is not a bound."""
     keys = []
     for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
         keys.extend(o["Key"] for o in page.get("Contents", []))

@@ -1,0 +1,297 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "location-device-position-batch-get-missing-tracker-rejected",
+  "scenario": "device-position-batch-get-missing-tracker-rejected",
+  "task": "A batch position read on a tracker that holds a device's update returns that position, while the same read naming a tracker that does not exist is refused as not found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "location",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.location"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "tracker_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-location-trk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_tracker",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-location-notrk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "device_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-location-dev-",
+      "suffix_length": 8
+    },
+    {
+      "name": "sample_time",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": 0,
+      "format": "iso8601"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "location",
+      "operation": "CreateTracker",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "TrackerName": "{{tracker_name}}",
+          "Tags": {
+            "sim2real": "device-position-batch-get-missing-tracker-rejected"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "location",
+      "operation": "BatchUpdateDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/positions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Updates": [
+            {
+              "DeviceId": "{{device_id}}",
+              "SampleTime": "{{sample_time}}",
+              "Position": [
+                -122.3321,
+                47.6062
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "location",
+      "operation": "BatchGetDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/get-positions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DeviceIds": [
+            "{{device_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [],
+          "DevicePositions": [
+            {
+              "DeviceId": "{{device_id}}",
+              "SampleTime": "{{sample_time}}",
+              "ReceivedTime": "<shaped-not-asserted>",
+              "Position": [
+                -122.3321,
+                47.6062
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DevicePositions[0].ReceivedTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DevicePositions[0].DeviceId",
+        "until_present": true,
+        "max_attempts": 15,
+        "delay": 2
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "location",
+      "operation": "BatchGetDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers/{{missing_tracker}}/get-positions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DeviceIds": [
+            "{{device_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Tracker not found: {{missing_tracker}}."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "location",
+      "operation": "DescribeTracker",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tracking/v0/trackers/{{missing_tracker}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Tracker not found: {{missing_tracker}}."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "location",
+      "operation": "DeleteTracker",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tracking/v0/trackers/{{tracker_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

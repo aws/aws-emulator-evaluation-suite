@@ -1,0 +1,1361 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "transfer-sftp-connector-sends-file-to-own-server",
+  "scenario": "sftp-connector-sends-file-to-own-server",
+  "task": "Setup: CreateBucket and PutObject (a CSV under outgoing/), CreateKeyPair and DescribeKeyPairs (an SSH key pair), CreateSecret (the connector's username and private key), two CreateRole and PutRolePolicy pairs (the SFTP user's and the connector's) answer 200. Graded task: CreateServer (SFTP, service-managed) answers 200; DescribeServer answers 200 ONLINE; CreateUser with the public key answers 200; CreateConnector to the server's SFTP endpoint answers 200; DescribeConnector answers 200 ACTIVE; TestConnection answers 200 with Status ERROR (no trusted host keys yet) and the server's host key; UpdateConnector trusting it answers 200; TestConnection answers 200 OK; StartFileTransfer answers 200; ListFileTransferResults answers 200 with the file COMPLETED; GetObject answers 200 with the sent bytes under incoming/. Teardown deletes the connector, user, server (DescribeServer 400 once gone), secret, key pair, roles, objects and bucket.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "transfer",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:e2e",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transfer-",
+      "suffix_length": 8
+    },
+    {
+      "name": "user_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-tu-",
+      "suffix_length": 8
+    },
+    {
+      "name": "key_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transfer-key-",
+      "suffix_length": 8
+    },
+    {
+      "name": "secret_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transfer-secret-",
+      "suffix_length": 8
+    },
+    {
+      "name": "user_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transfer-user-",
+      "suffix_length": 8
+    },
+    {
+      "name": "connector_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transfer-conn-",
+      "suffix_length": 8
+    },
+    {
+      "name": "private_key_json",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.CreateKeyPairResponse.keyMaterial"
+      },
+      "transform": {
+        "op": "json_escape"
+      }
+    },
+    {
+      "name": "public_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.DescribeKeyPairsResponse.keySet.item.publicKey"
+      }
+    },
+    {
+      "name": "secret_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.ARN"
+      }
+    },
+    {
+      "name": "user_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "connector_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 8,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "server_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.ServerId"
+      }
+    },
+    {
+      "name": "connector_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 13,
+        "path": "$.ConnectorId"
+      }
+    },
+    {
+      "name": "host_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 15,
+        "path": "$.SftpConnectionDetails.HostKey"
+      }
+    },
+    {
+      "name": "transfer_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 18,
+        "path": "$.TransferId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/outgoing/report.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "id,status\n1,shipped\n2,pending\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "MR+qAw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateKeyPair",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateKeyPair",
+          "Version": "2016-11-15",
+          "KeyName": "{{key_name}}",
+          "KeyType": "rsa",
+          "KeyFormat": "pem"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "DescribeKeyPairs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeKeyPairs",
+          "Version": "2016-11-15",
+          "KeyName.1": "{{key_name}}",
+          "IncludePublicKey": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "secretsmanager",
+      "operation": "CreateSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.CreateSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{secret_name}}",
+          "SecretString": "{\"Username\": \"{{user_name}}\", \"PrivateKey\": \"{{private_key_json}}\"}",
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{user_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"transfer.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{user_role}}",
+          "PolicyName": "home-bucket",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\", \"s3:GetBucketLocation\"], \"Resource\": \"arn:aws:s3:::{{bucket}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\", \"s3:GetObject\", \"s3:DeleteObject\"], \"Resource\": \"arn:aws:s3:::{{bucket}}/*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{connector_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"transfer.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{connector_role}}",
+          "PolicyName": "connector-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\", \"s3:GetBucketLocation\"], \"Resource\": \"arn:aws:s3:::{{bucket}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\"], \"Resource\": \"arn:aws:s3:::{{bucket}}/*\"}, {\"Effect\": \"Allow\", \"Action\": [\"secretsmanager:GetSecretValue\"], \"Resource\": \"{{secret_arn}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "CreateServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.CreateServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointType": "PUBLIC",
+          "IdentityProviderType": "SERVICE_MANAGED",
+          "Protocols": [
+            "SFTP"
+          ],
+          "Tags": [
+            {
+              "Key": "Name",
+              "Value": "{{user_name}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServerId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ServerId",
+            "policy": "shape:regex:^s-[0-9a-f]{17}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "DescribeServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Server": {
+            "Arn": "arn:aws:transfer:{{region}}:{{account}}:server/{{server_id}}",
+            "Domain": "S3",
+            "EndpointType": "PUBLIC",
+            "HostKeyFingerprint": "<shaped-not-asserted>",
+            "IdentityProviderType": "SERVICE_MANAGED",
+            "IpAddressType": "IPV4",
+            "ProtocolDetails": {
+              "PassiveIp": "AUTO",
+              "ProxyConfig": {
+                "SftpMode": "NONE"
+              },
+              "SetStatOption": "DEFAULT",
+              "SftpPorts": [
+                {
+                  "CommunicationMode": "SERVER_TALK_FIRST",
+                  "SftpPort": 22
+                }
+              ],
+              "TlsSessionResumptionMode": "ENFORCED"
+            },
+            "Protocols": [
+              "SFTP"
+            ],
+            "S3StorageOptions": {
+              "DirectoryListingOptimization": "DISABLED"
+            },
+            "SecurityPolicyName": "TransferSecurityPolicy-2024-01",
+            "ServerId": "{{server_id}}",
+            "State": "ONLINE",
+            "Tags": [
+              {
+                "Key": "Name",
+                "Value": "{{user_name}}"
+              }
+            ],
+            "UserCount": 0
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Server.HostKeyFingerprint",
+            "policy": "shape:regex:^SHA256:[A-Za-z0-9+/]{43}=$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Server.State",
+        "until": [
+          "ONLINE"
+        ],
+        "fail_on": [
+          "START_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "CreateUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.CreateUser",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}",
+          "UserName": "{{user_name}}",
+          "Role": "{{user_role_arn}}",
+          "HomeDirectoryType": "PATH",
+          "HomeDirectory": "/{{bucket}}/incoming",
+          "SshPublicKeyBody": "{{public_key}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServerId": "{{server_id}}",
+          "UserName": "{{user_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "CreateConnector",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.CreateConnector",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Url": "sftp://{{server_id}}.server.transfer.{{region}}.amazonaws.com",
+          "AccessRole": "{{connector_role_arn}}",
+          "SftpConfig": {
+            "UserSecretId": "{{secret_arn}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ConnectorId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ConnectorId",
+            "policy": "shape:regex:^c-[0-9a-f]{17}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "DescribeConnector",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeConnector",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Connector": {
+            "AccessRole": "{{connector_role_arn}}",
+            "Arn": "arn:aws:transfer:{{region}}:{{account}}:connector/{{connector_id}}",
+            "ConnectorId": "{{connector_id}}",
+            "EgressType": "SERVICE_MANAGED",
+            "IpAddressType": "IPV4",
+            "SecurityPolicyName": "TransferSFTPConnectorSecurityPolicy-2024-03",
+            "ServiceManagedEgressIpAddresses": [
+              "203.0.113.13",
+              "203.0.113.14",
+              "203.0.113.15"
+            ],
+            "SftpConfig": {
+              "MaxConcurrentConnections": 1,
+              "OrderedUserSecretVersionStages": [
+                "AWSCURRENT"
+              ],
+              "TrustedHostKeys": [],
+              "UserSecretId": "{{secret_arn}}"
+            },
+            "Status": "ACTIVE",
+            "Tags": [],
+            "Url": "sftp://{{server_id}}.server.transfer.{{region}}.amazonaws.com"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Connector.ServiceManagedEgressIpAddresses",
+            "policy": "shape:non-empty-list"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Connector.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "ERRORED"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "TestConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.TestConnection",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ConnectorId": "{{connector_id}}",
+          "SftpConnectionDetails": {
+            "HostKey": "<shaped-not-asserted>"
+          },
+          "Status": "ERROR",
+          "StatusMessage": "No TrustedHostKeys provided."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.SftpConnectionDetails.HostKey",
+            "policy": "shape:regex:^(ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]+=*$"
+          }
+        ]
+      },
+      "delay_before": 180
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "UpdateConnector",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.UpdateConnector",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}",
+          "SftpConfig": {
+            "UserSecretId": "{{secret_arn}}",
+            "TrustedHostKeys": [
+              "{{host_key}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ConnectorId": "{{connector_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "TestConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.TestConnection",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ConnectorId": "{{connector_id}}",
+          "SftpConnectionDetails": {
+            "HostKey": "{{host_key}}"
+          },
+          "Status": "OK",
+          "StatusMessage": "Connection succeeded"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "StartFileTransfer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.StartFileTransfer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}",
+          "SendFilePaths": [
+            "/{{bucket}}/outgoing/report.csv"
+          ],
+          "RemoteDirectoryPath": "/{{bucket}}/incoming"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TransferId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.TransferId",
+            "policy": "shape:regex:^[0-9a-zA-Z./-]{1,512}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "ListFileTransferResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.ListFileTransferResults",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}",
+          "TransferId": "{{transfer_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FileTransferResults": [
+            {
+              "FilePath": "/{{bucket}}/outgoing/report.csv",
+              "StatusCode": "COMPLETED"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.FileTransferResults[0].StatusCode",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 36,
+        "delay": 5
+      }
+    },
+    {
+      "index": 20,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/incoming/report.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "id,status\n1,shipped\n2,pending\n",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc64nvme": "9a3dyGwAQ9w=",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "x-amz-meta-user-agent": "AWSTransfer",
+          "x-amz-meta-user-agent-id": "{{user_name}}@{{server_id}}",
+          "content-type": "application/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "transfer",
+      "operation": "DeleteConnector",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DeleteConnector",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ConnectorId": "{{connector_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "transfer",
+      "operation": "DeleteUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DeleteUser",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}",
+          "UserName": "{{user_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "transfer",
+      "operation": "DeleteServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DeleteServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "transfer",
+      "operation": "DescribeServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "secretsmanager",
+      "operation": "DeleteSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.DeleteSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_arn}}",
+          "ForceDeleteWithoutRecovery": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteKeyPair",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteKeyPair",
+          "Version": "2016-11-15",
+          "KeyName": "{{key_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{user_role}}",
+          "PolicyName": "home-bucket"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 28,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{user_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 29,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{connector_role}}",
+          "PolicyName": "connector-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 30,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{connector_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 31,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/incoming/report.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 32,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/outgoing/report.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 33,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

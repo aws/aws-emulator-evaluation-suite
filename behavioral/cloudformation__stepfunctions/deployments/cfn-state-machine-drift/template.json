@@ -1,0 +1,131 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One Step Functions state machine, its execution role and its vended log group.",
+  "Parameters": {
+    "StateMachineName": {
+      "Type": "String",
+      "Description": "Tokenised state machine name (account-global)."
+    },
+    "RoleName": {
+      "Type": "String",
+      "Description": "Tokenised execution role name (account-global)."
+    },
+    "LogGroupName": {
+      "Type": "String",
+      "Description": "Tokenised vended log group name (region-global)."
+    }
+  },
+  "Resources": {
+    "StateMachineLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Ref": "LogGroupName"
+        },
+        "RetentionInDays": 1
+      }
+    },
+    "StateMachineRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Ref": "RoleName"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "states.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "vended-logs",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogDelivery",
+                    "logs:GetLogDelivery",
+                    "logs:UpdateLogDelivery",
+                    "logs:DeleteLogDelivery",
+                    "logs:ListLogDeliveries",
+                    "logs:PutResourcePolicy",
+                    "logs:DescribeResourcePolicies",
+                    "logs:DescribeLogGroups"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "TaskOrchestrator": {
+      "Type": "AWS::StepFunctions::StateMachine",
+      "Properties": {
+        "StateMachineName": {
+          "Ref": "StateMachineName"
+        },
+        "StateMachineType": "STANDARD",
+        "DefinitionString": "{\"Comment\": \"reconciliation task orchestration\", \"StartAt\": \"Normalize\", \"States\": {\"Normalize\": {\"Type\": \"Pass\", \"Parameters\": {\"taskId.$\": \"$.taskId\", \"status\": \"NORMALIZED\"}, \"ResultPath\": \"$.detail\", \"Next\": \"CheckResult\"}, \"CheckResult\": {\"Type\": \"Choice\", \"Choices\": [{\"Variable\": \"$.taskId\", \"StringEquals\": \"ok\", \"Next\": \"TaskSucceeded\"}], \"Default\": \"TaskFailed\"}, \"TaskSucceeded\": {\"Type\": \"Succeed\"}, \"TaskFailed\": {\"Type\": \"Fail\", \"Error\": \"TaskProcessingFailed\", \"Cause\": \"task processing did not complete successfully\"}}}",
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "StateMachineRole",
+            "Arn"
+          ]
+        },
+        "LoggingConfiguration": {
+          "Level": "ALL",
+          "IncludeExecutionData": true,
+          "Destinations": [
+            {
+              "CloudWatchLogsLogGroup": {
+                "LogGroupArn": {
+                  "Fn::GetAtt": [
+                    "StateMachineLogGroup",
+                    "Arn"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "StateMachineArn": {
+      "Value": {
+        "Ref": "TaskOrchestrator"
+      },
+      "Description": "The ARN of the state machine."
+    },
+    "StateMachineName": {
+      "Value": {
+        "Ref": "StateMachineName"
+      },
+      "Description": "The name of the state machine."
+    },
+    "StateMachineRoleName": {
+      "Value": {
+        "Ref": "RoleName"
+      },
+      "Description": "The execution role name."
+    },
+    "LogGroupName": {
+      "Value": {
+        "Ref": "LogGroupName"
+      },
+      "Description": "The vended log group name."
+    }
+  }
+}

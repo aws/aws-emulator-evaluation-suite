@@ -1,0 +1,390 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "A metric-stream estate: a Firehose to S3, its role, and two metric streams (one include-filter p95 stream on a role trusting cloudwatch.amazonaws.com, one exclude-filter p99 stream on a role trusting the metric-streams principal). Physical names are parameters.",
+ "Parameters": {
+  "BucketName": {
+   "Type": "String"
+  },
+  "DeliveryStreamName": {
+   "Type": "String"
+  },
+  "ExcludeStreamName": {
+   "Type": "String"
+  },
+  "IncludeStreamName": {
+   "Type": "String"
+  }
+ },
+ "Resources": {
+  "FirehoseDestinationBucket": {
+   "Type": "AWS::S3::Bucket",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "BucketName": {
+     "Ref": "BucketName"
+    },
+    "BucketEncryption": {
+     "ServerSideEncryptionConfiguration": [
+      {
+       "ServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "AES256"
+       }
+      }
+     ]
+    },
+    "PublicAccessBlockConfiguration": {
+     "BlockPublicAcls": true,
+     "BlockPublicPolicy": true,
+     "IgnorePublicAcls": true,
+     "RestrictPublicBuckets": true
+    }
+   }
+  },
+  "FirehoseDestinationBucketPolicy": {
+   "Type": "AWS::S3::BucketPolicy",
+   "Properties": {
+    "Bucket": {
+     "Ref": "FirehoseDestinationBucket"
+    },
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Deny",
+       "Principal": {
+        "AWS": "*"
+       },
+       "Action": "s3:*",
+       "Condition": {
+        "Bool": {
+         "aws:SecureTransport": "false"
+        }
+       },
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "FirehoseDestinationBucket",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "FirehoseDestinationBucket",
+             "Arn"
+            ]
+           },
+           "/*"
+          ]
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "FirehoseRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "firehose.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "bucket-read-write",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "s3:GetObject*",
+          "s3:GetBucket*",
+          "s3:List*",
+          "s3:DeleteObject*",
+          "s3:PutObject",
+          "s3:PutObjectLegalHold",
+          "s3:PutObjectRetention",
+          "s3:PutObjectTagging",
+          "s3:PutObjectVersionTagging",
+          "s3:Abort*"
+         ],
+         "Resource": [
+          {
+           "Fn::GetAtt": [
+            "FirehoseDestinationBucket",
+            "Arn"
+           ]
+          },
+          {
+           "Fn::Join": [
+            "",
+            [
+             {
+              "Fn::GetAtt": [
+               "FirehoseDestinationBucket",
+               "Arn"
+              ]
+             },
+             "/*"
+            ]
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "DeliveryStream": {
+   "Type": "AWS::KinesisFirehose::DeliveryStream",
+   "Properties": {
+    "DeliveryStreamName": {
+     "Ref": "DeliveryStreamName"
+    },
+    "S3DestinationConfiguration": {
+     "BucketARN": {
+      "Fn::GetAtt": [
+       "FirehoseDestinationBucket",
+       "Arn"
+      ]
+     },
+     "BufferingHints": {
+      "IntervalInSeconds": 60,
+      "SizeInMBs": 1
+     },
+     "CompressionFormat": "GZIP",
+     "RoleARN": {
+      "Fn::GetAtt": [
+       "FirehoseRole",
+       "Arn"
+      ]
+     }
+    }
+   }
+  },
+  "MetricStreamRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "streams.metrics.cloudwatch.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "firehose-put",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "firehose:PutRecord",
+          "firehose:PutRecordBatch"
+         ],
+         "Resource": {
+          "Fn::GetAtt": [
+           "DeliveryStream",
+           "Arn"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "MetricStream95Role": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "cloudwatch.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "firehose-and-s3",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "firehose:PutRecord",
+          "firehose:PutRecordBatch",
+          "s3:PutObject",
+          "s3:GetBucketAcl",
+          "s3:GetBucketPolicy"
+         ],
+         "Resource": "*"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "IncludeStream95": {
+   "Type": "AWS::CloudWatch::MetricStream",
+   "Properties": {
+    "Name": {
+     "Ref": "IncludeStreamName"
+    },
+    "FirehoseArn": {
+     "Fn::GetAtt": [
+      "DeliveryStream",
+      "Arn"
+     ]
+    },
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "MetricStream95Role",
+      "Arn"
+     ]
+    },
+    "IncludeFilters": [
+     {
+      "Namespace": "AWS/EC2"
+     },
+     {
+      "Namespace": "AWS/Lambda"
+     }
+    ],
+    "OutputFormat": "json",
+    "StatisticsConfigurations": [
+     {
+      "IncludeMetrics": [
+       {
+        "Namespace": "AWS/EC2",
+        "MetricName": "CPUUtilization"
+       },
+       {
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Duration"
+       }
+      ],
+      "AdditionalStatistics": [
+       "p95"
+      ]
+     }
+    ]
+   }
+  },
+  "ExcludeStream": {
+   "Type": "AWS::CloudWatch::MetricStream",
+   "DependsOn": [
+    "MetricStreamRole",
+    "DeliveryStream"
+   ],
+   "Properties": {
+    "Name": {
+     "Ref": "ExcludeStreamName"
+    },
+    "FirehoseArn": {
+     "Fn::GetAtt": [
+      "DeliveryStream",
+      "Arn"
+     ]
+    },
+    "OutputFormat": "json",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "MetricStreamRole",
+      "Arn"
+     ]
+    },
+    "ExcludeFilters": [
+     {
+      "Namespace": "AWS/EC2",
+      "MetricNames": [
+       "CPUUtilization",
+       "NetworkIn",
+       "NetworkOut",
+       "DiskReadBytes",
+       "DiskWriteBytes"
+      ]
+     }
+    ],
+    "StatisticsConfigurations": [
+     {
+      "AdditionalStatistics": [
+       "p99"
+      ],
+      "IncludeMetrics": [
+       {
+        "Namespace": "AWS/ECS",
+        "MetricName": "CPUUtilization"
+       }
+      ]
+     }
+    ],
+    "IncludeLinkedAccountsMetrics": false
+   }
+  }
+ },
+ "Outputs": {
+  "BucketName": {
+   "Value": {
+    "Ref": "FirehoseDestinationBucket"
+   }
+  },
+  "DeliveryStreamArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "DeliveryStream",
+     "Arn"
+    ]
+   }
+  },
+  "ExcludeStreamName": {
+   "Value": {
+    "Ref": "ExcludeStream"
+   }
+  },
+  "ExcludeStreamArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "ExcludeStream",
+     "Arn"
+    ]
+   }
+  },
+  "IncludeStreamName": {
+   "Value": {
+    "Ref": "IncludeStream95"
+   }
+  }
+ }
+}

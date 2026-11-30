@@ -3,9 +3,9 @@
 import json
 
 from fidelity_tests_runner import verdicts
+from fidelity_tests_runner.behavioral.harness import CheckResult
+from fidelity_tests_runner.behavioral.run import REPORT_SCHEMA, check_entry
 from fidelity_tests_runner.cli import main, summarize
-from fidelity_tests_runner.harness import CheckResult
-from fidelity_tests_runner.run import REPORT_SCHEMA, check_entry
 
 
 def _result(name, service="sqs", **kw) -> CheckResult:
@@ -78,8 +78,10 @@ def test_a_file_that_is_not_a_report_is_named_and_left_out(tmp_path):
 def test_the_command_prints_the_score_and_exits_1_on_nothing(tmp_path, capsys):
     _write(tmp_path, RESULTS)
     assert main(["summarize", str(tmp_path), "--by-service"]) == 0
-    out = capsys.readouterr().out
-    assert "n=4 passed=2 pass_rate=0.5000" in out and "  s3: 1/1" in out
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert rows[0][:6] == ["service", "fidelity", "tests", "scored", "of", "passed"]
+    assert rows[1][:6] == ["all", "behavioral", "4", "6", "2", "0.5000"]
+    assert ["s3", "behavioral", "1", "2", "1", "1.0000"] in [r[:6] for r in rows]
     assert main(["summarize", "--json", str(tmp_path)]) == 0
     assert json.loads(capsys.readouterr().out)["n"] == 4
     empty = tmp_path / "empty"

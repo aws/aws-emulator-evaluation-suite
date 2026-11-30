@@ -1,0 +1,92 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Carved estate: a zero-desired Windows Fargate service whose task definition has a policy-free task role and NO execution role, a sibling task definition that does carry an execution role, and an empty ECR repository with a keep-the-last-ten lifecycle rule.",
+  "Parameters": {
+    "VpcCidr": {"Type": "String", "Default": "10.151.0.0/16"},
+    "SubnetCidr": {"Type": "String", "Default": "10.151.0.0/20"}
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {"CidrBlock": {"Ref": "VpcCidr"}, "EnableDnsHostnames": true, "EnableDnsSupport": true,
+                     "Tags": [{"Key": "sim2real", "Value": "ecracc"}]}
+    },
+    "Subnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {"VpcId": {"Ref": "Vpc"}, "CidrBlock": {"Ref": "SubnetCidr"},
+                     "AvailabilityZone": {"Fn::Select": [0, {"Fn::GetAZs": ""}]},
+                     "Tags": [{"Key": "sim2real", "Value": "ecracc"}]}
+    },
+    "Cluster": {
+      "Type": "AWS::ECS::Cluster",
+      "Properties": {"ClusterSettings": [{"Name": "containerInsights", "Value": "enabled"}],
+                     "Tags": [{"Key": "sim2real", "Value": "ecracc"}]}
+    },
+    "TaskRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {"AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole"}]},
+        "Tags": [{"Key": "sim2real", "Value": "ecracc"}]}
+    },
+    "TaskExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {"AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole"}]},
+        "ManagedPolicyArns": [{"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"}],
+        "Tags": [{"Key": "sim2real", "Value": "ecracc"}]}
+    },
+    "WindowsTaskDef": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Cpu": "1024", "Memory": "2048", "NetworkMode": "awsvpc", "RequiresCompatibilities": ["FARGATE"],
+        "RuntimePlatform": {"OperatingSystemFamily": "WINDOWS_SERVER_2019_FULL"},
+        "TaskRoleArn": {"Fn::GetAtt": ["TaskRole", "Arn"]},
+        "ContainerDefinitions": [
+          {"Name": "web", "Essential": true, "Cpu": 512, "Memory": 1024,
+           "Image": "mcr.microsoft.com/windows/servercore/iis:windowsservercore-ltsc2019",
+           "PortMappings": [{"ContainerPort": 80, "Protocol": "tcp"}]}
+        ]
+      }
+    },
+    "WindowsTaskDefWithExecutionRole": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Cpu": "1024", "Memory": "2048", "NetworkMode": "awsvpc", "RequiresCompatibilities": ["FARGATE"],
+        "RuntimePlatform": {"OperatingSystemFamily": "WINDOWS_SERVER_2019_FULL"},
+        "TaskRoleArn": {"Fn::GetAtt": ["TaskRole", "Arn"]},
+        "ExecutionRoleArn": {"Fn::GetAtt": ["TaskExecutionRole", "Arn"]},
+        "ContainerDefinitions": [
+          {"Name": "web", "Essential": true, "Cpu": 512, "Memory": 1024,
+           "Image": "mcr.microsoft.com/windows/servercore/iis:windowsservercore-ltsc2019",
+           "PortMappings": [{"ContainerPort": 80, "Protocol": "tcp"}]}
+        ]
+      }
+    },
+    "Service": {
+      "Type": "AWS::ECS::Service",
+      "Properties": {
+        "Cluster": {"Ref": "Cluster"},
+        "TaskDefinition": {"Ref": "WindowsTaskDef"},
+        "DesiredCount": 0,
+        "LaunchType": "FARGATE",
+        "NetworkConfiguration": {"AwsvpcConfiguration": {"AssignPublicIp": "ENABLED",
+          "Subnets": [{"Ref": "Subnet"}]}}
+      }
+    },
+    "Repository": {
+      "Type": "AWS::ECR::Repository",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "LifecyclePolicy": {"LifecyclePolicyText": "{\"rules\":[{\"rulePriority\":1,\"description\":\"Keep only the last 10 images\",\"selection\":{\"tagStatus\":\"any\",\"countType\":\"imageCountMoreThan\",\"countNumber\":10},\"action\":{\"type\":\"expire\"}}]}"},
+        "Tags": [{"Key": "sim2real", "Value": "ecracc"}]
+      }
+    }
+  },
+  "Outputs": {
+    "EcsClusterName": {"Value": {"Ref": "Cluster"}},
+    "EcrRepositoryName": {"Value": {"Ref": "Repository"}},
+    "WindowsTaskDefArn": {"Value": {"Ref": "WindowsTaskDef"}},
+    "WindowsTaskDefWithExecutionRoleArn": {"Value": {"Ref": "WindowsTaskDefWithExecutionRole"}},
+    "TaskRoleName": {"Value": {"Ref": "TaskRole"}}
+  }
+}

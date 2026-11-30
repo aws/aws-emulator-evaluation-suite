@@ -1,0 +1,449 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudwatch-events-rule-routes-put-event-to-sqs-target",
+  "scenario": "rule-routes-put-event-to-sqs-target",
+  "task": "Setup: CreateQueue answers 200 with a queue policy that lets the rule send to it. Graded task: PutRule on the default bus answers 200 with the rule ARN; PutTargets answers 200 with FailedEntryCount 0; PutEvents answers 200 with FailedEntryCount 0; GetQueueAttributes answers 200 with one message available; ReceiveMessage answers 200 with the routed event envelope (version, source, detail-type, account, region, resources, detail) as the message body. Teardown: RemoveTargets, DeleteRule and DeleteQueue answer 200.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "events",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.cloudwatchevents",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:e2e",
+    "concern:eventing",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "queue_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cwe-queue-",
+      "suffix_length": 8
+    },
+    {
+      "name": "rule_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cwe-rule-",
+      "suffix_length": 8
+    },
+    {
+      "name": "event_source",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real.probe.cwe.",
+      "suffix_length": 8
+    },
+    {
+      "name": "queue_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "event_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.Entries[0].EventId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{queue_name}}",
+          "Attributes": {
+            "Policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"events.amazonaws.com\"}, \"Action\": \"sqs:SendMessage\", \"Resource\": \"arn:aws:sqs:{{region}}:{{account}}:{{queue_name}}\", \"Condition\": {\"ArnEquals\": {\"aws:SourceArn\": \"arn:aws:events:{{region}}:{{account}}:rule/{{rule_name}}\"}}}]}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "events",
+      "operation": "PutRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.PutRule",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{rule_name}}",
+          "EventPattern": "{\"source\": [\"{{event_source}}\"], \"detail-type\": [\"OrderPlaced\"]}",
+          "State": "ENABLED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuleArn": "arn:aws:events:{{region}}:{{account}}:rule/{{rule_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "events",
+      "operation": "PutTargets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.PutTargets",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Rule": "{{rule_name}}",
+          "Targets": [
+            {
+              "Id": "orders-queue",
+              "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{queue_name}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FailedEntries": [],
+          "FailedEntryCount": 0
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "events",
+      "operation": "PutEvents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.PutEvents",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Entries": [
+            {
+              "Source": "{{event_source}}",
+              "DetailType": "OrderPlaced",
+              "Detail": "{\"orderId\": \"o-1001\", \"quantity\": 3}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Entries": [
+            {
+              "EventId": "<shaped-not-asserted>"
+            }
+          ],
+          "FailedEntryCount": 0
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Entries[0].EventId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 60
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "GetQueueAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.GetQueueAttributes",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "AttributeNames": [
+            "ApproximateNumberOfMessages"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Attributes": {
+            "ApproximateNumberOfMessages": "1"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Attributes.ApproximateNumberOfMessages",
+        "until": [
+          "1"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "MaxNumberOfMessages": 1,
+          "WaitTimeSeconds": 10
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Body": "{\"version\":\"0\",\"id\":\"93560a21-3eef-0e82-4207-15da3bf1f3a2\",\"detail-type\":\"OrderPlaced\",\"source\":\"{{event_source}}\",\"account\":\"{{account}}\",\"time\":\"2026-11-05T21:10:21Z\",\"region\":\"{{region}}\",\"resources\":[],\"detail\":{\"orderId\":\"o-1001\",\"quantity\":3}}",
+              "MD5OfBody": "<shaped-not-asserted>",
+              "MessageId": "<shaped-not-asserted>",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Messages[0].Body",
+            "policy": "shape:regex:^\\{\"version\":\"0\",\"id\":\"{{event_id}}\",\"detail-type\":\"OrderPlaced\",\"source\":\"{{event_source}}\",\"account\":\"{{account}}\",\"time\":\"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z\",\"region\":\"{{region}}\",\"resources\":\\[\\],\"detail\":\\{\"orderId\":\"o-1001\",\"quantity\":3\\}\\}$"
+          },
+          {
+            "path": "$.Messages[0].MD5OfBody",
+            "policy": "shape:regex:^[0-9a-f]{32}$"
+          },
+          {
+            "path": "$.Messages[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "events",
+      "operation": "RemoveTargets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.RemoveTargets",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Rule": "{{rule_name}}",
+          "Ids": [
+            "orders-queue"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "events",
+      "operation": "DeleteRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.DeleteRule",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{rule_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

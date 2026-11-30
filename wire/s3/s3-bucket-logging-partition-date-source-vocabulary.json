@@ -1,0 +1,423 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-bucket-logging-partition-date-source-vocabulary",
+  "scenario": "bucket-logging-partition-date-source-enum",
+  "task": "Server access logging with a partitioned key format accepts only EventTime or DeliveryTime as its date source: another value is refused both on a bucket without logging and over a stored configuration, which keeps its DeliveryTime partitioning.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "logged",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-logsrc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "sink",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-logdst-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{sink}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{sink}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{sink}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{sink}}?policy",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"ServerAccessLogDelivery\", \"Effect\": \"Allow\", \"Principal\": {\"Service\": \"logging.s3.amazonaws.com\"}, \"Action\": \"s3:PutObject\", \"Resource\": \"arn:aws:s3:::{{sink}}/access/*\", \"Condition\": {\"ArnLike\": {\"aws:SourceArn\": \"arn:aws:s3:::{{logged}}\"}, \"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{logged}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{logged}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{logged}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": "<BucketLoggingStatus xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LoggingEnabled><TargetBucket>{{sink}}</TargetBucket><TargetPrefix>access/</TargetPrefix><TargetObjectKeyFormat><PartitionedPrefix><PartitionDateSource>ArrivalTime</PartitionDateSource></PartitionedPrefix></TargetObjectKeyFormat></LoggingEnabled></BucketLoggingStatus>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "MalformedXML",
+            "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+            "RequestId": "A0007NGV9MX43FCW",
+            "HostId": "+00/00yjPPAqaXKRNUKxBrNe5IgJV5BrU8gEmZ2U6yWsNfYcX+5BgukDlXkb8cavlI2jZzLSiIPZBh/0atiJsGBAAYOK99Ip"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BucketLoggingStatus": ""
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": "<BucketLoggingStatus xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LoggingEnabled><TargetBucket>{{sink}}</TargetBucket><TargetPrefix>access/</TargetPrefix><TargetObjectKeyFormat><PartitionedPrefix><PartitionDateSource>DeliveryTime</PartitionDateSource></PartitionedPrefix></TargetObjectKeyFormat></LoggingEnabled></BucketLoggingStatus>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BucketLoggingStatus": {
+            "LoggingEnabled": {
+              "TargetBucket": "{{sink}}",
+              "TargetPrefix": "access/",
+              "TargetObjectKeyFormat": {
+                "PartitionedPrefix": {
+                  "PartitionDateSource": "DeliveryTime"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": "<BucketLoggingStatus xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LoggingEnabled><TargetBucket>{{sink}}</TargetBucket><TargetPrefix>access/</TargetPrefix><TargetObjectKeyFormat><PartitionedPrefix><PartitionDateSource>RequestTime</PartitionDateSource></PartitionedPrefix></TargetObjectKeyFormat></LoggingEnabled></BucketLoggingStatus>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "MalformedXML",
+            "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+            "RequestId": "A00AP3TLGF8OAC9J",
+            "HostId": "aa0av/f/2TitUN5q2+Q15eeTV9o0WVmEB3STFrQEFg77P9kXSdJlnKTA2HpnG9D3Ba4UpJzwq1xrDr+UDg+xuMFRtPJUZPG5"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BucketLoggingStatus": {
+            "LoggingEnabled": {
+              "TargetBucket": "{{sink}}",
+              "TargetPrefix": "access/",
+              "TargetObjectKeyFormat": {
+                "PartitionedPrefix": {
+                  "PartitionDateSource": "DeliveryTime"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "PutBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{logged}}?logging",
+        "headers": {},
+        "body": "<BucketLoggingStatus xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"/>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{logged}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{sink}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

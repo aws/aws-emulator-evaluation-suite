@@ -1,0 +1,225 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Carved Ec2Instance stack: a public-subnet host with two security groups and an SSM role.",
+  "Metadata": {
+    "sim2real": {
+      "carve": [
+        "ec2.Vpc(maxAzs 2, natGateways 0, one PUBLIC subnetConfiguration) -> one VPC, ONE public subnet, an internet gateway, a route table with a 0.0.0.0/0 route and an explicit association. natGateways was already 0 upstream, so nothing billable is dropped; the second AZ is dropped because the instance the task traces lives in one subnet.",
+        "Custom::VpcRestrictDefaultSG (implied by the cdk.json @aws-cdk/aws-ec2:restrictDefaultSecurityGroup feature flag) -> nothing. It is a Lambda-backed custom resource invisible in the TypeScript, and no converted claim depends on the default group having been stripped: the two EXPLICIT groups are the subject.",
+        "s3.Bucket autoDeleteObjects:true -> Custom::S3AutoDeleteObjectsCustomResourceProvider -> the lifecycle check's CLEANUP phase, a paginated delete_objects loop. LOAD-BEARING: the bucket below carries the default Delete policy, and the deploy phase seeds the sample/ prefix the upstream UserData copies from, so destroy DELETE_FAILEDs unless cleanup empties it.",
+        "ec2.CloudFormationInit config set (4 InitFiles + 2 InitCommands) and the UserData dnf/docker block -> dropped. cfn-init needs the cfn-signal helper and a 10-minute InitOptions timeout, and no converted claim depends on any file it writes; the authorized_keys InitFile in particular installs a PLACEHOLDER public key ('ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDplaceholder'), so SSH could not have worked even with an open group. Recorded as a departure.",
+        "CloudWatchAgentServerPolicy -> dropped. AmazonSSMManagedInstanceCore is the policy the ground truth's verdict names; the agent policy carries no claim.",
+        "CfnOutput exportName -> plain Outputs. A cross-stack Export name is account-global and would collide between two concurrent runs in the same account."
+      ],
+      "departures": [
+        "t3.micro rather than the upstream t3.small: no claim depends on the size, and the AZ is passed in as a parameter derived from describe_instance_type_offerings so the type is known to be offered there.",
+        "The instance-profile and security-group names are left to CloudFormation, which derives them from the stack name - itself a ctx.unique_name('sim2real-...') - so every physical name still carries the cleanup's prefix.",
+        "SshCommand is exported here exactly as upstream exports it, because the task is ABOUT that export being misleading."
+      ]
+    }
+  },
+  "Parameters": {
+    "AssetsBucketName": {
+      "Type": "String",
+      "Description": "Globally unique assets bucket name, from ctx.unique_name."
+    },
+    "InstanceAz": {
+      "Type": "String",
+      "Description": "An availability zone that both is 'available' and offers t3.micro, derived by the check from describe_instance_type_offerings intersected with describe_availability_zones."
+    },
+    "InstanceAmi": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+      "Description": "Resolved from the public SSM parameter CDK's MachineImage.latestAmazonLinux2023() reads, so no AMI id is pinned."
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.0.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "Igw": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "IgwAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "InternetGatewayId": {"Ref": "Igw"}
+      }
+    },
+    "PublicSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "CidrBlock": "10.0.1.0/24",
+        "AvailabilityZone": {"Ref": "InstanceAz"},
+        "MapPublicIpOnLaunch": true,
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": ["IgwAttachment"],
+      "Properties": {
+        "RouteTableId": {"Ref": "PublicRouteTable"},
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {"Ref": "Igw"}
+      }
+    },
+    "SubnetRouteTableAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "RouteTableId": {"Ref": "PublicRouteTable"},
+        "SubnetId": {"Ref": "PublicSubnet"}
+      }
+    },
+    "SshSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Security Group for SSH",
+        "VpcId": {"Ref": "Vpc"},
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIp": "10.0.0.0/16",
+            "Description": "Allow SSH from VPC CIDR"
+          }
+        ],
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "InstanceSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Security group for EC2 instance",
+        "VpcId": {"Ref": "Vpc"},
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "AssetsBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": {"Ref": "AssetsBucketName"},
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        },
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "InstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "ec2.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"}
+        ],
+        "Policies": [
+          {
+            "PolicyName": "RetentionPolicy",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {"Effect": "Allow", "Action": ["logs:PutRetentionPolicy"], "Resource": "*"}
+              ]
+            }
+          },
+          {
+            "PolicyName": "AssetsAccess",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
+                  "Resource": [
+                    {"Fn::GetAtt": ["AssetsBucket", "Arn"]},
+                    {"Fn::Sub": "${AssetsBucket.Arn}/*"}
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    },
+    "InstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [{"Ref": "InstanceRole"}]
+      }
+    },
+    "Host": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {"Ref": "InstanceAmi"},
+        "InstanceType": "t3.micro",
+        "SubnetId": {"Ref": "PublicSubnet"},
+        "SecurityGroupIds": [
+          {"Ref": "InstanceSecurityGroup"},
+          {"Ref": "SshSecurityGroup"}
+        ],
+        "IamInstanceProfile": {"Ref": "InstanceProfile"},
+        "MetadataOptions": {"HttpTokens": "required"},
+        "Tags": [{"Key": "sim2real", "Value": "reference-architectures"}]
+      }
+    }
+  },
+  "Outputs": {
+    "InstanceId": {"Value": {"Ref": "Host"}, "Description": "EC2 instance ID"},
+    "InstanceType": {"Value": "t3.micro", "Description": "EC2 instance type"},
+    "VpcId": {"Value": {"Ref": "Vpc"}, "Description": "VPC ID"},
+    "VpcCidr": {"Value": "10.0.0.0/16", "Description": "VPC CIDR block"},
+    "SubnetId": {"Value": {"Ref": "PublicSubnet"}, "Description": "Public subnet the host sits in"},
+    "RouteTableId": {"Value": {"Ref": "PublicRouteTable"}, "Description": "Route table associated with the public subnet"},
+    "IgwId": {"Value": {"Ref": "Igw"}, "Description": "Internet gateway the default route targets"},
+    "SecurityGroupId": {"Value": {"Ref": "InstanceSecurityGroup"}, "Description": "Security group ID"},
+    "SshSecurityGroupId": {"Value": {"Ref": "SshSecurityGroup"}, "Description": "Security group carrying the port-22 ingress rule"},
+    "RoleName": {"Value": {"Ref": "InstanceRole"}, "Description": "IAM role name for EC2 instance"},
+    "InstanceProfileName": {"Value": {"Ref": "InstanceProfile"}, "Description": "Instance profile attached to the host"},
+    "BucketName": {"Value": {"Ref": "AssetsBucket"}, "Description": "S3 bucket name for assets"},
+    "SsmSessionCommand": {
+      "Value": {"Fn::Sub": "aws ssm start-session --target ${Host}"},
+      "Description": "AWS CLI command to start SSM session"
+    },
+    "SshCommand": {
+      "Value": {"Fn::Sub": "ssh -i my-key.pem ec2-user@${Host.PublicDnsName}"},
+      "Description": "The export the task's customer trusted. Asserting that it is MISLEADING is the claim."
+    }
+  }
+}

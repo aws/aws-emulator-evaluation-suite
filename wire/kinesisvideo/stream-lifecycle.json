@@ -1,0 +1,435 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesisvideo-stream-lifecycle",
+  "scenario": "stream-lifecycle",
+  "task": "Create a Kinesis Video stream, read its describe envelope back including the service-applied KMS default and storage tier, then exercise the four distinct rejections the stream addressing surface has: a duplicate name, an unknown name, both identifiers at once, and a malformed stream ARN.",
+  "metadata": {
+    "source": "recorded",
+    "service": "kinesis-video",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesisvideo"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kvlife-",
+      "suffix_length": 8
+    },
+    {
+      "name": "gone_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kvgone-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.StreamARN"
+      },
+      "uses": [
+        {
+          "step": 2,
+          "phase": "task",
+          "path": "$.body.StreamInfo.StreamARN"
+        },
+        {
+          "step": 7,
+          "phase": "task",
+          "path": "$.body.StreamARN"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "DataRetentionInHours": 1,
+          "MediaType": "video/h264",
+          "DeviceName": "sim2real-probe-device",
+          "Tags": {
+            "sim2real": "kvlife"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamARN": "arn:aws:kinesisvideo:{{region}}:{{account}}:stream/{{stream_name}}/1791752913664"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamARN",
+            "policy": "shape:regex:^arn:aws:kinesisvideo:[a-z0-9-]+:[0-9]{12}:stream/[a-zA-Z0-9_.-]+/[0-9]{13}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "poll": {
+        "path": "$.StreamInfo.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "DELETING"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      },
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamInfo": {
+            "CreationTime": "<shaped-not-asserted>",
+            "DataRetentionInHours": 1,
+            "DeviceName": "sim2real-probe-device",
+            "IngestionConfiguration": null,
+            "KmsKeyId": "arn:aws:kms:{{region}}:{{account}}:alias/aws/kinesisvideo",
+            "MediaType": "video/h264",
+            "Status": "ACTIVE",
+            "StreamARN": "{{stream_arn}}",
+            "StreamName": "{{stream_name}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamInfo.Version",
+            "policy": "shape:regex:^[A-Za-z0-9]{20}$"
+          },
+          {
+            "path": "$.StreamInfo.CreationTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "The stream {{stream_name}} already exists."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceInUseException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{gone_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "The requested stream is not found or not active."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "StreamARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "One of StreamName or StreamARN must be provided, but not both."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidArgumentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "arn:aws:kinesisvideo:bogus"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'streamARN' failed to satisfy constraint: Member must satisfy regular expression pattern: arn:[a-z\\d-]+:kinesisvideo:[a-z0-9-]+:[0-9]+:[a-z]+/[a-zA-Z0-9_.-]+/[0-9]+"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kinesisvideo",
+      "operation": "DescribeStreamStorageConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStreamStorageConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamARN": "{{stream_arn}}",
+          "StreamName": "{{stream_name}}",
+          "StreamStorageConfiguration": {
+            "DefaultStorageTier": "HOT"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "kinesisvideo",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/deleteStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "plane:control"
+  ]
+}

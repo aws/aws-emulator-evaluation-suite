@@ -1,0 +1,507 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3c-account-id-host-prefix-is-authorized-before-the-request",
+  "scenario": "account-id-host-prefix-is-authorized-before-the-request",
+  "task": "s3-control does not live at a plain regional endpoint the way s3 does: every operation carries the account id as a host label, so the request goes to <account>.s3-control.<region>.amazonaws.com and the account is part of the ENDPOINT rather than of the resource. That asymmetry is observable: point the same signed request at another account's host label and it is refused 403 AccessDenied in an envelope that carries an extra AccountId element echoing the label, BEFORE the resource is looked up -- an absent access point under a foreign label answers AccessDenied, not the NoSuchAccessPoint the same name gets under our own label -- and a label that is not even a well-formed account id is authorized rather than rejected as malformed. It is endpoint-wide, not per-operation: the bucket-scoped listing behaves identically.",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3control",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3control"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3c-hp-bkt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "ap",
+      "kind": "input",
+      "pinned": "sim2real-probe-s3c-hp-a7f3c1"
+    },
+    {
+      "name": "absent",
+      "kind": "input",
+      "pinned": "sim2real-probe-s3c-hp-absent-a7f3c1"
+    },
+    {
+      "name": "foreign",
+      "kind": "input",
+      "pinned": "000000000000"
+    },
+    {
+      "name": "notanaccount",
+      "kind": "input",
+      "pinned": "notanaccountid"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3control",
+      "operation": "CreateAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<CreateAccessPointRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><Bucket>{{bkt}}</Bucket></CreateAccessPointRequest>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateAccessPointResult": {
+            "AccessPointArn": "arn:aws:s3:{{region}}:{{account}}:accesspoint/{{ap}}",
+            "Alias": "sim2real-probe-s3c-h-tucxtw8xrp476r1f1nbqcpzit8u5yusw2b-s3alias"
+          }
+        },
+        "headers": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateAccessPointResult.Alias",
+            "policy": "shape:regex:^[a-z0-9][a-z0-9-]{0,61}-s3alias$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetAccessPointResult": {
+            "Endpoints": {
+              "entry": [
+                {
+                  "key": "ipv4",
+                  "value": "s3-accesspoint.{{region}}.amazonaws.com"
+                },
+                {
+                  "key": "fips",
+                  "value": "s3-accesspoint-fips.{{region}}.amazonaws.com"
+                },
+                {
+                  "key": "fips_dualstack",
+                  "value": "s3-accesspoint-fips.dualstack.{{region}}.amazonaws.com"
+                },
+                {
+                  "key": "dualstack",
+                  "value": "s3-accesspoint.dualstack.{{region}}.amazonaws.com"
+                }
+              ]
+            },
+            "PublicAccessBlockConfiguration": {
+              "BlockPublicPolicy": "true",
+              "RestrictPublicBuckets": "true",
+              "BlockPublicAcls": "true",
+              "IgnorePublicAcls": "true"
+            },
+            "BucketAccountId": "{{account}}",
+            "CreationDate": "2026-09-22T08:59:00Z",
+            "NetworkOrigin": "Internet",
+            "Bucket": "{{bkt}}",
+            "AccessPointType": "Regular",
+            "AccessPointArn": "arn:aws:s3:{{region}}:{{account}}:accesspoint/{{ap}}",
+            "Name": "{{ap}}",
+            "Alias": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetAccessPointResult.Alias",
+            "policy": "shape:regex:^[a-z0-9][a-z0-9-]{0,61}-s3alias$"
+          },
+          {
+            "path": "$.GetAccessPointResult.CreationDate",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{foreign}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "AccessDenied",
+              "Message": "Access Denied",
+              "AccountId": "{{foreign}}"
+            },
+            "RequestId": "AAA0TUUHH0G58T68",
+            "HostId": "AA0aFssjCvkK+apbhCn1cmVaAbHzR9GsResiSRE/9w6cY1r3iisQrKaI3G/r8PPcx+4O6+upj1CVN/htZA1juN0XrH2ShoBx"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{absent}}",
+        "headers": {
+          "x-amz-account-id": "{{foreign}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "AccessDenied",
+              "Message": "Access Denied",
+              "AccountId": "{{foreign}}"
+            },
+            "RequestId": "AAA03TH134X5P6G7",
+            "HostId": "AAaAd7+2yM7XCnqSM2iMp0EHbL//yZFb3teWhsv06Sl0HIBo/h2lPJMeR0UQ/hjh3iBj3r/Nz9xNny/vd3QpXVTHLY14AuH/"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{absent}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "NoSuchAccessPoint",
+              "Message": "The specified accesspoint does not exist",
+              "AccessPointName": "{{absent}}"
+            },
+            "RequestId": "AAAA5E7UNYG67MMC",
+            "HostId": "Aa0au2S1pDTg6M30AyaatBIFqc5GQh3aKt0XJZW12s14r//STfR2sywn0ao0kZlrEPBC52g2MtoRAHTWYfbJTLiXA8l7cC9l"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{notanaccount}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "AccessDenied",
+              "Message": "Access Denied",
+              "AccountId": "{{notanaccount}}"
+            },
+            "RequestId": "AAA022U28E6TS8G8",
+            "HostId": "aAaAojURnj1awfbCMNPWaplgh2z/rcHTlP1JqEvorbwJ9u3srRNbtrf5rd3QfO4rDDdnV+pNxN2="
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "ListAccessPoints",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint?bucket={{bkt}}",
+        "headers": {
+          "x-amz-account-id": "{{foreign}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "AccessDenied",
+              "Message": "Access Denied",
+              "AccountId": "{{foreign}}"
+            },
+            "RequestId": "AAA0N5CDRC1L00S1",
+            "HostId": "A0aAJd3WJ1ZTtnE0vwwOtP5zxh03txSPMnkwkTPj/1rgtLtq4xs5SPBLYvAoNdqfOgNihd6OXUYXa36Xmr3hOHTe5CnO4Y8x"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "ListAccessPoints",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accesspoint?bucket={{bkt}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListAccessPointsResult": {
+            "AccessPointList": {
+              "AccessPoint": {
+                "Bucket": "{{bkt}}",
+                "AccessPointType": "Regular",
+                "AccessPointArn": "arn:aws:s3:{{region}}:{{account}}:accesspoint/{{ap}}",
+                "Name": "{{ap}}",
+                "Alias": "sim2real-probe-s3c-h-tucxtw8xrp476r1f1nbqcpzit8u5yusw2b-s3alias",
+                "BucketAccountId": "{{account}}",
+                "NetworkOrigin": "Internet"
+              }
+            }
+          }
+        },
+        "headers": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListAccessPointsResult.AccessPointList.AccessPoint.Alias",
+            "policy": "shape:regex:^[a-z0-9][a-z0-9-]{0,61}-s3alias$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3control",
+      "operation": "DeleteAccessPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/v20180820/accesspoint/{{ap}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "plane:control"
+  ]
+}

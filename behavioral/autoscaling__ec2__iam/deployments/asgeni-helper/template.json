@@ -1,0 +1,579 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A two-AZ public VPC, helper and customer subnets and groups, a secrets-only instance role and profile, a launch template, and a desired-0 Auto Scaling group whose Customer-SG / Customer-Subnet tags name resources that do not exist.",
+  "Parameters": {
+    "Prefix": {
+      "Type": "String"
+    },
+    "RoleName": {
+      "Type": "String"
+    },
+    "LaunchTemplateName": {
+      "Type": "String"
+    },
+    "AutoScalingGroupName": {
+      "Type": "String"
+    },
+    "CustomerSGTagValue": {
+      "Type": "String"
+    },
+    "CustomerSubnetTagValue": {
+      "Type": "String"
+    },
+    "ImageId": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    }
+  },
+  "Resources": {
+    "MainVPC": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.0.0.0/16",
+        "EnableDnsHostnames": true,
+        "EnableDnsSupport": true,
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          }
+        ]
+      }
+    },
+    "IGW": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          }
+        ]
+      }
+    },
+    "IGWAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "InternetGatewayId": {
+          "Ref": "IGW"
+        }
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          }
+        ]
+      }
+    },
+    "DefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "IGWAttachment",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "IGW"
+        }
+      }
+    },
+    "HelperPrimarySubnet1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "CidrBlock": "10.0.0.0/24",
+        "MapPublicIpOnLaunch": true,
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${Prefix}-helper-1"
+            }
+          }
+        ]
+      }
+    },
+    "HelperPrimarySubnet2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "CidrBlock": "10.0.1.0/24",
+        "MapPublicIpOnLaunch": true,
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${Prefix}-helper-2"
+            }
+          }
+        ]
+      }
+    },
+    "CustomerSubnet1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "CidrBlock": "10.0.2.0/24",
+        "MapPublicIpOnLaunch": true,
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${Prefix}-customer-1"
+            }
+          },
+          {
+            "Key": "Purpose",
+            "Value": "Customer-Secondary-ENI-Attachment"
+          }
+        ]
+      }
+    },
+    "CustomerSubnet2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "CidrBlock": "10.0.3.0/24",
+        "MapPublicIpOnLaunch": true,
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${Prefix}-customer-2"
+            }
+          }
+        ]
+      }
+    },
+    "HelperPrimarySubnet1Rt": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "HelperPrimarySubnet1"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      }
+    },
+    "HelperPrimarySubnet2Rt": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "HelperPrimarySubnet2"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      }
+    },
+    "CustomerSubnet1Rt": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "CustomerSubnet1"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      }
+    },
+    "CustomerSubnet2Rt": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "CustomerSubnet2"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      }
+    },
+    "HelperSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupName": {
+          "Fn::Sub": "${Prefix}-helper"
+        },
+        "GroupDescription": "Security group for Helper instances",
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "-1",
+            "CidrIp": "0.0.0.0/0",
+            "Description": "Allow all outbound traffic by default"
+          }
+        ]
+      }
+    },
+    "CustomerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupName": {
+          "Fn::Sub": "${Prefix}-customer"
+        },
+        "GroupDescription": "Security group for customer resources",
+        "VpcId": {
+          "Ref": "MainVPC"
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          },
+          {
+            "Key": "Purpose",
+            "Value": "Customer-Secondary-ENI-Security"
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "-1",
+            "CidrIp": "0.0.0.0/0",
+            "Description": "Allow all outbound traffic by default"
+          }
+        ]
+      }
+    },
+    "HelperInstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Ref": "RoleName"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            }
+          }
+        ]
+      }
+    },
+    "HelperInstanceRoleDefaultPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyName": "HelperInstanceRoleDefaultPolicy",
+        "Roles": [
+          {
+            "Ref": "HelperInstanceRole"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:GetSecretValue"
+              ],
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    },
+    "HelperLTProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "HelperInstanceRole"
+          }
+        ]
+      }
+    },
+    "HelperLT": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "DependsOn": "HelperInstanceRoleDefaultPolicy",
+      "Properties": {
+        "LaunchTemplateName": {
+          "Ref": "LaunchTemplateName"
+        },
+        "LaunchTemplateData": {
+          "ImageId": {
+            "Ref": "ImageId"
+          },
+          "InstanceType": "t3.micro",
+          "IamInstanceProfile": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "HelperLTProfile",
+                "Arn"
+              ]
+            }
+          },
+          "SecurityGroupIds": [
+            {
+              "Fn::GetAtt": [
+                "HelperSecurityGroup",
+                "GroupId"
+              ]
+            }
+          ],
+          "MetadataOptions": {
+            "HttpTokens": "required"
+          },
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/xvda",
+              "Ebs": {
+                "VolumeSize": 100,
+                "VolumeType": "gp3",
+                "DeleteOnTermination": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    "HelperASG": {
+      "Type": "AWS::AutoScaling::AutoScalingGroup",
+      "DependsOn": "DefaultRoute",
+      "Properties": {
+        "AutoScalingGroupName": {
+          "Ref": "AutoScalingGroupName"
+        },
+        "MinSize": "0",
+        "MaxSize": "1",
+        "DesiredCapacity": "0",
+        "VPCZoneIdentifier": [
+          {
+            "Ref": "HelperPrimarySubnet1"
+          }
+        ],
+        "LaunchTemplate": {
+          "LaunchTemplateId": {
+            "Ref": "HelperLT"
+          },
+          "Version": {
+            "Fn::GetAtt": [
+              "HelperLT",
+              "LatestVersionNumber"
+            ]
+          }
+        },
+        "Tags": [
+          {
+            "Key": "ClusterArn",
+            "Value": {
+              "Fn::Sub": "arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:cluster/app-cluster"
+            },
+            "PropagateAtLaunch": true
+          },
+          {
+            "Key": "InstanceGroupName",
+            "Value": "group1",
+            "PropagateAtLaunch": true
+          },
+          {
+            "Key": "AppVersion",
+            "Value": "2",
+            "PropagateAtLaunch": true
+          },
+          {
+            "Key": "Customer-SG",
+            "Value": {
+              "Ref": "CustomerSGTagValue"
+            },
+            "PropagateAtLaunch": true
+          },
+          {
+            "Key": "Customer-Subnet",
+            "Value": {
+              "Ref": "CustomerSubnetTagValue"
+            },
+            "PropagateAtLaunch": true
+          },
+          {
+            "Key": "sim2real",
+            "Value": {
+              "Ref": "Prefix"
+            },
+            "PropagateAtLaunch": true
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "VPCId": {
+      "Value": {
+        "Ref": "MainVPC"
+      }
+    },
+    "HelperSubnetId": {
+      "Value": {
+        "Ref": "HelperPrimarySubnet1"
+      }
+    },
+    "CustomerSubnetId": {
+      "Value": {
+        "Ref": "CustomerSubnet1"
+      }
+    },
+    "HelperSecurityGroupId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "HelperSecurityGroup",
+          "GroupId"
+        ]
+      }
+    },
+    "CustomerSecurityGroupId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "CustomerSecurityGroup",
+          "GroupId"
+        ]
+      }
+    },
+    "InstanceRoleName": {
+      "Value": {
+        "Ref": "HelperInstanceRole"
+      }
+    },
+    "InstanceProfileArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "HelperLTProfile",
+          "Arn"
+        ]
+      }
+    },
+    "LaunchTemplateId": {
+      "Value": {
+        "Ref": "HelperLT"
+      }
+    },
+    "AutoScalingGroupName": {
+      "Value": {
+        "Ref": "HelperASG"
+      }
+    },
+    "CustomerSGTagValue": {
+      "Value": {
+        "Ref": "CustomerSGTagValue"
+      }
+    },
+    "CustomerSubnetTagValue": {
+      "Value": {
+        "Ref": "CustomerSubnetTagValue"
+      }
+    }
+  }
+}

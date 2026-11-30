@@ -1,0 +1,827 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "connectparticipant-participant-session-lifecycle",
+  "scenario": "participant-session-lifecycle",
+  "task": "Setup: connect CreateInstance, polled DescribeInstance to ACTIVE, CreateContactFlow and StartChatContact mint a ParticipantToken. Graded task: CreateParticipantConnection rejects an empty connection-type list (ValidationException, a distinct message) and a fabricated ParticipantToken (AccessDeniedException, a distinct long-form message), then succeeds and mints a ConnectionToken; SendMessage and SendEvent each append an item the following GetTranscript reads back; DescribeView on an unknown ViewToken, StartAttachmentUpload on an instance with no attachments storage configured, and a SendMessage replayed after DisconnectParticipant all answer the same short-form AccessDeniedException; GetAuthenticationUrl rejects a SessionId it never issued with a distinct ValidationException message; DisconnectParticipant itself answers an empty body. Teardown: connect DeleteInstance, polled to ResourceNotFoundException.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "connectparticipant",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.connectparticipant"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "concern:negative-classes",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "instance_alias",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "flow_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-flow-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bogus_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-bogus-",
+      "suffix_length": 16
+    },
+    {
+      "name": "bogus_view_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-view-",
+      "suffix_length": 16
+    },
+    {
+      "name": "fake_session_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-partauth-",
+      "suffix_length": 18
+    },
+    {
+      "name": "attachment_client_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cp-atc-",
+      "suffix_length": 16
+    },
+    {
+      "name": "instance_id",
+      "kind": "minted",
+      "origin": {
+        "step": 1,
+        "phase": "setup",
+        "path": "$.Id"
+      }
+    },
+    {
+      "name": "contact_flow_id",
+      "kind": "minted",
+      "origin": {
+        "step": 3,
+        "phase": "setup",
+        "path": "$.ContactFlowId"
+      }
+    },
+    {
+      "name": "participant_token",
+      "kind": "minted",
+      "origin": {
+        "step": 4,
+        "phase": "setup",
+        "path": "$.ParticipantToken"
+      }
+    },
+    {
+      "name": "contact_id",
+      "kind": "minted",
+      "origin": {
+        "step": 4,
+        "phase": "setup",
+        "path": "$.ContactId"
+      }
+    },
+    {
+      "name": "connection_token",
+      "kind": "minted",
+      "origin": {
+        "step": 7,
+        "phase": "task",
+        "path": "$.ConnectionCredentials.ConnectionToken"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "CreateInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/instance",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "IdentityManagementType": "CONNECT_MANAGED",
+          "InstanceAlias": "{{instance_alias}}",
+          "InboundCallsEnabled": true,
+          "OutboundCallsEnabled": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Instance.InstanceStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "CreateContactFlow",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/contact-flows/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{flow_name}}",
+          "Type": "CONTACT_FLOW",
+          "Status": "PUBLISHED",
+          "Content": "{\"Version\":\"2019-10-30\",\"StartAction\":\"11111111-1111-1111-1111-111111111111\",\"Actions\":[{\"Identifier\":\"11111111-1111-1111-1111-111111111111\",\"Type\":\"MessageParticipant\",\"Transitions\":{\"NextAction\":\"33333333-3333-3333-3333-333333333333\",\"Errors\":[],\"Conditions\":[]},\"Parameters\":{\"Text\":\"Hello, how can I help you today?\"}},{\"Identifier\":\"33333333-3333-3333-3333-333333333333\",\"Type\":\"DisconnectParticipant\",\"Transitions\":{},\"Parameters\":{}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "StartChatContact",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/contact/chat",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "InstanceId": "{{instance_id}}",
+          "ContactFlowId": "{{contact_flow_id}}",
+          "ParticipantDetails": {
+            "DisplayName": "sim2real-wire-customer"
+          },
+          "ChatDurationInMinutes": 60
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "CreateParticipantConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/connection",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{participant_token}}"
+        },
+        "body": {
+          "Type": []
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Failed to create participant connection due to missing connection type"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "CreateParticipantConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/connection",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{bogus_token}}"
+        },
+        "body": {
+          "Type": [
+            "CONNECTION_CREDENTIALS"
+          ]
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "User is not authorized to access this resource with an explicit deny in an identity-based policy"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "CreateParticipantConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/connection",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{participant_token}}"
+        },
+        "body": {
+          "Type": [
+            "CONNECTION_CREDENTIALS"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Cobrowse": null,
+          "ConnectionCredentials": {
+            "ConnectionToken": "<shaped-not-asserted>",
+            "Expiry": "<shaped-not-asserted>"
+          },
+          "WebRTCConnection": null,
+          "Websocket": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ConnectionCredentials.ConnectionToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ConnectionCredentials.Expiry",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/message",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {
+          "ContentType": "text/plain",
+          "Content": "sim2real wire hello"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AbsoluteTime": "<shaped-not-asserted>",
+          "Id": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.AbsoluteTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.Id",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "SendEvent",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/event",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {
+          "ContentType": "application/vnd.amazonaws.connect.event.typing"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AbsoluteTime": "<shaped-not-asserted>",
+          "Id": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.AbsoluteTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.Id",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "GetTranscript",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/transcript",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {
+          "MaxResults": 50,
+          "SortOrder": "ASCENDING"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "InitialContactId": "{{contact_id}}",
+          "NextToken": "",
+          "Transcript": [
+            {
+              "AbsoluteTime": "<shaped-not-asserted>",
+              "MessageMetadata": {
+                "MessageId": "<shaped-not-asserted>",
+                "Receipts": []
+              },
+              "ContactId": "{{contact_id}}",
+              "Content": "sim2real wire hello",
+              "ContentType": "text/plain",
+              "DisplayName": "sim2real-wire-customer",
+              "Id": "<shaped-not-asserted>",
+              "ParticipantId": "<shaped-not-asserted>",
+              "ParticipantRole": "CUSTOMER",
+              "Type": "MESSAGE"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Transcript",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Transcript[0].AbsoluteTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.Transcript[0].MessageMetadata.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Transcript[0].Id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Transcript[0].ParticipantId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "DescribeView",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/participant/views/{{bogus_view_token}}",
+        "headers": {
+          "X-Amz-Bearer": "{{connection_token}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "Access denied"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "StartAttachmentUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/start-attachment-upload",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {
+          "ContentType": "text/plain",
+          "AttachmentSizeInBytes": 100,
+          "AttachmentName": "sim2real-wire-test.txt",
+          "ClientToken": "{{attachment_client_token}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "Access denied"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "GetAuthenticationUrl",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/authentication-url",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {
+          "SessionId": "{{fake_session_id}}",
+          "RedirectUri": "https://example.com/callback"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Specified request parameter(s) are invalid."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "DisconnectParticipant",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/disconnect",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "connectparticipant",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/participant/message",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Bearer": "{{connection_token}}"
+        },
+        "body": {
+          "ContentType": "text/plain",
+          "Content": "sim2real post-disconnect probe"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "Access denied"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DeleteInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 404
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "The bucket, the CategoryA/ queue and the CategoryB/ topic with the destination policies the source stack grants. The NotificationManager Lambda and both Custom:: resources are deliberately NOT here - they are a cr.Provider pair plus a bootstrap asset, and reproducing the reported break means driving the handler from the check. Every physical name is CloudFormation-generated off the stack name, which the check tokenises.",
+  "Resources": {
+    "EventNotificationBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        }
+      }
+    },
+    "S3EventQueue": {
+      "Type": "AWS::SQS::Queue",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {"MessageRetentionPeriod": 1209600}
+    },
+    "S3EventQueuePolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Properties": {
+        "Queues": [{"Ref": "S3EventQueue"}],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "s3.amazonaws.com"},
+              "Action": ["sqs:SendMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"],
+              "Resource": {"Fn::GetAtt": ["S3EventQueue", "Arn"]},
+              "Condition": {
+                "ArnLike": {"aws:SourceArn": {"Fn::GetAtt": ["EventNotificationBucket", "Arn"]}}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "S3EventTopic": {
+      "Type": "AWS::SNS::Topic",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {}
+    },
+    "S3EventTopicPolicy": {
+      "Type": "AWS::SNS::TopicPolicy",
+      "Properties": {
+        "Topics": [{"Ref": "S3EventTopic"}],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "s3.amazonaws.com"},
+              "Action": "sns:Publish",
+              "Resource": {"Ref": "S3EventTopic"},
+              "Condition": {
+                "ArnLike": {"aws:SourceArn": {"Fn::GetAtt": ["EventNotificationBucket", "Arn"]}}
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {"Value": {"Ref": "EventNotificationBucket"}},
+    "BucketArn": {"Value": {"Fn::GetAtt": ["EventNotificationBucket", "Arn"]}},
+    "QueueUrl": {"Value": {"Ref": "S3EventQueue"}},
+    "QueueArn": {"Value": {"Fn::GetAtt": ["S3EventQueue", "Arn"]}},
+    "TopicArn": {"Value": {"Ref": "S3EventTopic"}}
+  }
+}

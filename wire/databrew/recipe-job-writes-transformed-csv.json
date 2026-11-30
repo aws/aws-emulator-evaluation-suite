@@ -1,0 +1,815 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "databrew-recipe-job-writes-transformed-csv",
+  "scenario": "recipe-job-writes-transformed-csv",
+  "task": "A recipe job runs a published recipe (drop the rows whose region IS west, then upper-case the name column) over a CSV dataset in S3; DescribeJobRun settles on SUCCEEDED naming the recipe version and output location, and GetObject returns the single part file holding exactly the transformed rows.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "databrew",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.databrew"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-databrew-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-databrew-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "ds_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-databrew-ds-",
+      "suffix_length": 8
+    },
+    {
+      "name": "recipe_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-databrew-rc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "job_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-databrew-job-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "run_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 9,
+        "path": "$.RunId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/in/people.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "id,name,region\n1,ana,east\n2,ben,west\n3,cy,east\n4,dee,west\n5,eli,north\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "67iA+A==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"databrew.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "inline",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\", \"s3:ListBucket\", \"s3:GetBucketLocation\"], \"Resource\": [\"arn:aws:s3:::{{bucket}}\", \"arn:aws:s3:::{{bucket}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "databrew",
+      "operation": "CreateDataset",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/datasets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{ds_name}}",
+          "Format": "CSV",
+          "FormatOptions": {
+            "Csv": {
+              "Delimiter": ",",
+              "HeaderRow": true
+            }
+          },
+          "Input": {
+            "S3InputDefinition": {
+              "Bucket": "{{bucket}}",
+              "Key": "in/people.csv"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "databrew",
+      "operation": "CreateRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{recipe_name}}",
+          "Description": "drop west rows, upper-case names",
+          "Steps": [
+            {
+              "Action": {
+                "Operation": "REMOVE_VALUES",
+                "Parameters": {
+                  "sourceColumn": "region"
+                }
+              },
+              "ConditionExpressions": [
+                {
+                  "Condition": "IS",
+                  "Value": "[\"west\"]",
+                  "TargetColumn": "region"
+                }
+              ]
+            },
+            {
+              "Action": {
+                "Operation": "UPPER_CASE",
+                "Parameters": {
+                  "sourceColumn": "name"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "databrew",
+      "operation": "PublishRecipe",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipes/{{recipe_name}}/publishRecipe",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "v1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "databrew",
+      "operation": "CreateRecipeJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/recipeJobs",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{job_name}}",
+          "DatasetName": "{{ds_name}}",
+          "RoleArn": "{{role_name_arn}}",
+          "LogSubscription": "DISABLE",
+          "Timeout": 30,
+          "MaxRetries": 0,
+          "RecipeReference": {
+            "Name": "{{recipe_name}}",
+            "RecipeVersion": "1.0"
+          },
+          "Outputs": [
+            {
+              "Format": "CSV",
+              "Location": {
+                "Bucket": "{{bucket}}",
+                "Key": "out/"
+              },
+              "Overwrite": true,
+              "MaxOutputFiles": 1
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "StartJobRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/jobs/{{job_name}}/startJobRun",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RunId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RunId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "databrew",
+      "operation": "DescribeJobRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/jobs/{{job_name}}/jobRun/{{run_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Attempt": 0,
+          "CompletedOn": "<shaped-not-asserted>",
+          "DataCatalogOutputs": null,
+          "DatabaseOutputs": null,
+          "DatasetName": "{{ds_name}}",
+          "ErrorMessage": null,
+          "ExecutionTime": "<shaped-not-asserted>",
+          "JobName": "{{job_name}}",
+          "JobSample": null,
+          "LogGroupName": null,
+          "LogSubscription": "DISABLE",
+          "Outputs": [
+            {
+              "CompressionFormat": null,
+              "Format": "CSV",
+              "FormatOptions": {
+                "Csv": {
+                  "Delimiter": ","
+                }
+              },
+              "Location": {
+                "Bucket": "{{bucket}}",
+                "BucketOwner": "{{account}}",
+                "Key": "out/"
+              },
+              "MaxOutputFiles": 1,
+              "Overwrite": true,
+              "PartitionColumns": null
+            }
+          ],
+          "ProfileConfiguration": null,
+          "RecipeReference": {
+            "Name": "{{recipe_name}}",
+            "RecipeVersion": "1.0"
+          },
+          "RunId": "{{run_id}}",
+          "StartedBy": "<shaped-not-asserted>",
+          "StartedOn": "<shaped-not-asserted>",
+          "State": "SUCCEEDED",
+          "ValidationConfigurations": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CompletedOn",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ExecutionTime",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.StartedOn",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.StartedBy",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::[0-9]{12}:(user|assumed-role)/[\\w+=,.@/-]+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "TIMEOUT",
+          "STOPPED"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=out%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "out/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "out/{{job_name}}_part00000.csv",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "\"971104f4579b3f2b8287f9838a84f20c\"",
+              "ChecksumAlgorithm": "CRC64NVME",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "48",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/out/{{job_name}}_part00000.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "id,name,region\n1,ANA,east\n3,CY,east\n5,ELI,north\n",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc64nvme": "YGSAGf4mKZQ=",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "x-amz-meta-job_run_id": "<shaped-not-asserted>",
+          "x-amz-meta-job_name": "{{job_name}}",
+          "content-type": "binary/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-meta-job_run_id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "databrew",
+      "operation": "DeleteJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/jobs/{{job_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "databrew",
+      "operation": "DeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/recipes/{{recipe_name}}/recipeVersion/1.0",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "databrew",
+      "operation": "DeleteRecipeVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/recipes/{{recipe_name}}/recipeVersion/LATEST_WORKING",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "databrew",
+      "operation": "DeleteDataset",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/datasets/{{ds_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/out/{{job_name}}_part00000.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/in/people.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "inline"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

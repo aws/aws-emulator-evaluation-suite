@@ -1,0 +1,658 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-multipart-part-sizes-and-composite-etag",
+  "scenario": "multipart-part-sizes-and-composite-etag",
+  "task": "A two-part upload (one uploaded part, one copied part) reports each part's exact ETag, CRC32 and Size and the part-number markers in ListParts, whole and paged by max-parts and part-number-marker; the completed object's ETag is the MD5 of the part digests suffixed with the part count, with its full-object CRC64NVME, and HeadObject per part returns that part's exact length and the parts count.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-mpusize-",
+      "suffix_length": 8
+    },
+    {
+      "name": "upload_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.InitiateMultipartUploadResult.UploadId"
+      }
+    },
+    {
+      "name": "part1_etag",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$headers.etag"
+      }
+    },
+    {
+      "name": "part2_etag",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.CopyPartResult.ETag"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/tail-source.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "multipart tail part source bytes\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "yli7uQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CreateMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket_name}}/assembled.bin?uploads",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "InitiateMultipartUploadResult": {
+            "Bucket": "{{bucket_name}}",
+            "Key": "assembled.bin",
+            "UploadId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.InitiateMultipartUploadResult.UploadId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}&partNumber=1",
+        "headers": {},
+        "body": "simparityprobe-streaming-body-placeholder"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "etag": "\"8ab420d03f1bad39feb6b4794f695e88\"",
+          "x-amz-checksum-crc32": "8qRRjQ==",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPartCopy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}&partNumber=2",
+        "headers": {
+          "x-amz-copy-source": "{{bucket_name}}/tail-source.txt"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyPartResult": {
+            "LastModified": "<shaped-not-asserted>",
+            "ETag": "\"80966fc24967927c0c93f4d4c9cda40a\""
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CopyPartResult.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket_name}}",
+            "Key": "assembled.bin",
+            "UploadId": "{{upload_id}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "0",
+            "NextPartNumberMarker": "2",
+            "MaxParts": "1000",
+            "IsTruncated": "false",
+            "Part": [
+              {
+                "PartNumber": "1",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "{{part1_etag}}",
+                "Size": "5242881"
+              },
+              {
+                "PartNumber": "2",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "{{part2_etag}}",
+                "Size": "33"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Part[0].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListPartsResult.Part[1].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ListPartsResult.Initiator",
+          "$.ListPartsResult.Owner"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}&max-parts=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket_name}}",
+            "Key": "assembled.bin",
+            "UploadId": "{{upload_id}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "0",
+            "NextPartNumberMarker": "1",
+            "MaxParts": "1",
+            "IsTruncated": "true",
+            "Part": {
+              "PartNumber": "1",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "{{part1_etag}}",
+              "Size": "5242881"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Part.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ListPartsResult.Initiator",
+          "$.ListPartsResult.Owner"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}&part-number-marker=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket_name}}",
+            "Key": "assembled.bin",
+            "UploadId": "{{upload_id}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "1",
+            "NextPartNumberMarker": "2",
+            "MaxParts": "1000",
+            "IsTruncated": "false",
+            "Part": {
+              "PartNumber": "2",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "{{part2_etag}}",
+              "Size": "33"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Part.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ListPartsResult.Initiator",
+          "$.ListPartsResult.Owner"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CompleteMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Part><PartNumber>1</PartNumber><ETag>{{part1_etag}}</ETag></Part><Part><PartNumber>2</PartNumber><ETag>{{part2_etag}}</ETag></Part></CompleteMultipartUpload>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompleteMultipartUploadResult": {
+            "Location": "https://{{bucket_name}}.s3.{{region}}.amazonaws.com/assembled.bin",
+            "Bucket": "{{bucket_name}}",
+            "Key": "assembled.bin",
+            "ETag": "\"8fbe14f465d70da7798bd2c957e6ed32-2\"",
+            "ChecksumCRC64NVME": "tuRCfrhkHvk=",
+            "ChecksumType": "FULL_OBJECT"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CompleteMultipartUploadResult.Location",
+            "policy": "shape:regex:^https?://.+/assembled\\.bin$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket_name}}/assembled.bin",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "\"8fbe14f465d70da7798bd2c957e6ed32-2\"",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-length": "5242914",
+          "content-type": "binary/octet-stream"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket_name}}/assembled.bin?partNumber=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 206,
+        "body": {},
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "\"8fbe14f465d70da7798bd2c957e6ed32-2\"",
+          "x-amz-mp-parts-count": "2",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-range": "bytes 0-5242880/5242914",
+          "content-length": "5242881",
+          "content-type": "binary/octet-stream"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 206
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket_name}}/assembled.bin?partNumber=2",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 206,
+        "body": {},
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "\"8fbe14f465d70da7798bd2c957e6ed32-2\"",
+          "x-amz-mp-parts-count": "2",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-range": "bytes 5242881-5242913/5242914",
+          "content-length": "33",
+          "content-type": "binary/octet-stream"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 206
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "AbortMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204,
+      "skip_if_unminted": true
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/assembled.bin",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/tail-source.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

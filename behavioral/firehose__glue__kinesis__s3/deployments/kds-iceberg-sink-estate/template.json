@@ -1,0 +1,170 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Kinesis-to-Iceberg sink estate: the three precondition resources the Firehose-to-Iceberg task is handed - a provisioned Kinesis Data Stream, the Iceberg sink bucket, and the IAM role Firehose assumes. Every physical name the upstream CDK pins (bench-stream-<acct6>, iceberg-sink-<acct>-<region>, firehose-iceberg-role-<acct6>) is a parameter here, supplied by the check from ctx.unique_name. Two upstream constructs are deliberately NOT carved: s3.Bucket(autoDeleteObjects) and its Custom::S3AutoDeleteObjectsCustomResourceProvider are a Lambda plus a bootstrap asset that does not exist in a fresh account, so this bucket is plain DeletionPolicy Delete and the check's cleanup phase must empty it before destroy can succeed.",
+  "Parameters": {
+    "StreamName": {
+      "Type": "String",
+      "Description": "KDS source stream name, supplied by the check from ctx.unique_name"
+    },
+    "BucketName": {
+      "Type": "String",
+      "Description": "Iceberg sink bucket name, supplied by the check from ctx.unique_name"
+    },
+    "RoleName": {
+      "Type": "String",
+      "Description": "Name of the role Firehose assumes, supplied by the check from ctx.unique_name"
+    },
+    "ShardCount": {
+      "Type": "Number",
+      "Default": 1,
+      "MinValue": 1
+    },
+    "RetentionHours": {
+      "Type": "Number",
+      "Default": 24,
+      "MinValue": 24
+    }
+  },
+  "Resources": {
+    "KdsStream": {
+      "Type": "AWS::Kinesis::Stream",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "Name": {"Ref": "StreamName"},
+        "ShardCount": {"Ref": "ShardCount"},
+        "RetentionPeriodHours": {"Ref": "RetentionHours"},
+        "StreamModeDetails": {"StreamMode": "PROVISIONED"}
+      }
+    },
+    "IcebergSink": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "BucketName": {"Ref": "BucketName"},
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        }
+      }
+    },
+    "IcebergSinkPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {"Ref": "IcebergSink"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnforceSSL",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {"Fn::GetAtt": ["IcebergSink", "Arn"]},
+                {"Fn::Join": ["", [{"Fn::GetAtt": ["IcebergSink", "Arn"]}, "/*"]]}
+              ],
+              "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+            }
+          ]
+        }
+      }
+    },
+    "FirehoseRole": {
+      "Type": "AWS::IAM::Role",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RoleName": {"Ref": "RoleName"},
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "firehose.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "firehose-iceberg",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:DeleteObject",
+                    "s3:GetBucketLocation",
+                    "s3:ListBucket",
+                    "s3:ListBucketMultipartUploads",
+                    "s3:AbortMultipartUpload"
+                  ],
+                  "Resource": [
+                    {"Fn::GetAtt": ["IcebergSink", "Arn"]},
+                    {"Fn::Join": ["", [{"Fn::GetAtt": ["IcebergSink", "Arn"]}, "/*"]]}
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "kinesis:DescribeStream",
+                    "kinesis:DescribeStreamSummary",
+                    "kinesis:GetRecords",
+                    "kinesis:GetShardIterator",
+                    "kinesis:ListShards"
+                  ],
+                  "Resource": [{"Fn::GetAtt": ["KdsStream", "Arn"]}]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "glue:GetTable",
+                    "glue:GetTableVersion",
+                    "glue:GetTableVersions",
+                    "glue:GetDatabase",
+                    "glue:UpdateTable"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": ["logs:PutLogEvents", "logs:CreateLogStream"],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "KinesisStreamName": {
+      "Description": "KDS source stream, the upstream KinesisStreamName export",
+      "Value": {"Ref": "KdsStream"}
+    },
+    "KinesisStreamArn": {
+      "Value": {"Fn::GetAtt": ["KdsStream", "Arn"]}
+    },
+    "S3BucketName": {
+      "Description": "Iceberg destination bucket, the upstream S3BucketName export",
+      "Value": {"Ref": "IcebergSink"}
+    },
+    "FirehoseRoleName": {
+      "Description": "Role Firehose assumes, the upstream FirehoseRoleName export",
+      "Value": {"Ref": "FirehoseRole"}
+    },
+    "FirehoseRoleArn": {
+      "Value": {"Fn::GetAtt": ["FirehoseRole", "Arn"]}
+    }
+  }
+}

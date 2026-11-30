@@ -13,7 +13,7 @@ CHECK = "deploy-networkmonitor-probe-invalid-destination-rejected-and-rolled-bac
 GROUP = "deploy"
 SERVICES = ["cloudformation", "networkmonitor"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

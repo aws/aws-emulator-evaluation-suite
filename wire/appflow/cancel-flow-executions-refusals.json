@@ -1,0 +1,1443 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "appflow-cancel-flow-executions-refusals",
+  "scenario": "cancel-flow-executions-refusals",
+  "task": "CancelFlowExecutions on a live on-demand flow with no active runs succeeds with an empty answer; it accepts more than 100 execution ids and an id containing whitespace, reporting each unknown id as invalid with a not-found context; a flow name that breaks the name pattern is answered ResourceNotFoundException; a missing or empty flow name is refused with BadRequestException; and once the flow is deleted a cancel naming it is refused with ResourceNotFoundException.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "appflow",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.appflow"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "in_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-afcancel-in-",
+      "suffix_length": 8
+    },
+    {
+      "name": "out_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-afcancel-out-",
+      "suffix_length": 8
+    },
+    {
+      "name": "flow_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-afcancel-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{in_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{in_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{in_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{out_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{out_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{out_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{in_bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "FlowReadsCsvInput",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "appflow.amazonaws.com"
+              },
+              "Action": [
+                "s3:GetObject",
+                "s3:ListBucket"
+              ],
+              "Resource": [
+                "arn:aws:s3:::{{in_bucket}}",
+                "arn:aws:s3:::{{in_bucket}}/*"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": "{{account}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{out_bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "FlowWritesJsonOutput",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "appflow.amazonaws.com"
+              },
+              "Action": [
+                "s3:PutObject",
+                "s3:GetBucketAcl",
+                "s3:PutObjectAcl",
+                "s3:AbortMultipartUpload",
+                "s3:ListMultipartUploadParts",
+                "s3:ListBucketMultipartUploads"
+              ],
+              "Resource": [
+                "arn:aws:s3:::{{out_bucket}}",
+                "arn:aws:s3:::{{out_bucket}}/*"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": "{{account}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "appflow",
+      "operation": "CreateFlow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/create-flow",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}",
+          "description": "sim2real cancel refusals",
+          "triggerConfig": {
+            "triggerType": "OnDemand"
+          },
+          "sourceFlowConfig": {
+            "connectorType": "S3",
+            "sourceConnectorProperties": {
+              "S3": {
+                "bucketName": "{{in_bucket}}",
+                "bucketPrefix": "rows",
+                "s3InputFormatConfig": {
+                  "s3InputFileType": "CSV"
+                }
+              }
+            }
+          },
+          "destinationFlowConfigList": [
+            {
+              "connectorType": "S3",
+              "destinationConnectorProperties": {
+                "S3": {
+                  "bucketName": "{{out_bucket}}",
+                  "bucketPrefix": "landed",
+                  "s3OutputFormatConfig": {
+                    "fileType": "JSON"
+                  }
+                }
+              }
+            }
+          ],
+          "tasks": [
+            {
+              "sourceFields": [
+                "sku",
+                "qty"
+              ],
+              "connectorOperator": {
+                "S3": "PROJECTION"
+              },
+              "taskType": "Filter"
+            },
+            {
+              "sourceFields": [
+                "sku"
+              ],
+              "connectorOperator": {
+                "S3": "NO_OP"
+              },
+              "destinationField": "sku",
+              "taskType": "Map",
+              "taskProperties": {
+                "SOURCE_DATA_TYPE": "string",
+                "DESTINATION_DATA_TYPE": "string"
+              }
+            },
+            {
+              "sourceFields": [
+                "qty"
+              ],
+              "connectorOperator": {
+                "S3": "NO_OP"
+              },
+              "destinationField": "qty",
+              "taskType": "Map",
+              "taskProperties": {
+                "SOURCE_DATA_TYPE": "string",
+                "DESTINATION_DATA_TYPE": "string"
+              }
+            }
+          ],
+          "tags": {
+            "sim2real": "cancel-flow-executions-refusals"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "flowArn": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}",
+          "flowStatus": "Active"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}",
+          "executionIds": [
+            "sim2real-unknown-run-000",
+            "sim2real-unknown-run-001",
+            "sim2real-unknown-run-002",
+            "sim2real-unknown-run-003",
+            "sim2real-unknown-run-004",
+            "sim2real-unknown-run-005",
+            "sim2real-unknown-run-006",
+            "sim2real-unknown-run-007",
+            "sim2real-unknown-run-008",
+            "sim2real-unknown-run-009",
+            "sim2real-unknown-run-010",
+            "sim2real-unknown-run-011",
+            "sim2real-unknown-run-012",
+            "sim2real-unknown-run-013",
+            "sim2real-unknown-run-014",
+            "sim2real-unknown-run-015",
+            "sim2real-unknown-run-016",
+            "sim2real-unknown-run-017",
+            "sim2real-unknown-run-018",
+            "sim2real-unknown-run-019",
+            "sim2real-unknown-run-020",
+            "sim2real-unknown-run-021",
+            "sim2real-unknown-run-022",
+            "sim2real-unknown-run-023",
+            "sim2real-unknown-run-024",
+            "sim2real-unknown-run-025",
+            "sim2real-unknown-run-026",
+            "sim2real-unknown-run-027",
+            "sim2real-unknown-run-028",
+            "sim2real-unknown-run-029",
+            "sim2real-unknown-run-030",
+            "sim2real-unknown-run-031",
+            "sim2real-unknown-run-032",
+            "sim2real-unknown-run-033",
+            "sim2real-unknown-run-034",
+            "sim2real-unknown-run-035",
+            "sim2real-unknown-run-036",
+            "sim2real-unknown-run-037",
+            "sim2real-unknown-run-038",
+            "sim2real-unknown-run-039",
+            "sim2real-unknown-run-040",
+            "sim2real-unknown-run-041",
+            "sim2real-unknown-run-042",
+            "sim2real-unknown-run-043",
+            "sim2real-unknown-run-044",
+            "sim2real-unknown-run-045",
+            "sim2real-unknown-run-046",
+            "sim2real-unknown-run-047",
+            "sim2real-unknown-run-048",
+            "sim2real-unknown-run-049",
+            "sim2real-unknown-run-050",
+            "sim2real-unknown-run-051",
+            "sim2real-unknown-run-052",
+            "sim2real-unknown-run-053",
+            "sim2real-unknown-run-054",
+            "sim2real-unknown-run-055",
+            "sim2real-unknown-run-056",
+            "sim2real-unknown-run-057",
+            "sim2real-unknown-run-058",
+            "sim2real-unknown-run-059",
+            "sim2real-unknown-run-060",
+            "sim2real-unknown-run-061",
+            "sim2real-unknown-run-062",
+            "sim2real-unknown-run-063",
+            "sim2real-unknown-run-064",
+            "sim2real-unknown-run-065",
+            "sim2real-unknown-run-066",
+            "sim2real-unknown-run-067",
+            "sim2real-unknown-run-068",
+            "sim2real-unknown-run-069",
+            "sim2real-unknown-run-070",
+            "sim2real-unknown-run-071",
+            "sim2real-unknown-run-072",
+            "sim2real-unknown-run-073",
+            "sim2real-unknown-run-074",
+            "sim2real-unknown-run-075",
+            "sim2real-unknown-run-076",
+            "sim2real-unknown-run-077",
+            "sim2real-unknown-run-078",
+            "sim2real-unknown-run-079",
+            "sim2real-unknown-run-080",
+            "sim2real-unknown-run-081",
+            "sim2real-unknown-run-082",
+            "sim2real-unknown-run-083",
+            "sim2real-unknown-run-084",
+            "sim2real-unknown-run-085",
+            "sim2real-unknown-run-086",
+            "sim2real-unknown-run-087",
+            "sim2real-unknown-run-088",
+            "sim2real-unknown-run-089",
+            "sim2real-unknown-run-090",
+            "sim2real-unknown-run-091",
+            "sim2real-unknown-run-092",
+            "sim2real-unknown-run-093",
+            "sim2real-unknown-run-094",
+            "sim2real-unknown-run-095",
+            "sim2real-unknown-run-096",
+            "sim2real-unknown-run-097",
+            "sim2real-unknown-run-098",
+            "sim2real-unknown-run-099",
+            "sim2real-unknown-run-100"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "validExecutions": [],
+          "invalidExecutions": [
+            "sim2real-unknown-run-000",
+            "sim2real-unknown-run-001",
+            "sim2real-unknown-run-002",
+            "sim2real-unknown-run-003",
+            "sim2real-unknown-run-004",
+            "sim2real-unknown-run-005",
+            "sim2real-unknown-run-006",
+            "sim2real-unknown-run-007",
+            "sim2real-unknown-run-008",
+            "sim2real-unknown-run-009",
+            "sim2real-unknown-run-010",
+            "sim2real-unknown-run-011",
+            "sim2real-unknown-run-012",
+            "sim2real-unknown-run-013",
+            "sim2real-unknown-run-014",
+            "sim2real-unknown-run-015",
+            "sim2real-unknown-run-016",
+            "sim2real-unknown-run-017",
+            "sim2real-unknown-run-018",
+            "sim2real-unknown-run-019",
+            "sim2real-unknown-run-020",
+            "sim2real-unknown-run-021",
+            "sim2real-unknown-run-022",
+            "sim2real-unknown-run-023",
+            "sim2real-unknown-run-024",
+            "sim2real-unknown-run-025",
+            "sim2real-unknown-run-026",
+            "sim2real-unknown-run-027",
+            "sim2real-unknown-run-028",
+            "sim2real-unknown-run-029",
+            "sim2real-unknown-run-030",
+            "sim2real-unknown-run-031",
+            "sim2real-unknown-run-032",
+            "sim2real-unknown-run-033",
+            "sim2real-unknown-run-034",
+            "sim2real-unknown-run-035",
+            "sim2real-unknown-run-036",
+            "sim2real-unknown-run-037",
+            "sim2real-unknown-run-038",
+            "sim2real-unknown-run-039",
+            "sim2real-unknown-run-040",
+            "sim2real-unknown-run-041",
+            "sim2real-unknown-run-042",
+            "sim2real-unknown-run-043",
+            "sim2real-unknown-run-044",
+            "sim2real-unknown-run-045",
+            "sim2real-unknown-run-046",
+            "sim2real-unknown-run-047",
+            "sim2real-unknown-run-048",
+            "sim2real-unknown-run-049",
+            "sim2real-unknown-run-050",
+            "sim2real-unknown-run-051",
+            "sim2real-unknown-run-052",
+            "sim2real-unknown-run-053",
+            "sim2real-unknown-run-054",
+            "sim2real-unknown-run-055",
+            "sim2real-unknown-run-056",
+            "sim2real-unknown-run-057",
+            "sim2real-unknown-run-058",
+            "sim2real-unknown-run-059",
+            "sim2real-unknown-run-060",
+            "sim2real-unknown-run-061",
+            "sim2real-unknown-run-062",
+            "sim2real-unknown-run-063",
+            "sim2real-unknown-run-064",
+            "sim2real-unknown-run-065",
+            "sim2real-unknown-run-066",
+            "sim2real-unknown-run-067",
+            "sim2real-unknown-run-068",
+            "sim2real-unknown-run-069",
+            "sim2real-unknown-run-070",
+            "sim2real-unknown-run-071",
+            "sim2real-unknown-run-072",
+            "sim2real-unknown-run-073",
+            "sim2real-unknown-run-074",
+            "sim2real-unknown-run-075",
+            "sim2real-unknown-run-076",
+            "sim2real-unknown-run-077",
+            "sim2real-unknown-run-078",
+            "sim2real-unknown-run-079",
+            "sim2real-unknown-run-080",
+            "sim2real-unknown-run-081",
+            "sim2real-unknown-run-082",
+            "sim2real-unknown-run-083",
+            "sim2real-unknown-run-084",
+            "sim2real-unknown-run-085",
+            "sim2real-unknown-run-086",
+            "sim2real-unknown-run-087",
+            "sim2real-unknown-run-088",
+            "sim2real-unknown-run-089",
+            "sim2real-unknown-run-090",
+            "sim2real-unknown-run-091",
+            "sim2real-unknown-run-092",
+            "sim2real-unknown-run-093",
+            "sim2real-unknown-run-094",
+            "sim2real-unknown-run-095",
+            "sim2real-unknown-run-096",
+            "sim2real-unknown-run-097",
+            "sim2real-unknown-run-098",
+            "sim2real-unknown-run-099",
+            "sim2real-unknown-run-100"
+          ],
+          "invalidExecutionsWithContext": [
+            {
+              "executionId": "sim2real-unknown-run-000",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-000",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-001",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-001",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-002",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-002",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-003",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-003",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-004",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-004",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-005",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-005",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-006",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-006",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-007",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-007",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-008",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-008",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-009",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-009",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-010",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-010",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-011",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-011",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-012",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-012",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-013",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-013",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-014",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-014",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-015",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-015",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-016",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-016",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-017",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-017",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-018",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-018",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-019",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-019",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-020",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-020",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-021",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-021",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-022",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-022",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-023",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-023",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-024",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-024",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-025",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-025",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-026",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-026",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-027",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-027",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-028",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-028",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-029",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-029",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-030",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-030",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-031",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-031",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-032",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-032",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-033",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-033",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-034",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-034",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-035",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-035",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-036",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-036",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-037",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-037",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-038",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-038",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-039",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-039",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-040",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-040",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-041",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-041",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-042",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-042",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-043",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-043",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-044",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-044",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-045",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-045",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-046",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-046",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-047",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-047",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-048",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-048",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-049",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-049",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-050",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-050",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-051",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-051",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-052",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-052",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-053",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-053",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-054",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-054",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-055",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-055",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-056",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-056",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-057",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-057",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-058",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-058",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-059",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-059",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-060",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-060",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-061",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-061",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-062",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-062",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-063",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-063",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-064",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-064",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-065",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-065",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-066",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-066",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-067",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-067",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-068",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-068",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-069",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-069",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-070",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-070",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-071",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-071",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-072",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-072",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-073",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-073",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-074",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-074",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-075",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-075",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-076",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-076",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-077",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-077",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-078",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-078",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-079",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-079",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-080",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-080",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-081",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-081",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-082",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-082",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-083",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-083",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-084",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-084",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-085",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-085",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-086",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-086",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-087",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-087",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-088",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-088",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-089",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-089",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-090",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-090",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-091",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-091",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-092",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-092",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-093",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-093",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-094",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-094",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-095",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-095",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-096",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-096",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-097",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-097",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-098",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-098",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-099",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-099",
+              "errorCode": "ResourceNotFound"
+            },
+            {
+              "executionId": "sim2real-unknown-run-100",
+              "message": "No record found for ExecutionId: sim2real-unknown-run-100",
+              "errorCode": "ResourceNotFound"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.invalidExecutions",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$.invalidExecutionsWithContext",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "-{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "No Flow Definition with flow name found: -{{flow_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "executionIds": []
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Missing flowName in request body"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": ""
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Missing flowName in request body"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}",
+          "executionIds": [
+            "run id with spaces"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "validExecutions": [],
+          "invalidExecutions": [
+            "run id with spaces"
+          ],
+          "invalidExecutionsWithContext": [
+            {
+              "executionId": "run id with spaces",
+              "message": "No record found for ExecutionId: run id with spaces",
+              "errorCode": "ResourceNotFound"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "DeleteFlow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/delete-flow",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}",
+          "forceDelete": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "appflow",
+      "operation": "CancelFlowExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cancel-flow-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "No Flow Definition with flow name found: {{flow_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "appflow",
+      "operation": "DeleteFlow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/delete-flow",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}",
+          "forceDelete": true
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{out_bucket}}",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{in_bucket}}",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

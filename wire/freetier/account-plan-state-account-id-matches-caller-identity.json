@@ -1,0 +1,182 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "freetier-account-plan-state-account-id-matches-caller-identity",
+  "scenario": "account-plan-state-account-id-matches-caller-identity",
+  "task": "GetAccountPlanState's accountId matches the caller's own account (STS), whether that surfaces in a successful response's accountId field or in the ResourceNotFoundException message for an account with no Free Tier plan record provisioned.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "freetier",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "{{caller_arn}}",
+              "UserId": "[REDACTED:aws-access-key]",
+              "Account": "{{account}}"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "{{caller_arn}}",
+              "UserId": "[REDACTED:aws-access-key]",
+              "Account": "{{account}}"
+            },
+            "ResponseMetadata": {
+              "RequestId": "0000abfe-e898-8190-fcf7-8decdf25c9f6"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.UserId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.GetCallerIdentityResponse.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "freetier",
+      "operation": "GetAccountPlanState",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSFreeTierService.GetAccountPlanState",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Missing data for account: {{account}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:unclassified",
+    "concern:representation",
+    "plane:control"
+  ]
+}

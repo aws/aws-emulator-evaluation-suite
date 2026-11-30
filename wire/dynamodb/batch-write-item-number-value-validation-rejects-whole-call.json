@@ -1,0 +1,869 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-batch-write-item-number-value-validation-rejects-whole-call",
+  "scenario": "batch-write-item-number-value-validation-rejects-whole-call",
+  "task": "BatchWriteItem validates every Number value in every PutRequest item before writing any of them: a non-numeric N, a 39-significant-digit N, an overflowing N and an underflowing N each refuse the entire call with ValidationException, leaving every sibling item in the same call unwritten. PutItem refuses the smallest-magnitude underflow the same way.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.dynamodb",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddb-numval-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 90,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchWriteItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchWriteItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": [
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "ok-sibling-nonnumeric"
+                    },
+                    "v": {
+                      "S": "fine"
+                    }
+                  }
+                }
+              },
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "bad-nonnumeric"
+                    },
+                    "n": {
+                      "N": "not-a-number"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "The parameter cannot be converted to a numeric value: not-a-number"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchGetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchGetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": {
+              "Keys": [
+                {
+                  "pk": {
+                    "S": "ok-sibling-nonnumeric"
+                  }
+                },
+                {
+                  "pk": {
+                    "S": "bad-nonnumeric"
+                  }
+                }
+              ],
+              "ConsistentRead": true
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": {
+            "{{table_name}}": []
+          },
+          "UnprocessedKeys": {}
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchWriteItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchWriteItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": [
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "ok-sibling-39digit"
+                    },
+                    "v": {
+                      "S": "fine"
+                    }
+                  }
+                }
+              },
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "bad-39digit"
+                    },
+                    "n": {
+                      "N": "999999999999999999999999999999999999999"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Attempting to store more than 38 significant digits in a Number"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchGetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchGetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": {
+              "Keys": [
+                {
+                  "pk": {
+                    "S": "ok-sibling-39digit"
+                  }
+                },
+                {
+                  "pk": {
+                    "S": "bad-39digit"
+                  }
+                }
+              ],
+              "ConsistentRead": true
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": {
+            "{{table_name}}": []
+          },
+          "UnprocessedKeys": {}
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchWriteItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchWriteItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": [
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "ok-sibling-overflow"
+                    },
+                    "v": {
+                      "S": "fine"
+                    }
+                  }
+                }
+              },
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "bad-overflow"
+                    },
+                    "n": {
+                      "N": "1E126"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Number overflow. Attempting to store a number with magnitude larger than supported range"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchGetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchGetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": {
+              "Keys": [
+                {
+                  "pk": {
+                    "S": "ok-sibling-overflow"
+                  }
+                },
+                {
+                  "pk": {
+                    "S": "bad-overflow"
+                  }
+                }
+              ],
+              "ConsistentRead": true
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": {
+            "{{table_name}}": []
+          },
+          "UnprocessedKeys": {}
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchWriteItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchWriteItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": [
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "ok-sibling-underflow"
+                    },
+                    "v": {
+                      "S": "fine"
+                    }
+                  }
+                }
+              },
+              {
+                "PutRequest": {
+                  "Item": {
+                    "pk": {
+                      "S": "bad-underflow"
+                    },
+                    "n": {
+                      "N": "1E-131"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Number underflow. Attempting to store a number with magnitude smaller than supported range"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "BatchGetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.BatchGetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "RequestItems": {
+            "{{table_name}}": {
+              "Keys": [
+                {
+                  "pk": {
+                    "S": "ok-sibling-underflow"
+                  }
+                },
+                {
+                  "pk": {
+                    "S": "bad-underflow"
+                  }
+                }
+              ],
+              "ConsistentRead": true
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": {
+            "{{table_name}}": []
+          },
+          "UnprocessedKeys": {}
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Item": {
+            "pk": {
+              "S": "bad-putitem-underflow"
+            },
+            "n": {
+              "N": "1E-131"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Number underflow. Attempting to store a number with magnitude smaller than supported range"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Key": {
+            "pk": {
+              "S": "bad-putitem-underflow"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Item": {
+            "pk": {
+              "S": "ctrl"
+            },
+            "n": {
+              "N": "42"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "Key": {
+            "pk": {
+              "S": "ctrl"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "pk": {
+              "S": "ctrl"
+            },
+            "n": {
+              "N": "42"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ]
+}

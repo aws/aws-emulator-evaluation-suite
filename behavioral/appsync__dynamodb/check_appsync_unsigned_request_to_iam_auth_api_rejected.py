@@ -200,7 +200,7 @@ def _sigv4_headers(ctx, url, body):
     """SigV4-sign a raw HTTPS POST for the ``appsync`` signing name.
 
     The credentials come from ``ctx.subprocess_env()`` -- the one PUBLIC seam that exposes the
-    LEASED keys -- never from the ambient chain, which is a management-account principal. If the
+    The runner's credentials -- never from the ambient chain, which is a management-account principal. If the
     signature were built from the wrong identity the CONTROL leg would fail, which is the correct
     failure mode: the check fails rather than silently asserting nothing.
     """

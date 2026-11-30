@@ -1,0 +1,197 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "marketplace-catalog-list-tags-for-resource-arn-validation-boundary",
+  "scenario": "list-tags-for-resource-arn-validation-boundary",
+  "task": "ListTagsForResource rejects a malformed ARN with ValidationException, distinct from the AccessDeniedException returned for a well-formed ARN that names a resource this account does not own.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "marketplace-catalog",
+    "capture_region": "us-east-1",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "missing_resource_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-behav-",
+      "suffix_length": 12
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-east-1",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "{{caller_arn}}",
+              "UserId": "[REDACTED:aws-access-key]",
+              "Account": "{{account}}"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "marketplace-catalog",
+      "operation": "ListTagsForResource",
+      "region": "us-east-1",
+      "input": {
+        "method": "POST",
+        "path": "/ListTagsForResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:aws-marketplace"
+        }
+      },
+      "output": {
+        "status": 422,
+        "body": {
+          "Message": "[Requested resource arn 'arn:aws:aws-marketplace' is invalid. It should match with ^arn:[\\w+=/,.@-]+:aws-marketplace:[\\w+=/,.@-]*:[0-9]+:[\\w+=,.@-]+(/[\\w+=,.@-]+)*$.]",
+          "ValidationExceptionFieldList": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 422
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "marketplace-catalog",
+      "operation": "ListTagsForResource",
+      "region": "us-east-1",
+      "input": {
+        "method": "POST",
+        "path": "/ListTagsForResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:aws-marketplace:{{region}}:111111111111:AWSMarketplace/ContainerProduct/{{missing_resource_id}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Message": "User: {{caller_arn}} is not authorized to perform: aws-marketplace:ListTagsForResource on resource: {{missing_resource_id}} because no resource-based policy allows the aws-marketplace:ListTagsForResource action"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 403
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

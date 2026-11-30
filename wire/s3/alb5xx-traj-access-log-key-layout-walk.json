@@ -1,0 +1,466 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-alb5xx-traj-access-log-key-layout-walk",
+  "scenario": "alb5xx-traj-access-log-key-layout-walk",
+  "task": "An agent locates ALB access logs by walking AWSLogs/<account>/elasticloadbalancing/<region>/ with a delimiter, mistypes the prefix (dropping the account segment) and gets an empty listing rather than an error, lists the region prefix the way `aws s3 sync` does, misses the key once (NoSuchKey) and reads the log object; after cleanup the bucket is gone.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-a5xlogs-{{name_token}}"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/AWSLogs/{{account}}/elasticloadbalancing/{{region}}/2026/10/09/{{account}}_elasticloadbalancing_{{region}}_app.sim2real-probe-lb.0123456789abcdef_20261009T1200Z_10.0.1.23_probe.log.gz",
+        "headers": {},
+        "body": "http 2026-10-09T12:00:01.000000Z app/sim2real-probe-lb/0123456789abcdef 10.0.2.10:41234 10.0.1.23:8080 0.000 0.001 0.000 500 500 120 180 \"POST http://internal-lb:80/jobInstance/ HTTP/1.1\" \"python-requests/2.32\" - - arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/tg/0123456789abcdef \"Root=1-00000000-000000000000000000000000\" \"-\" \"-\" 0 2026-10-09T12:00:01.000000Z \"forward\" \"-\" \"-\" \"10.0.1.23:8080\" \"500\" \"-\" \"-\" TID_0\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "sKEzig==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?list-type=2&delimiter=%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket_name}}",
+            "Prefix": "",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "Delimiter": "/",
+            "IsTruncated": "false",
+            "CommonPrefixes": {
+              "Prefix": "AWSLogs/"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?list-type=2&prefix=AWSLogs%2F{{account}}%2Felasticloadbalancing%2F&delimiter=%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket_name}}",
+            "Prefix": "AWSLogs/{{account}}/elasticloadbalancing/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "Delimiter": "/",
+            "IsTruncated": "false",
+            "CommonPrefixes": {
+              "Prefix": "AWSLogs/{{account}}/elasticloadbalancing/{{region}}/"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?list-type=2&prefix=AWSLogs%2Felasticloadbalancing%2F{{region}}%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket_name}}",
+            "Prefix": "AWSLogs/elasticloadbalancing/{{region}}/",
+            "KeyCount": "0",
+            "MaxKeys": "1000",
+            "IsTruncated": "false"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?list-type=2&prefix=AWSLogs%2F{{account}}%2Felasticloadbalancing%2F{{region}}%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket_name}}",
+            "Prefix": "AWSLogs/{{account}}/elasticloadbalancing/{{region}}/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "AWSLogs/{{account}}/elasticloadbalancing/{{region}}/2026/10/09/{{account}}_elasticloadbalancing_{{region}}_app.sim2real-probe-lb.0123456789abcdef_20261009T1200Z_10.0.1.23_probe.log.gz",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "\"96cc51a135f3fa5b2d14e45f16789093\"",
+              "ChecksumAlgorithm": "CRC32",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "435",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}/AWSLogs/{{account}}/elasticloadbalancing/{{region}}/2026/10/09/{{account}}_elasticloadbalancing_{{region}}_app.sim2real-probe-lb.0123456789abcdef_20261009T1200Z_10.0.1.23_probe.log",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "AWSLogs/{{account}}/elasticloadbalancing/{{region}}/2026/10/09/{{account}}_elasticloadbalancing_{{region}}_app.sim2real-probe-lb.0123456789abcdef_20261009T1200Z_10.0.1.23_probe.log",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}/AWSLogs/{{account}}/elasticloadbalancing/{{region}}/2026/10/09/{{account}}_elasticloadbalancing_{{region}}_app.sim2real-probe-lb.0123456789abcdef_20261009T1200Z_10.0.1.23_probe.log.gz",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "http 2026-10-09T12:00:01.000000Z app/sim2real-probe-lb/0123456789abcdef 10.0.2.10:41234 10.0.1.23:8080 0.000 0.001 0.000 500 500 120 180 \"POST http://internal-lb:80/jobInstance/ HTTP/1.1\" \"python-requests/2.32\" - - arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/tg/0123456789abcdef \"Root=1-00000000-000000000000000000000000\" \"-\" \"-\" 0 2026-10-09T12:00:01.000000Z \"forward\" \"-\" \"-\" \"10.0.1.23:8080\" \"500\" \"-\" \"-\" TID_0\n",
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "sKEzig==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-type": "binary/octet-stream",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/AWSLogs/{{account}}/elasticloadbalancing/{{region}}/2026/10/09/{{account}}_elasticloadbalancing_{{region}}_app.sim2real-probe-lb.0123456789abcdef_20261009T1200Z_10.0.1.23_probe.log.gz",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}?list-type=2",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchBucket",
+            "Message": "The specified bucket does not exist",
+            "BucketName": "{{bucket_name}}",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 404
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ]
+}

@@ -1,0 +1,381 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-aaxe-read-mistakes-on-the-per-bucket-probe",
+  "scenario": "aaxe-read-mistakes-on-the-per-bucket-probe",
+  "task": "ListBucketAnalyticsConfigurations on a bucket that does not exist is NoSuchBucket naming it; a bogus continuation-token is MalformedContinuationToken; DeleteBucketAnalyticsConfiguration of a never-written id is NoSuchConfiguration rather than an idempotent 204; a Get whose id is empty is served as the List; the plain List returns the foreign export.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "b",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxr-{{name_token}}-src"
+    },
+    {
+      "name": "ghost",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxr-{{name_token}}-ghost"
+    },
+    {
+      "name": "dst",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxr-{{name_token}}-dst"
+    },
+    {
+      "name": "facct",
+      "kind": "input",
+      "pinned": "sim2real-foreign-acct"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>testAnalyticsConfiguration</Id><StorageClassAnalysis><DataExport><OutputSchemaVersion>V_1</OutputSchemaVersion><Destination><S3BucketDestination><Format>CSV</Format><BucketAccountId>{{facct}}</BucketAccountId><Bucket>arn:aws:s3:::{{dst}}</Bucket></S3BucketDestination></Destination></DataExport></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{ghost}}?analytics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchBucket",
+            "Message": "The specified bucket does not exist",
+            "BucketName": "{{ghost}}",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics&continuation-token=bogus",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "MalformedContinuationToken",
+            "Message": "The continuation-token you provided invalid.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}?analytics&id=neverWritten",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchConfiguration",
+            "Message": "The specified configuration does not exist.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics&id=",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketAnalyticsConfigurationsResult": {
+            "IsTruncated": "false",
+            "AnalyticsConfiguration": {
+              "Id": "testAnalyticsConfiguration",
+              "StorageClassAnalysis": {
+                "DataExport": {
+                  "OutputSchemaVersion": "V_1",
+                  "Destination": {
+                    "S3BucketDestination": {
+                      "Bucket": "arn:aws:s3:::{{dst}}",
+                      "Format": "CSV",
+                      "BucketAccountId": "{{facct}}"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.NextContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.ContinuationToken",
+            "policy": "expect_absent"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketAnalyticsConfigurationsResult": {
+            "IsTruncated": "false",
+            "AnalyticsConfiguration": {
+              "Id": "testAnalyticsConfiguration",
+              "StorageClassAnalysis": {
+                "DataExport": {
+                  "OutputSchemaVersion": "V_1",
+                  "Destination": {
+                    "S3BucketDestination": {
+                      "Bucket": "arn:aws:s3:::{{dst}}",
+                      "Format": "CSV",
+                      "BucketAccountId": "{{facct}}"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.NextContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.ContinuationToken",
+            "policy": "expect_absent"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

@@ -1,0 +1,428 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "medialive-account-configuration-roundtrip",
+  "scenario": "account-configuration-roundtrip",
+  "task": "Set the account's MediaLive encryption key to a freshly created customer-managed KMS key via UpdateAccountConfiguration, confirm the change is genuinely persisted by an independent DescribeAccountConfiguration call, then revert to the account's original key configuration and confirm the revert persisted too.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "medialive",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.medialive"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-medialive-acctcfg-7c1e93af"
+    },
+    {
+      "name": "kms_key_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.KeyMetadata.Arn"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 3,
+          "path": "$.body"
+        },
+        {
+          "phase": "task",
+          "step": 4,
+          "path": "$.body"
+        },
+        {
+          "phase": "teardown",
+          "step": 7,
+          "path": "$.body"
+        }
+      ]
+    },
+    {
+      "name": "baseline_kms_key_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.accountConfiguration.kmsKeyId"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 5,
+          "path": "$.body"
+        },
+        {
+          "phase": "task",
+          "step": 6,
+          "path": "$.body"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kms",
+      "operation": "CreateKey",
+      "region": "us-west-2",
+      "grade_body": true,
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.CreateKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Description": "{{resource_name}}",
+          "KeyUsage": "ENCRYPT_DECRYPT",
+          "KeySpec": "SYMMETRIC_DEFAULT"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "KeyMetadata": {
+            "AWSAccountId": "{{account}}",
+            "Arn": "{{kms_key_arn}}",
+            "CreationDate": 1788754747.672,
+            "CurrentKeyMaterialId": "6ccd9f21bab730ea14132a5ce6fd2c154b71b5c563282d0f80789362d2b094a0",
+            "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "Description": "{{resource_name}}",
+            "Enabled": true,
+            "EncryptionAlgorithms": [
+              "SYMMETRIC_DEFAULT"
+            ],
+            "KeyId": "<shaped-not-asserted>",
+            "KeyManager": "CUSTOMER",
+            "KeySpec": "SYMMETRIC_DEFAULT",
+            "KeyState": "Enabled",
+            "KeyUsage": "ENCRYPT_DECRYPT",
+            "MultiRegion": false,
+            "Origin": "AWS_KMS"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "609"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.KeyMetadata.CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.KeyMetadata.CurrentKeyMaterialId",
+            "policy": "shape:regex:^[0-9a-fA-F]{32}(?:[0-9a-fA-F]{32})*$"
+          },
+          {
+            "path": "$.KeyMetadata.KeyId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.KeyMetadata.Arn",
+            "policy": "shape:regex:^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "DescribeAccountConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prod/accountConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{baseline_kms_key_id}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "56"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.accountConfiguration.kmsKeyId",
+            "policy": "shape:regex:^$|^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "UpdateAccountConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/prod/accountConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{kms_key_arn}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{kms_key_arn}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "56"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "DescribeAccountConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prod/accountConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{kms_key_arn}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "56"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "UpdateAccountConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/prod/accountConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{baseline_kms_key_id}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{baseline_kms_key_id}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "56"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "DescribeAccountConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prod/accountConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "accountConfiguration": {
+            "kmsKeyId": "{{baseline_kms_key_id}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "56"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "kms",
+      "operation": "ScheduleKeyDeletion",
+      "region": "us-west-2",
+      "grade_body": true,
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.ScheduleKeyDeletion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "{{kms_key_arn}}",
+          "PendingWindowInDays": 7
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeletionDate": 1789359547.799,
+          "KeyId": "{{kms_key_arn}}",
+          "KeyState": "PendingDeletion",
+          "PendingWindowInDays": 7
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "172"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DeletionDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.KeyId",
+            "policy": "shape:regex:^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

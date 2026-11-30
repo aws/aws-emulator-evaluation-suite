@@ -1,0 +1,576 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dsql-cluster-subresource-guards",
+  "scenario": "cluster-subresource-guards",
+  "task": "A live cluster with no streams lists none and answers not found for a stream id it never had; a tag key outside the documented character set and a KMS key alias that does not exist are refused and change nothing; an update that names no field leaves the cluster ACTIVE with its tags.",
+  "metadata": {
+    "source": "simparityprobe generate-service-checks",
+    "service": "dsql",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.dsql"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "tag_value",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dsql-",
+      "suffix_length": 8
+    },
+    {
+      "name": "cluster_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.identifier"
+      }
+    },
+    {
+      "name": "cluster_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.arn"
+      }
+    },
+    {
+      "name": "missing_stream",
+      "kind": "input",
+      "pinned": "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dsql",
+      "operation": "CreateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cluster",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "deletionProtectionEnabled": false,
+          "tags": {
+            "sim2real": "{{tag_value}}"
+          },
+          "clientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dsql",
+      "operation": "GetCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/cluster/{{cluster_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "ListStreams",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/stream/{{cluster_id}}?max-results=5",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "streams": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "GetStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/stream/{{cluster_id}}/{{missing_stream}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The resource with ARN {{cluster_arn}}/stream/{{missing_stream}} doesn't exist. Verify the ARN and try again.",
+          "resourceId": "{{missing_stream}}",
+          "resourceType": "stream"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/stream/{{cluster_id}}/{{missing_stream}}?client-token={{$generated_uuid}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The resource with ARN {{cluster_arn}}/stream/{{missing_stream}} doesn't exist. Verify the ARN and try again.",
+          "resourceId": "{{missing_stream}}",
+          "resourceType": "stream"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "TagResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tags/arn%3Aaws%3Adsql%3A{{region}}%3A{{account}}%3Acluster%2F{{cluster_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tags": {
+            "bad#key": "v"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Tags can only contain letters, numbers, spaces, and the following special characters: _ . : / = + - @"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tags/arn%3Aaws%3Adsql%3A{{region}}%3A{{account}}%3Acluster%2F{{cluster_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tags": {
+            "sim2real": "{{tag_value}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "UpdateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cluster/{{cluster_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "kmsEncryptionKey": "alias/{{tag_value}}",
+          "clientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "AWS KMS key alias/{{tag_value}} not found. Verify the key ID or ARN and ensure the key exists in your AWS account and Region."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "UpdateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/cluster/{{cluster_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "clientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "{{cluster_arn}}",
+          "creationTime": 1792524712.459,
+          "identifier": "{{cluster_id}}",
+          "status": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.status",
+            "policy": "shape:regex:^(UPDATING|ACTIVE)$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dsql",
+      "operation": "GetCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/cluster/{{cluster_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "{{cluster_arn}}",
+          "creationTime": 1792524712.459,
+          "deletionProtectionEnabled": false,
+          "encryptionDetails": {
+            "encryptionStatus": "ENABLED",
+            "encryptionType": "AWS_OWNED_KMS_KEY"
+          },
+          "endpoint": "{{cluster_id}}.dsql.{{region}}.on.aws",
+          "identifier": "{{cluster_id}}",
+          "status": "ACTIVE",
+          "tags": {
+            "sim2real": "{{tag_value}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "dsql",
+      "operation": "DeleteCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/cluster/{{cluster_id}}?client-token={{$generated_uuid}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "dsql",
+      "operation": "GetCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/cluster/{{cluster_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      },
+      "expect_status": 404
+    }
+  ]
+}

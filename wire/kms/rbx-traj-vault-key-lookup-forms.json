@@ -1,0 +1,354 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kms-rbx-traj-vault-key-lookup-forms",
+  "scenario": "rbx-traj-vault-key-lookup-forms",
+  "task": "For the vault's AWS-managed key: kms ListAliases refuses an alias name as KeyId, accepts the bare key id and names alias/aws/backup; DescribeKey by alias/aws/backup resolves to the same key ARN the vault reports, KeyManager AWS.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "kms",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "vault",
+      "kind": "input",
+      "pinned": "sim2real-probe-rbx-vault-eb3725dc"
+    },
+    {
+      "name": "key_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.EncryptionKeyArn"
+      }
+    },
+    {
+      "name": "key_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.KeyMetadata.KeyId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "backup",
+      "operation": "CreateBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/backup-vaults/{{vault}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "BackupVaultTags": {
+            "sim2real": "probe-rbx"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "backup",
+      "operation": "DescribeBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/backup-vaults/{{vault}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ApplianceArn": null,
+          "BackupVaultArn": "arn:aws:backup:{{region}}:{{account}}:backup-vault:{{vault}}",
+          "BackupVaultName": "{{vault}}",
+          "CreationDate": 1791546806.371,
+          "CreatorRequestId": null,
+          "EncryptionKeyArn": "arn:aws:kms:{{region}}:{{account}}:key/acf7dc02-ffc8-41b0-b837-53a9bcd126d0",
+          "EncryptionKeyType": null,
+          "LatestMpaApprovalTeamUpdate": null,
+          "LockDate": null,
+          "Locked": false,
+          "MaxRetentionDays": null,
+          "MinRetentionDays": null,
+          "MpaApprovalTeamArn": null,
+          "MpaSessionArn": null,
+          "NumberOfRecoveryPoints": 0,
+          "SourceBackupVaultArn": null,
+          "VaultState": null,
+          "VaultType": "BACKUP_VAULT"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.EncryptionKeyArn",
+            "policy": "shape:regex:^arn:aws:kms:{{region}}:{{account}}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kms",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.ListAliases",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "alias/aws/backup"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArnException",
+          "message": "Key Aliases are not supported for this operation."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kms",
+      "operation": "DescribeKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.DescribeKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "alias/aws/backup"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "KeyMetadata": {
+            "AWSAccountId": "{{account}}",
+            "Arn": "{{key_arn}}",
+            "CreationDate": 1789719141.053,
+            "CurrentKeyMaterialId": "f9745d5971101d1d39327a130299d57e76a7e3ec60ba8cbf6cb2e85d40f735f4",
+            "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "Description": "Default key that protects my Backup data when no other key is defined",
+            "Enabled": true,
+            "EncryptionAlgorithms": [
+              "SYMMETRIC_DEFAULT"
+            ],
+            "KeyId": "acf7dc02-ffc8-41b0-b837-53a9bcd126d0",
+            "KeyManager": "AWS",
+            "KeySpec": "SYMMETRIC_DEFAULT",
+            "KeyState": "Enabled",
+            "KeyUsage": "ENCRYPT_DECRYPT",
+            "MultiRegion": false,
+            "Origin": "AWS_KMS"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.KeyMetadata.CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.KeyMetadata.CurrentKeyMaterialId",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.KeyMetadata.KeyId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kms",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.ListAliases",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "{{key_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AliasCount": 1,
+          "Aliases": [
+            {
+              "AliasArn": "arn:aws:kms:{{region}}:{{account}}:alias/aws/backup",
+              "AliasName": "alias/aws/backup",
+              "CreationDate": 1789719141.149,
+              "LastUpdatedDate": 1789719141.149,
+              "TargetKeyId": "{{key_id}}"
+            }
+          ],
+          "Truncated": false
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Aliases[0].CreationDate",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.Aliases[0].LastUpdatedDate",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "backup",
+      "operation": "DeleteBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/backup-vaults/{{vault}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

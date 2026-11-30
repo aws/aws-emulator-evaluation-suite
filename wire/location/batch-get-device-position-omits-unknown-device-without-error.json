@@ -1,0 +1,337 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "location-batch-get-device-position-omits-unknown-device-without-error",
+  "scenario": "batch-get-device-position-omits-unknown-device-without-error",
+  "task": "A batch read of device positions naming a device the tracker never saw returns each known device at its stored position and leaves the unknown id out of both DevicePositions and Errors; a batch of only the unknown id answers both lists empty.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "location",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.location",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:data-plane",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "tracker_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-location-trk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "sample_time",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": -60,
+      "unit": "s",
+      "format": "iso8601"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "location",
+      "operation": "CreateTracker",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "TrackerName": "{{tracker_name}}",
+          "Tags": {
+            "sim2real": "batch-get-positions"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "location",
+      "operation": "BatchUpdateDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/positions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Updates": [
+            {
+              "DeviceId": "van-07",
+              "SampleTime": "{{sample_time}}",
+              "Position": [
+                -123.1,
+                49.2
+              ]
+            },
+            {
+              "DeviceId": "truck-12",
+              "SampleTime": "{{sample_time}}",
+              "Position": [
+                -122.6,
+                45.5
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "location",
+      "operation": "GetDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/devices/van-07/positions/latest"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DeviceId",
+        "until": [
+          "van-07"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "location",
+      "operation": "GetDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/devices/truck-12/positions/latest"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DeviceId",
+        "until": [
+          "truck-12"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "location",
+      "operation": "BatchGetDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/get-positions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DeviceIds": [
+            "van-07",
+            "never-reported",
+            "truck-12"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [],
+          "DevicePositions": [
+            {
+              "DeviceId": "van-07",
+              "SampleTime": "{{sample_time}}",
+              "ReceivedTime": "<shaped-not-asserted>",
+              "Position": [
+                -123.1,
+                49.2
+              ]
+            },
+            {
+              "DeviceId": "truck-12",
+              "SampleTime": "{{sample_time}}",
+              "ReceivedTime": "<shaped-not-asserted>",
+              "Position": [
+                -122.6,
+                45.5
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DevicePositions[0].ReceivedTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DevicePositions[1].ReceivedTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "location",
+      "operation": "BatchGetDevicePosition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tracking/v0/trackers/{{tracker_name}}/get-positions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DeviceIds": [
+            "never-reported"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Errors": [],
+          "DevicePositions": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "location",
+      "operation": "DeleteTracker",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tracking/v0/trackers/{{tracker_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

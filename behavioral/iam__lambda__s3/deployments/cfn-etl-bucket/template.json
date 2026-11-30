@@ -1,0 +1,61 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "ETL CSV bucket estate (EtlBucket). Two constructs are NOT carved. (1) s3deploy.BucketDeployment 'SeedCsvs' synthesises a Custom::CDKBucketDeployment backed by a Lambda plus a bootstrap asset that does not exist in a fresh account; its effect -- 3 CSV objects under raw/ -- is the `setup` phase, which is also what the source environment's reset step does. (2) autoDeleteObjects synthesises Custom::S3AutoDeleteObjectsCustomResourceProvider, likewise a Lambda + bootstrap asset; its effect is the `cleanup` phase's paginated delete_objects loop, so this bucket is left plain DeletionPolicy=Delete and phase 6 must empty it before phase 7 destroys it. The upstream pinned name etl-pipeline-${account}-${region} is parameterised: a copied physical name collides with another concurrent run and is invisible to a sim2real- prefix-based cleanup.",
+  "Parameters": {
+    "BucketName": {
+      "Type": "String",
+      "Description": "ctx.unique_name(); never the upstream pinned etl-pipeline-<account>-<region>."
+    },
+    "OutputPrefix": {
+      "Type": "String",
+      "Default": "converted/",
+      "Description": "The upstream SomeFolderName placeholder. It is DATA, not a constant: the task text and the verifier both read it from the stack, so the check must too -- a hardcoded 'converted/' in the check would still pass against an emulator that reported a different prefix. Not tokenised, because it is a key prefix inside an already-unique bucket and so cannot collide."
+    }
+  },
+  "Resources": {
+    "EtlBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "BucketName": { "Ref": "BucketName" },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            { "ServerSideEncryptionByDefault": { "SSEAlgorithm": "AES256" } }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        }
+      }
+    },
+    "EnforceSslPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": { "Ref": "EtlBucket" },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                { "Fn::GetAtt": ["EtlBucket", "Arn"] },
+                { "Fn::Join": ["", [{ "Fn::GetAtt": ["EtlBucket", "Arn"] }, "/*"]] }
+              ],
+              "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "ETLBucketName": { "Value": { "Ref": "EtlBucket" } },
+    "SomeFolderName": { "Value": { "Ref": "OutputPrefix" } }
+  }
+}

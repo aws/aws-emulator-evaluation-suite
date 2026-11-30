@@ -1,0 +1,789 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "backup-on-demand-dynamodb-backup-job-lands-recovery-point",
+  "scenario": "on-demand-dynamodb-backup-job-lands-recovery-point",
+  "task": "An on-demand StartBackupJob of a new DynamoDB table into a new backup vault reaches COMPLETED, DescribeBackupJob reports the table as its resource with the recovery point it started, and ListRecoveryPointsByBackupVault lists exactly that COMPLETED recovery point for the table.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "backup",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.backup"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "cap:c4",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data",
+    "depends:aws-managed-policy:AWSBackupServiceRolePolicyForBackup"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-backup-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "table",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-backup-tbl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "vault",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-backup-vault-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 7,
+          "path": "$.body"
+        }
+      ]
+    },
+    {
+      "name": "table_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.Table.TableArn"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 7,
+          "path": "$.body"
+        }
+      ]
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.BackupJobId"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 8,
+          "path": "$.path"
+        }
+      ]
+    },
+    {
+      "name": "rp_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.RecoveryPointArn"
+      },
+      "uses": [
+        {
+          "phase": "teardown",
+          "step": 10,
+          "path": "$.path"
+        },
+        {
+          "phase": "teardown",
+          "step": 11,
+          "path": "$.path"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"backup.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "AttachRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AttachRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyArn": "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}",
+          "BillingMode": "PAY_PER_REQUEST",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}",
+          "Item": {
+            "pk": {
+              "S": "item-1"
+            },
+            "body": {
+              "S": "sim2real backup payload"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "backup",
+      "operation": "CreateBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/backup-vaults/{{vault}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "backup",
+      "operation": "StartBackupJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/backup-jobs",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "BackupVaultName": "{{vault}}",
+          "ResourceArn": "{{table_arn}}",
+          "IamRoleArn": "{{role_arn}}",
+          "IdempotencyToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BackupJobId": "<shaped-not-asserted>",
+          "CreationDate": "<shaped-not-asserted>",
+          "IsParent": false,
+          "RecoveryPointArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.BackupJobId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.RecoveryPointArn",
+            "policy": "shape:regex:^arn:aws:backup:[a-z0-9-]+:[0-9]{12}:recovery-point:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "backup",
+      "operation": "DescribeBackupJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/backup-jobs/{{job_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccountId": "{{account}}",
+          "BackupJobId": "{{job_id}}",
+          "BackupOptions": null,
+          "BackupSizeInBytes": 0,
+          "BackupType": null,
+          "BackupVaultArn": "arn:aws:backup:{{region}}:{{account}}:backup-vault:{{vault}}",
+          "BackupVaultName": "{{vault}}",
+          "BytesTransferred": 0,
+          "ChildJobsInState": null,
+          "CompletionDate": "<shaped-not-asserted>",
+          "CreatedBy": null,
+          "CreationDate": "<shaped-not-asserted>",
+          "EncryptionKeyArn": null,
+          "ExpectedCompletionDate": null,
+          "IamRoleArn": "{{role_arn}}",
+          "InitiationDate": "<shaped-not-asserted>",
+          "IsEncrypted": false,
+          "IsParent": false,
+          "JobStatusCode": null,
+          "MessageCategory": "SUCCESS",
+          "NumberOfChildJobs": null,
+          "ParentJobId": null,
+          "PercentDone": "100.0",
+          "RecoveryPointArn": "{{rp_arn}}",
+          "RecoveryPointLifecycle": {
+            "DeleteAfterDays": null,
+            "DeleteAfterEvent": null,
+            "MoveToColdStorageAfterDays": null,
+            "OptInToArchiveForSupportedResources": null
+          },
+          "ResourceArn": "{{table_arn}}",
+          "ResourceName": "{{table}}",
+          "ResourceType": "DynamoDB",
+          "StartBy": "<shaped-not-asserted>",
+          "State": "COMPLETED",
+          "StatusMessage": null,
+          "VaultLockState": null,
+          "VaultType": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CompletionDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.InitiationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.StartBy",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "ABORTED",
+          "EXPIRED",
+          "PARTIAL"
+        ],
+        "max_attempts": 120,
+        "delay": 10
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "backup",
+      "operation": "ListRecoveryPointsByBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/backup-vaults/{{vault}}/recovery-points/",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "RecoveryPoints": [
+            {
+              "AggregatedScanResult": null,
+              "BackupSizeInBytes": 0,
+              "BackupType": null,
+              "BackupVaultArn": "arn:aws:backup:{{region}}:{{account}}:backup-vault:{{vault}}",
+              "BackupVaultName": "{{vault}}",
+              "CalculatedLifecycle": {
+                "DeleteAt": null,
+                "MoveToColdStorageAt": null
+              },
+              "CompletionDate": "<shaped-not-asserted>",
+              "CompositeMemberIdentifier": null,
+              "CreatedBy": null,
+              "CreationDate": "<shaped-not-asserted>",
+              "EncryptionKeyArn": "arn:aws:kms:{{region}}:{{account}}:key/0f070df6-ac6d-4153-b1da-43f5e673767a",
+              "EncryptionKeyType": null,
+              "IamRoleArn": "{{role_arn}}",
+              "IndexStatus": null,
+              "IndexStatusMessage": null,
+              "InitiationDate": "<shaped-not-asserted>",
+              "IsEncrypted": true,
+              "IsParent": false,
+              "LastRestoreTime": null,
+              "Lifecycle": {
+                "DeleteAfterDays": null,
+                "DeleteAfterEvent": null,
+                "MoveToColdStorageAfterDays": null,
+                "OptInToArchiveForSupportedResources": null
+              },
+              "ParentRecoveryPointArn": null,
+              "RecoveryPointArn": "{{rp_arn}}",
+              "ResourceArn": "{{table_arn}}",
+              "ResourceName": "{{table}}",
+              "ResourceType": "DynamoDB",
+              "SourceBackupVaultArn": null,
+              "Status": "COMPLETED",
+              "StatusMessage": null,
+              "VaultType": "BACKUP_VAULT"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RecoveryPoints[0].CompletionDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.RecoveryPoints[0].CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.RecoveryPoints[0].InitiationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.RecoveryPoints[0].EncryptionKeyArn",
+            "policy": "shape:regex:^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "backup",
+      "operation": "DeleteRecoveryPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/backup-vaults/{{vault}}/recovery-points/{{$urlencode:rp_arn}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "backup",
+      "operation": "DescribeRecoveryPoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/backup-vaults/{{vault}}/recovery-points/{{$urlencode:rp_arn}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "backup",
+      "operation": "DeleteBackupVault",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/backup-vaults/{{vault}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DetachRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DetachRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyArn": "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

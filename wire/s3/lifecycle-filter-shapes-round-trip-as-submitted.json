@@ -1,0 +1,260 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-lifecycle-filter-shapes-round-trip-as-submitted",
+  "scenario": "lifecycle-filter-shapes-round-trip-as-submitted",
+  "task": "A lifecycle rule submitted as Filter.And{Prefix,Tags} comes back as an And whose Tags are still a list of maps, each rule carries exactly the members it was submitted with, and S3 adds neither a legacy top-level Prefix nor an Expiration the caller omitted.",
+  "metadata": {
+    "source": "behavioral-conversion",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-lcfilter-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": "<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>reports-to-glacier</ID><Status>Enabled</Status><Filter><Prefix>reports/</Prefix></Filter><Transition><Days>90</Days><StorageClass>GLACIER</StorageClass></Transition></Rule><Rule><ID>tagged-archive-expiry</ID><Status>Enabled</Status><Filter><And><Prefix>archive/</Prefix><Tag><Key>ReportType</Key><Value>analysis</Value></Tag><Tag><Key>Retention</Key><Value>long</Value></Tag></And></Filter><Expiration><Days>365</Days></Expiration></Rule></LifecycleConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.VersionId"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "LifecycleConfiguration": {
+            "Rule": [
+              {
+                "ID": "reports-to-glacier",
+                "Filter": {
+                  "Prefix": "reports/"
+                },
+                "Status": "Enabled",
+                "Transition": {
+                  "Days": "90",
+                  "StorageClass": "GLACIER"
+                }
+              },
+              {
+                "ID": "tagged-archive-expiry",
+                "Filter": {
+                  "And": {
+                    "Prefix": "archive/",
+                    "Tag": [
+                      {
+                        "Key": "ReportType",
+                        "Value": "analysis"
+                      },
+                      {
+                        "Key": "Retention",
+                        "Value": "long"
+                      }
+                    ]
+                  }
+                },
+                "Status": "Enabled",
+                "Expiration": {
+                  "Days": "365"
+                }
+              }
+            ]
+          }
+        },
+        "headers": {
+          "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.LifecycleConfiguration.Rule[0]",
+            "policy": "shape:map-exact"
+          },
+          {
+            "path": "$.LifecycleConfiguration.Rule[1]",
+            "policy": "shape:map-exact"
+          },
+          {
+            "path": "$.LifecycleConfiguration.Rule[0].Filter",
+            "policy": "shape:map-exact"
+          },
+          {
+            "path": "$.LifecycleConfiguration.Rule[1].Filter",
+            "policy": "shape:map-exact"
+          },
+          {
+            "path": "$.LifecycleConfiguration.Rule[1].Filter.And",
+            "policy": "shape:map-exact"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 10,
+        "delay": 3.0
+      }
+    },
+    {
+      "index": 4,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketLifecycle",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?lifecycle",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

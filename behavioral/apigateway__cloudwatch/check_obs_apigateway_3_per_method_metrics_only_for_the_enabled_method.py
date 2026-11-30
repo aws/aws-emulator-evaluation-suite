@@ -44,7 +44,7 @@ def _retry_throttled(fn, *, budget_s=90.0):
     `budget_s`.
 
     The apigateway control plane rate-limits mutating calls per account (DeleteRestApi is the
-    tightest) and the pool is shared, so a sibling suite's burst can surface as a throttle
+    tightest) and the account is shared, so another run's burst can surface as a throttle
     unrelated to the claim — and a teardown that gives up early leaks the API."""
     from botocore.exceptions import ClientError
     deadline = time.monotonic() + budget_s

@@ -1,0 +1,672 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ec2-ibp-traj-launch-template-from-failed-ami-poll",
+  "scenario": "ibp-traj-launch-template-from-failed-ami-poll",
+  "task": "CreateLaunchTemplate refuses ImageId 'None' (what `--query ... --output text` prints when the AMI poll found nothing) with InvalidAMIID.Malformed and a message quoting it, but accepts the legacy 8-hex AMI id shape ('ami-xxxxxxxx') at face value — the format check that rejects 'None' lets a never-issued legacy-shaped id through, and CreateLaunchTemplate never checks AMI existence; with a real AMI it creates version 1, a re-run is InvalidLaunchTemplateName.AlreadyExistsException, CreateLaunchTemplateVersion is the recovery (version 2, not default), and DescribeLaunchTemplates reports latest 2 / default 1.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "ec2",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "lt",
+      "kind": "input",
+      "pinned": "sim2real-probe-ibp-lt-9977eda1"
+    },
+    {
+      "name": "lt2",
+      "kind": "input",
+      "pinned": "sim2real-probe-ibp-lt2-c4b1f907"
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "ami_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.Parameter.Value"
+      }
+    },
+    {
+      "name": "lt2_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.CreateLaunchTemplateResponse.launchTemplate.launchTemplateId"
+      }
+    },
+    {
+      "name": "lt_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.CreateLaunchTemplateResponse.launchTemplate.launchTemplateId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "ssm",
+      "operation": "GetParameter",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.GetParameter",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "/aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "CreateLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt}}",
+          "LaunchTemplateData.ImageId": "None",
+          "LaunchTemplateData.InstanceType": "t3.medium",
+          "VersionDescription": "Custom AL2 AMI with AWS CLI v2"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Response": {
+            "Errors": {
+              "Error": {
+                "Code": "InvalidAMIID.Malformed",
+                "Message": "The image ID 'None' is not valid. The expected format is ami-xxxxxxxx or ami-xxxxxxxxxxxxxxxxx."
+              }
+            },
+            "RequestID": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Response.RequestID",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "CreateLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt2}}",
+          "LaunchTemplateData.ImageId": "ami-12345678",
+          "LaunchTemplateData.InstanceType": "t3.medium",
+          "VersionDescription": "Custom AL2 AMI with AWS CLI v2"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateLaunchTemplateResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "launchTemplate": {
+              "createTime": "<shaped-not-asserted>",
+              "createdBy": "{{caller_arn}}",
+              "defaultVersionNumber": "1",
+              "latestVersionNumber": "1",
+              "launchTemplateId": "<shaped-not-asserted>",
+              "launchTemplateName": "{{lt2}}",
+              "operator": {
+                "managed": "false"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateLaunchTemplateResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateLaunchTemplateResponse.launchTemplate.createTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateLaunchTemplateResponse.launchTemplate.launchTemplateId",
+            "policy": "shape:regex:^lt-[0-9a-f]{17}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DeleteLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateId": "{{lt2_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DescribeLaunchTemplates",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeLaunchTemplates",
+          "Version": "2016-11-15",
+          "LaunchTemplateId.1": "{{lt2_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Response": {
+            "Errors": {
+              "Error": {
+                "Code": "InvalidLaunchTemplateId.NotFound",
+                "Message": "At least one of the launch templates specified in the request does not exist."
+              }
+            },
+            "RequestID": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Response.RequestID",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "CreateLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt}}",
+          "LaunchTemplateData.ImageId": "{{ami_id}}",
+          "LaunchTemplateData.InstanceType": "t3.medium",
+          "VersionDescription": "Custom AL2 AMI with AWS CLI v2"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateLaunchTemplateResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "launchTemplate": {
+              "createTime": "<shaped-not-asserted>",
+              "createdBy": "{{caller_arn}}",
+              "defaultVersionNumber": "1",
+              "latestVersionNumber": "1",
+              "launchTemplateId": "<shaped-not-asserted>",
+              "launchTemplateName": "{{lt}}",
+              "operator": {
+                "managed": "false"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateLaunchTemplateResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateLaunchTemplateResponse.launchTemplate.createTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateLaunchTemplateResponse.launchTemplate.launchTemplateId",
+            "policy": "shape:regex:^lt-[0-9a-f]{17}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "CreateLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt}}",
+          "LaunchTemplateData.ImageId": "{{ami_id}}",
+          "LaunchTemplateData.InstanceType": "t3.medium",
+          "VersionDescription": "Custom AL2 AMI with AWS CLI v2"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Response": {
+            "Errors": {
+              "Error": {
+                "Code": "InvalidLaunchTemplateName.AlreadyExistsException",
+                "Message": "Launch template name already in use."
+              }
+            },
+            "RequestID": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Response.RequestID",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "CreateLaunchTemplateVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateLaunchTemplateVersion",
+          "Version": "2016-11-15",
+          "LaunchTemplateName": "{{lt}}",
+          "LaunchTemplateData.ImageId": "{{ami_id}}",
+          "LaunchTemplateData.InstanceType": "t3.medium",
+          "SourceVersion": "1",
+          "VersionDescription": "re-run"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateLaunchTemplateVersionResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "launchTemplateVersion": {
+              "createTime": "<shaped-not-asserted>",
+              "createdBy": "{{caller_arn}}",
+              "defaultVersion": "false",
+              "launchTemplateData": {
+                "imageId": "{{ami_id}}",
+                "instanceType": "t3.medium"
+              },
+              "launchTemplateId": "{{lt_id}}",
+              "launchTemplateName": "{{lt}}",
+              "operator": {
+                "managed": "false"
+              },
+              "versionDescription": "re-run",
+              "versionNumber": "2"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateLaunchTemplateVersionResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateLaunchTemplateVersionResponse.launchTemplateVersion.createTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DescribeLaunchTemplates",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeLaunchTemplates",
+          "Version": "2016-11-15",
+          "LaunchTemplateName.1": "{{lt}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeLaunchTemplatesResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "launchTemplates": {
+              "item": {
+                "createTime": "<shaped-not-asserted>",
+                "createdBy": "{{caller_arn}}",
+                "defaultVersionNumber": "1",
+                "latestVersionNumber": "2",
+                "launchTemplateId": "{{lt_id}}",
+                "launchTemplateName": "{{lt}}",
+                "operator": {
+                  "managed": "false"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeLaunchTemplatesResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeLaunchTemplatesResponse.launchTemplates.item.createTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteLaunchTemplate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteLaunchTemplate",
+          "Version": "2016-11-15",
+          "LaunchTemplateId": "{{lt_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DescribeLaunchTemplates",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeLaunchTemplates",
+          "Version": "2016-11-15",
+          "LaunchTemplateName.1": "{{lt}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Response": {
+            "Errors": {
+              "Error": {
+                "Code": "InvalidLaunchTemplateName.NotFoundException",
+                "Message": "At least one of the launch templates specified in the request does not exist."
+              }
+            },
+            "RequestID": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Response.RequestID",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 400
+    }
+  ]
+}

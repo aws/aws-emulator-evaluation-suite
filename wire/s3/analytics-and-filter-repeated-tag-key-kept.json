@@ -1,0 +1,326 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-analytics-and-filter-repeated-tag-key-kept",
+  "scenario": "analytics-and-filter-repeated-tag-key-kept",
+  "task": "A storage class analysis configuration whose And filter names one tag key twice with two values is accepted. Reading it back returns both tag pairs under that key, and the bucket lists it beside a configuration with distinct keys.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-andup-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?analytics&id=media-usage",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>media-usage</Id><Filter><And><Prefix>media/</Prefix><Tag><Key>format</Key><Value>video</Value></Tag><Tag><Key>region</Key><Value>north</Value></Tag></And></Filter><StorageClassAnalysis></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?analytics&id=media-repeat",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>media-repeat</Id><Filter><And><Prefix>media/</Prefix><Tag><Key>format</Key><Value>video</Value></Tag><Tag><Key>format</Key><Value>audio</Value></Tag></And></Filter><StorageClassAnalysis></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?analytics&id=media-repeat",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AnalyticsConfiguration": {
+            "Id": "media-repeat",
+            "Filter": {
+              "And": {
+                "Prefix": "media/",
+                "Tag": [
+                  {
+                    "Value": "video",
+                    "Key": "format"
+                  },
+                  {
+                    "Value": "audio",
+                    "Key": "format"
+                  }
+                ]
+              }
+            },
+            "StorageClassAnalysis": ""
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.AnalyticsConfiguration.Filter.And.Tag",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?analytics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketAnalyticsConfigurationsResult": {
+            "IsTruncated": "false",
+            "AnalyticsConfiguration": [
+              {
+                "Id": "media-repeat",
+                "Filter": {
+                  "And": {
+                    "Prefix": "media/",
+                    "Tag": [
+                      {
+                        "Value": "video",
+                        "Key": "format"
+                      },
+                      {
+                        "Value": "audio",
+                        "Key": "format"
+                      }
+                    ]
+                  }
+                },
+                "StorageClassAnalysis": ""
+              },
+              {
+                "Id": "media-usage",
+                "Filter": {
+                  "And": {
+                    "Prefix": "media/",
+                    "Tag": [
+                      {
+                        "Value": "video",
+                        "Key": "format"
+                      },
+                      {
+                        "Value": "north",
+                        "Key": "region"
+                      }
+                    ]
+                  }
+                },
+                "StorageClassAnalysis": ""
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.AnalyticsConfiguration",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?analytics&id=media-usage",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?analytics&id=media-repeat",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

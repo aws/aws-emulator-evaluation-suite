@@ -1,0 +1,323 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-metrics-and-filter-repeated-tag-key-kept",
+  "scenario": "metrics-and-filter-repeated-tag-key-kept",
+  "task": "A request metrics configuration whose And filter names one tag key twice with two values is accepted. Reading it back returns both tag pairs under that key, and the bucket lists it beside a configuration with distinct keys.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-mtdup-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketMetricsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?metrics&id=invoices-hot",
+        "headers": {},
+        "body": "<MetricsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>invoices-hot</Id><Filter><And><Prefix>invoices/</Prefix><Tag><Key>quarter</Key><Value>q3</Value></Tag><Tag><Key>status</Key><Value>open</Value></Tag></And></Filter></MetricsConfiguration>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketMetricsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}?metrics&id=invoices-twice",
+        "headers": {},
+        "body": "<MetricsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>invoices-twice</Id><Filter><And><Prefix>invoices/</Prefix><Tag><Key>status</Key><Value>open</Value></Tag><Tag><Key>status</Key><Value>paid</Value></Tag></And></Filter></MetricsConfiguration>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketMetricsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?metrics&id=invoices-twice",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MetricsConfiguration": {
+            "Id": "invoices-twice",
+            "Filter": {
+              "And": {
+                "Prefix": "invoices/",
+                "Tag": [
+                  {
+                    "Key": "status",
+                    "Value": "open"
+                  },
+                  {
+                    "Key": "status",
+                    "Value": "paid"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MetricsConfiguration.Filter.And.Tag",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketMetricsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bkt}}?metrics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListMetricsConfigurationsResult": {
+            "MetricsConfiguration": [
+              {
+                "Id": "invoices-hot",
+                "Filter": {
+                  "And": {
+                    "Prefix": "invoices/",
+                    "Tag": [
+                      {
+                        "Key": "quarter",
+                        "Value": "q3"
+                      },
+                      {
+                        "Key": "status",
+                        "Value": "open"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "Id": "invoices-twice",
+                "Filter": {
+                  "And": {
+                    "Prefix": "invoices/",
+                    "Tag": [
+                      {
+                        "Key": "status",
+                        "Value": "open"
+                      },
+                      {
+                        "Key": "status",
+                        "Value": "paid"
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "IsTruncated": "false"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListMetricsConfigurationsResult.MetricsConfiguration",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketMetricsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?metrics&id=invoices-hot",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucketMetricsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}?metrics&id=invoices-twice",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

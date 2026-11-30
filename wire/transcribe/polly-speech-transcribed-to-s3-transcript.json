@@ -1,0 +1,765 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "transcribe-polly-speech-transcribed-to-s3-transcript",
+  "scenario": "polly-speech-transcribed-to-s3-transcript",
+  "task": "Setup: CreateBucket answers 200; StartSpeechSynthesisTask writes a spoken sentence as MP3 into the bucket; GetSpeechSynthesisTask reaches completed. Graded task: StartTranscriptionJob on the MP3 with an output bucket and key answers 200; GetTranscriptionJob reaches COMPLETED with the transcript URI under the output key; GetObject on the transcript key returns the transcript JSON holding the spoken sentence. Teardown: DeleteTranscriptionJob, DeleteObject on every object, DeleteBucket.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "transcribe",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.transcribe",
+    "smithy_model": "present"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transcribe-",
+      "suffix_length": 8
+    },
+    {
+      "name": "job_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transcribe-job-",
+      "suffix_length": 8
+    },
+    {
+      "name": "task_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.SynthesisTask.TaskId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:e2e",
+    "dp:api",
+    "plane:data"
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "polly",
+      "operation": "StartSpeechSynthesisTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/synthesisTasks",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Text": "The quick brown fox jumps over the lazy dog.",
+          "VoiceId": "Joanna",
+          "Engine": "standard",
+          "OutputFormat": "mp3",
+          "OutputS3BucketName": "{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RoutingDecisions": null,
+          "SelectedBackend": null,
+          "SynthesisTask": {
+            "CreationTime": "<shaped-not-asserted>",
+            "Engine": "standard",
+            "LanguageCode": null,
+            "LexiconNames": null,
+            "OutputFormat": "mp3",
+            "OutputUri": "https://s3.{{region}}.amazonaws.com/{{bucket}}/d64eac3f-3d29-4a5a-b8f5-5249a3cf02bb.mp3",
+            "RequestCharacters": 44,
+            "SampleRate": null,
+            "SdkFeatureToggles": [],
+            "SnsTopicArn": null,
+            "SpeechMarkTypes": null,
+            "TaskId": "<shaped-not-asserted>",
+            "TaskStatus": "scheduled",
+            "TaskStatusReason": null,
+            "TextType": "text",
+            "VoiceId": "Joanna"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.SynthesisTask.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.SynthesisTask.TaskId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SynthesisTask.OutputUri",
+            "policy": "shape:regex:^https://{{$domain}}/{{bucket}}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.mp3$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "polly",
+      "operation": "GetSpeechSynthesisTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v1/synthesisTasks/{{task_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "poll": {
+        "path": "$.SynthesisTask.TaskStatus",
+        "until": [
+          "completed"
+        ],
+        "fail_on": [
+          "failed"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SynthesisTask": {
+            "CreationTime": "<shaped-not-asserted>",
+            "Engine": "standard",
+            "LanguageCode": null,
+            "LexiconNames": null,
+            "OutputFormat": "mp3",
+            "OutputUri": "https://s3.{{region}}.amazonaws.com/{{bucket}}/{{task_id}}.mp3",
+            "RequestCharacters": 44,
+            "SampleRate": null,
+            "SdkFeatureToggles": null,
+            "SnsTopicArn": null,
+            "SpeechMarkTypes": null,
+            "TaskId": "{{task_id}}",
+            "TaskStatus": "completed",
+            "TaskStatusReason": null,
+            "TextType": "text",
+            "VoiceId": "Joanna"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.SynthesisTask.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "transcribe",
+      "operation": "StartTranscriptionJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.StartTranscriptionJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TranscriptionJobName": "{{job_name}}",
+          "LanguageCode": "en-US",
+          "MediaFormat": "mp3",
+          "Media": {
+            "MediaFileUri": "s3://{{bucket}}/{{task_id}}.mp3"
+          },
+          "OutputBucketName": "{{bucket}}",
+          "OutputKey": "transcripts/{{job_name}}.json"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TranscriptionJob": {
+            "CreationTime": "<shaped-not-asserted>",
+            "LanguageCode": "en-US",
+            "Media": {
+              "MediaFileUri": "s3://{{bucket}}/{{task_id}}.mp3"
+            },
+            "MediaFormat": "mp3",
+            "StartTime": "<shaped-not-asserted>",
+            "TranscriptionJobName": "{{job_name}}",
+            "TranscriptionJobStatus": "IN_PROGRESS"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.TranscriptionJob.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.TranscriptionJob.StartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "transcribe",
+      "operation": "GetTranscriptionJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.GetTranscriptionJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TranscriptionJobName": "{{job_name}}"
+        }
+      },
+      "poll": {
+        "path": "$.TranscriptionJob.TranscriptionJobStatus",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TranscriptionJob": {
+            "CompletionTime": "<shaped-not-asserted>",
+            "CreationTime": "<shaped-not-asserted>",
+            "LanguageCode": "en-US",
+            "Media": {
+              "MediaFileUri": "s3://{{bucket}}/{{task_id}}.mp3"
+            },
+            "MediaFormat": "mp3",
+            "MediaSampleRateHertz": 22050,
+            "Settings": {
+              "ChannelIdentification": false,
+              "ShowAlternatives": false
+            },
+            "StartTime": "<shaped-not-asserted>",
+            "Transcript": {
+              "TranscriptFileUri": "https://s3.{{region}}.amazonaws.com/{{bucket}}/transcripts/{{job_name}}.json"
+            },
+            "TranscriptionJobName": "{{job_name}}",
+            "TranscriptionJobStatus": "COMPLETED"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.TranscriptionJob.CompletionTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.TranscriptionJob.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.TranscriptionJob.StartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/transcripts/{{job_name}}.json",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobName": "{{job_name}}",
+          "accountId": "{{account}}",
+          "status": "COMPLETED",
+          "results": {
+            "transcripts": [
+              {
+                "transcript": "The quick brown fox jumps over the lazy dog."
+              }
+            ],
+            "items": [
+              {
+                "id": 0,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.971",
+                    "content": "The"
+                  }
+                ],
+                "start_time": "0.04",
+                "end_time": "0.24"
+              },
+              {
+                "id": 1,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.993",
+                    "content": "quick"
+                  }
+                ],
+                "start_time": "0.24",
+                "end_time": "0.4"
+              },
+              {
+                "id": 2,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.984",
+                    "content": "brown"
+                  }
+                ],
+                "start_time": "0.4",
+                "end_time": "0.76"
+              },
+              {
+                "id": 3,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.987",
+                    "content": "fox"
+                  }
+                ],
+                "start_time": "0.76",
+                "end_time": "1.15"
+              },
+              {
+                "id": 4,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.984",
+                    "content": "jumps"
+                  }
+                ],
+                "start_time": "1.16",
+                "end_time": "1.44"
+              },
+              {
+                "id": 5,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.989",
+                    "content": "over"
+                  }
+                ],
+                "start_time": "1.44",
+                "end_time": "1.64"
+              },
+              {
+                "id": 6,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.981",
+                    "content": "the"
+                  }
+                ],
+                "start_time": "1.64",
+                "end_time": "1.72"
+              },
+              {
+                "id": 7,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.978",
+                    "content": "lazy"
+                  }
+                ],
+                "start_time": "1.72",
+                "end_time": "2.19"
+              },
+              {
+                "id": 8,
+                "type": "pronunciation",
+                "alternatives": [
+                  {
+                    "confidence": "0.985",
+                    "content": "dog"
+                  }
+                ],
+                "start_time": "2.2",
+                "end_time": "2.56"
+              },
+              {
+                "id": 9,
+                "type": "punctuation",
+                "alternatives": [
+                  {
+                    "confidence": "0.0",
+                    "content": "."
+                  }
+                ]
+              }
+            ],
+            "audio_segments": [
+              {
+                "id": 0,
+                "transcript": "The quick brown fox jumps over the lazy dog.",
+                "start_time": "0.0",
+                "end_time": "2.63",
+                "items": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8,
+                  9
+                ]
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc64nvme": "<shaped-not-asserted>",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "binary/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-checksum-crc64nvme",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.results.items[*].alternatives[*].confidence",
+          "$.results.items[*].start_time",
+          "$.results.items[*].end_time",
+          "$.results.audio_segments[*].start_time",
+          "$.results.audio_segments[*].end_time"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "transcribe",
+      "operation": "DeleteTranscriptionJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.DeleteTranscriptionJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TranscriptionJobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/transcripts/{{job_name}}.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/transcripts/.write_access_check_file.temp",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/.write_access_check_file.temp",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{task_id}}.mp3",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "",
+            "KeyCount": "0",
+            "MaxKeys": "1000",
+            "IsTruncated": "false"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

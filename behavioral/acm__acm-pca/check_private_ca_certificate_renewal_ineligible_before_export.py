@@ -1,0 +1,217 @@
+"""private-ca-certificate-renewal-ineligible-before-export."""
+from __future__ import annotations
+
+import time
+
+from botocore.exceptions import ClientError
+
+from behavioral_harness import tags
+
+CHECK = "private-ca-certificate-renewal-ineligible-before-export"
+GROUP = "error-semantics"
+SERVICES = ["acm", "acm-pca"]
+
+_ROOT_TEMPLATE = "arn:aws:acm-pca:::template/RootCACertificate/V1"
+_DELETION_DAYS = 7
+
+
+def _poll(probe, predicate, *, timeout_s, interval_s=3.0, description="condition"):
+    """Poll probe() until predicate(value) holds; raise naming the last value on timeout."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while time.monotonic() < deadline:
+        last = probe()
+        if predicate(last):
+            return last
+        time.sleep(interval_s)
+    raise AssertionError(f"{description} not reached within {timeout_s}s; last observed {last!r}")
+
+
+def _refused(fn):
+    """(Error.Code, Error.Message) of the ClientError fn() raises; an unexpected success raises too."""
+    try:
+        result = fn()
+    except ClientError as exc:
+        err = exc.response.get("Error", {})
+        return err.get("Code"), err.get("Message")
+    raise AssertionError(f"expected the call to be refused, but it succeeded: {result!r}")
+
+
+def _describe_ca(pca, ca_arn):
+    return pca.describe_certificate_authority(CertificateAuthorityArn=ca_arn)["CertificateAuthority"]
+
+
+def _teardown_ca(pca, ca_arn):
+    """Disable an ACTIVE CA, delete it from any deletable state, and poll until it is DELETED or gone."""
+
+    def _undo():
+        deadline = time.monotonic() + 300.0
+        status = None
+        while time.monotonic() < deadline:
+            try:
+                status = _describe_ca(pca, ca_arn).get("Status")
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                    return
+                raise
+            if status == "DELETED":
+                return
+            if status == "ACTIVE":
+                try:
+                    pca.update_certificate_authority(CertificateAuthorityArn=ca_arn, Status="DISABLED")
+                except ClientError as exc:
+                    if exc.response["Error"]["Code"] != "ConcurrentModificationException":
+                        raise
+                time.sleep(2)
+                continue
+            if status in ("DISABLED", "FAILED", "CREATING", "PENDING_CERTIFICATE", "EXPIRED"):
+                try:
+                    pca.delete_certificate_authority(
+                        CertificateAuthorityArn=ca_arn, PermanentDeletionTimeInDays=_DELETION_DAYS
+                    )
+                except ClientError as exc:
+                    code = exc.response["Error"]["Code"]
+                    if code in ("InvalidStateException", "ConcurrentModificationException"):
+                        time.sleep(2)
+                        continue
+                    if code == "ResourceNotFoundException":
+                        return
+                    raise
+            time.sleep(2)
+        raise AssertionError(
+            f"certificate authority never reached Status=DELETED within 300s, last observed {status!r}"
+        )
+
+    return _undo
+
+
+def _create_active_root_ca(ctx):
+    """Create a GENERAL_PURPOSE ROOT private CA, self-sign it to ACTIVE, and grant ACM the
+    IssueCertificate/GetCertificate/ListPermissions permissions a forced renewal needs."""
+    pca = ctx.client("acm-pca")
+    ca_arn = pca.create_certificate_authority(
+        CertificateAuthorityConfiguration={
+            "KeyAlgorithm": "RSA_2048",
+            "SigningAlgorithm": "SHA256WITHRSA",
+            "Subject": {"CommonName": ctx.unique_name("sim2real-xsvc-renew2-").rstrip("-")},
+        },
+        CertificateAuthorityType="ROOT",
+        UsageMode="GENERAL_PURPOSE",
+        Tags=[{"Key": "sim2real", "Value": CHECK}],
+    )["CertificateAuthorityArn"]
+    ctx.on_cleanup(_teardown_ca(pca, ca_arn))
+
+    _poll(
+        lambda: _describe_ca(pca, ca_arn), lambda c: c.get("Status") == "PENDING_CERTIFICATE",
+        timeout_s=180, description="CA reaching PENDING_CERTIFICATE",
+    )
+    csr_pem = pca.get_certificate_authority_csr(CertificateAuthorityArn=ca_arn)["Csr"]
+    root_cert_arn = pca.issue_certificate(
+        CertificateAuthorityArn=ca_arn,
+        Csr=csr_pem.encode("ascii"),
+        SigningAlgorithm="SHA256WITHRSA",
+        TemplateArn=_ROOT_TEMPLATE,
+        Validity={"Value": 3, "Type": "YEARS"},
+    )["CertificateArn"]
+
+    def _fetch_root():
+        try:
+            return pca.get_certificate(CertificateAuthorityArn=ca_arn, CertificateArn=root_cert_arn)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "RequestInProgressException":
+                return None
+            raise
+
+    signed = _poll(
+        _fetch_root, lambda v: bool(v and v.get("Certificate")), timeout_s=180,
+        description="GetCertificate returning the self-signed root",
+    )
+    pca.import_certificate_authority_certificate(
+        CertificateAuthorityArn=ca_arn, Certificate=signed["Certificate"].encode("ascii")
+    )
+    _poll(
+        lambda: _describe_ca(pca, ca_arn), lambda c: c.get("Status") == "ACTIVE", timeout_s=180,
+        description="CA reaching ACTIVE after self-activation",
+    )
+
+    pca.create_permission(
+        CertificateAuthorityArn=ca_arn,
+        Principal="acm.amazonaws.com",
+        Actions=["IssueCertificate", "GetCertificate", "ListPermissions"],
+    )
+    ctx.on_cleanup(
+        lambda: pca.delete_permission(CertificateAuthorityArn=ca_arn, Principal="acm.amazonaws.com")
+    )
+    return ca_arn
+
+
+@tags("axis:rejection", "cap:c1", "concern:data-plane", "concern:negative-classes", "dp:api", "plane:data")
+def run(ctx) -> None:
+    """A certificate issued by an ACTIVE root private CA but never exported reports
+    RenewalEligibility INELIGIBLE, and RenewCertificate on it stays refused with a
+    ValidationException, until the identical call succeeds once the certificate is exported.
+    """
+    acm = ctx.client("acm")
+
+    ca_arn = _create_active_root_ca(ctx)
+
+    domain = f"{ctx.unique_name('sim2real-xsvc-renew2-').lower()}.example.com"
+    cert_arn = acm.request_certificate(
+        DomainName=domain, CertificateAuthorityArn=ca_arn,
+        Tags=[{"Key": "sim2real", "Value": CHECK}],
+    )["CertificateArn"]
+    ctx.on_cleanup(lambda: acm.delete_certificate(CertificateArn=cert_arn))
+
+    issued = _poll(
+        lambda: acm.describe_certificate(CertificateArn=cert_arn)["Certificate"],
+        lambda c: c.get("Status") == "ISSUED", timeout_s=240,
+        description="certificate reaching ISSUED",
+    )
+    assert issued["Type"] == "PRIVATE", f"expected Type PRIVATE, got {issued['Type']!r}"
+    assert issued["RenewalEligibility"] == "INELIGIBLE", (
+        f"expected a never-exported private-CA certificate to report RenewalEligibility "
+        f"INELIGIBLE, got {issued['RenewalEligibility']!r}"
+    )
+    serial_before = issued["Serial"]
+
+    code, message = _refused(lambda: acm.renew_certificate(CertificateArn=cert_arn))
+    assert code == "ValidationException", f"expected ValidationException, got {code!r}: {message!r}"
+    expected_message = (
+        f"Certificate ARN {cert_arn} has not been exported so it is not eligible for the "
+        "Renew Certificate API."
+    )
+    assert message == expected_message, f"expected message {expected_message!r}, got {message!r}"
+
+    unchanged = acm.describe_certificate(CertificateArn=cert_arn)["Certificate"]
+    assert unchanged["Status"] == "ISSUED", f"a rejected renewal must not move Status, got {unchanged['Status']!r}"
+    assert unchanged["Serial"] == serial_before, (
+        f"a rejected renewal must not change Serial, was {serial_before!r}, now {unchanged['Serial']!r}"
+    )
+
+    acm.export_certificate(CertificateArn=cert_arn, Passphrase=b"sim2real-renew2-pass-5190")
+    _poll(
+        lambda: acm.describe_certificate(CertificateArn=cert_arn)["Certificate"],
+        lambda c: c.get("RenewalEligibility") == "ELIGIBLE", timeout_s=120,
+        description="RenewalEligibility reaching ELIGIBLE after export",
+    )
+
+    # Positive control: the identical call, on the identical certificate, now succeeds.
+    acm.renew_certificate(CertificateArn=cert_arn)
+    renewed = _poll(
+        lambda: acm.describe_certificate(CertificateArn=cert_arn)["Certificate"],
+        lambda c: c.get("RenewalSummary", {}).get("RenewalStatus") in ("SUCCESS", "FAILED"),
+        timeout_s=240, description="RenewalSummary.RenewalStatus reaching a terminal value",
+    )
+    renewal_status = renewed["RenewalSummary"]["RenewalStatus"]
+    assert renewal_status == "SUCCESS", (
+        f"positive control failed: expected the forced renewal to succeed once exported, got "
+        f"{renewal_status!r} (reason {renewed['RenewalSummary'].get('RenewalStatusReason')!r})"
+    )
+    assert renewed["Serial"] != serial_before, (
+        f"positive control failed: expected a new Serial from the reissuance, kept {serial_before!r}"
+    )
+
+
+if __name__ == "__main__":
+    from fidelity_tests_runner import main
+    main(run)

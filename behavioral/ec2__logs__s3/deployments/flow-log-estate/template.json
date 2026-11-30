@@ -1,0 +1,225 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "A VPC whose single flow log delivers to S3, plus two flow-log-named CloudWatch Logs groups no flow log writes to. Every physical name derives from the stack name.",
+ "Resources": {
+  "Vpc": {
+   "Type": "AWS::EC2::VPC",
+   "Properties": {
+    "CidrBlock": "10.2.0.0/16",
+    "EnableDnsHostnames": true,
+    "EnableDnsSupport": true,
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${AWS::StackName}-vpc"
+      }
+     },
+     {
+      "Key": "Environment",
+      "Value": "staging"
+     }
+    ]
+   }
+  },
+  "Igw": {
+   "Type": "AWS::EC2::InternetGateway"
+  },
+  "IgwAttach": {
+   "Type": "AWS::EC2::VPCGatewayAttachment",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "InternetGatewayId": {
+     "Ref": "Igw"
+    }
+   }
+  },
+  "PublicSubnet": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.2.0.0/24",
+    "AvailabilityZone": {
+     "Fn::Select": [
+      0,
+      {
+       "Fn::GetAZs": ""
+      }
+     ]
+    },
+    "MapPublicIpOnLaunch": true
+   }
+  },
+  "PublicRouteTable": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    }
+   }
+  },
+  "DefaultRoute": {
+   "Type": "AWS::EC2::Route",
+   "DependsOn": "IgwAttach",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "PublicRouteTable"
+    },
+    "DestinationCidrBlock": "0.0.0.0/0",
+    "GatewayId": {
+     "Ref": "Igw"
+    }
+   }
+  },
+  "PublicSubnetRoutes": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "SubnetId": {
+     "Ref": "PublicSubnet"
+    },
+    "RouteTableId": {
+     "Ref": "PublicRouteTable"
+    }
+   }
+  },
+  "FlowLogsBucket": {
+   "Type": "AWS::S3::Bucket",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "BucketEncryption": {
+     "ServerSideEncryptionConfiguration": [
+      {
+       "ServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "AES256"
+       }
+      }
+     ]
+    },
+    "PublicAccessBlockConfiguration": {
+     "BlockPublicAcls": true,
+     "BlockPublicPolicy": true,
+     "IgnorePublicAcls": true,
+     "RestrictPublicBuckets": true
+    }
+   }
+  },
+  "FlowLogsBucketPolicy": {
+   "Type": "AWS::S3::BucketPolicy",
+   "Properties": {
+    "Bucket": {
+     "Ref": "FlowLogsBucket"
+    },
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "DenyInsecureTransport",
+       "Effect": "Deny",
+       "Principal": {
+        "AWS": "*"
+       },
+       "Action": "s3:*",
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "FlowLogsBucket",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Sub": "${FlowLogsBucket.Arn}/*"
+        }
+       ],
+       "Condition": {
+        "Bool": {
+         "aws:SecureTransport": "false"
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "VpcFlowLog": {
+   "Type": "AWS::EC2::FlowLog",
+   "DependsOn": "FlowLogsBucketPolicy",
+   "Properties": {
+    "ResourceId": {
+     "Ref": "Vpc"
+    },
+    "ResourceType": "VPC",
+    "TrafficType": "ALL",
+    "LogDestinationType": "s3",
+    "LogDestination": {
+     "Fn::GetAtt": [
+      "FlowLogsBucket",
+      "Arn"
+     ]
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${AWS::StackName}-flow-log"
+      }
+     },
+     {
+      "Key": "Security-Managed",
+      "Value": "VPCFlowLogs"
+     }
+    ]
+   }
+  },
+  "OrphanedGroup1": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "LogGroupName": {
+     "Fn::Sub": "${AWS::StackName}-VpcFlowLogLogGroup1"
+    },
+    "RetentionInDays": 731
+   }
+  },
+  "OrphanedGroup2": {
+   "Type": "AWS::Logs::LogGroup",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "LogGroupName": {
+     "Fn::Sub": "${AWS::StackName}-VpcFlowLogLogGroup2"
+    },
+    "RetentionInDays": 731
+   }
+  }
+ },
+ "Outputs": {
+  "VpcId": {
+   "Value": {
+    "Ref": "Vpc"
+   }
+  },
+  "FlowLogId": {
+   "Value": {
+    "Ref": "VpcFlowLog"
+   }
+  },
+  "VpcFlowLogsBucketName": {
+   "Value": {
+    "Ref": "FlowLogsBucket"
+   }
+  },
+  "LogGroup1": {
+   "Value": {
+    "Ref": "OrphanedGroup1"
+   }
+  },
+  "LogGroup2": {
+   "Value": {
+    "Ref": "OrphanedGroup2"
+   }
+  }
+ }
+}

@@ -281,7 +281,7 @@ def _error(fn) -> tuple[str, str]:
 
 def _server_ids(transfer) -> set[str]:
     """Every ServerId visible to this client, fully paginated. Membership off page one is a latent
-    flake in a shared pool, not a fidelity signal."""
+    flake in a shared account, not a fidelity signal."""
     ids = set()
     token = None
     while True:

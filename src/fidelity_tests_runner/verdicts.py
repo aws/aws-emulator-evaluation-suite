@@ -1,7 +1,8 @@
-"""The one classification and scoring of behavioral check results.
+"""The one classification of fidelity test results, and the scoring of verdict kinds.
 
-``classify`` reads a ``CheckResult``'s structured fields, never its detail text. ``score`` counts
-``n`` as the kinds that measure the target and leaves the runner's own faults out of it.
+``classify`` reads a ``CheckResult``'s structured fields, never its detail text. ``score`` and
+``tally`` count ``n`` as the kinds that measure the target and leave the runner's own faults out of
+it; ``tally`` scores wire fidelity tests' kinds too.
 """
 
 import socket
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 
 from botocore.exceptions import ConnectTimeoutError, EndpointConnectionError
 
-from fidelity_tests_runner.harness import (
+from fidelity_tests_runner.behavioral.harness import (
     KNOWN_TOOLS,
     VERDICT_FAILED,
     CheckResult,

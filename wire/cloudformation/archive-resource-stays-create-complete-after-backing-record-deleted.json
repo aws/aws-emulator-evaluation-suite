@@ -1,0 +1,606 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cfnarch-stale-create-complete-after-backing-record-deleted",
+  "scenario": "archive-resource-stays-create-complete-after-backing-record-deleted",
+  "task": "A stack's AWS::Events::Archive resource keeps reporting ResourceStatus CREATE_COMPLETE and drift IN_SYNC after its backing archive is deleted directly through EventBridge; only an explicit DetectStackResourceDrift call surfaces DELETED, and DescribeStackResource then carries that drift status while its ResourceStatus is unchanged.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudformation",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudformation"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bus_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cfnarch-bus-",
+      "suffix_length": 8
+    },
+    {
+      "name": "archive_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cfnarch-arc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stack",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cfnarch-stk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stack_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateStackResponse.CreateStackResult.StackId"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 3,
+          "path": "$.body.DetectStackResourceDriftResponse.DetectStackResourceDriftResult.StackResourceDrift.StackId"
+        },
+        {
+          "phase": "task",
+          "step": 6,
+          "path": "$.body.DescribeStackResourceResponse.DescribeStackResourceResult.StackResourceDetail.StackId"
+        },
+        {
+          "phase": "task",
+          "step": 7,
+          "path": "$.body.DetectStackResourceDriftResponse.DetectStackResourceDriftResult.StackResourceDrift.StackId"
+        },
+        {
+          "phase": "task",
+          "step": 8,
+          "path": "$.body.DescribeStackResourceResponse.DescribeStackResourceResult.StackResourceDetail.StackId"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "cloudformation",
+      "operation": "CreateStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "TemplateBody": "{\"AWSTemplateFormatVersion\": \"2010-09-09\", \"Resources\": {\"Bus\": {\"Type\": \"AWS::Events::EventBus\", \"Properties\": {\"Name\": \"{{bus_name}}\"}}, \"Archive\": {\"Type\": \"AWS::Events::Archive\", \"Properties\": {\"ArchiveName\": \"{{archive_name}}\", \"SourceArn\": {\"Fn::GetAtt\": [\"Bus\", \"Arn\"]}, \"EventPattern\": {\"source\": [\"orders\"]}, \"RetentionDays\": 7}}}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateStackResponse.CreateStackResult.OperationId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateStackResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.DescribeStacksResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.StackStatus",
+        "until": [
+          "CREATE_COMPLETE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "ROLLBACK_IN_PROGRESS",
+          "ROLLBACK_COMPLETE",
+          "ROLLBACK_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DetectStackResourceDrift",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DetectStackResourceDrift",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "LogicalResourceId": "Archive"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DetectStackResourceDriftResponse": {
+            "DetectStackResourceDriftResult": {
+              "StackResourceDrift": {
+                "PropertyDifferences": "",
+                "PhysicalResourceId": "{{archive_name}}",
+                "StackResourceDriftStatus": "IN_SYNC",
+                "StackId": "{{stack_id}}",
+                "LogicalResourceId": "Archive",
+                "ActualProperties": "<shaped-not-asserted>",
+                "ExpectedProperties": "<shaped-not-asserted>",
+                "Timestamp": "<shaped-not-asserted>",
+                "ResourceType": "AWS::Events::Archive"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DetectStackResourceDriftResponse.DetectStackResourceDriftResult.StackResourceDrift.Timestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DetectStackResourceDriftResponse.DetectStackResourceDriftResult.StackResourceDrift.ActualProperties",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DetectStackResourceDriftResponse.DetectStackResourceDriftResult.StackResourceDrift.ExpectedProperties",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DetectStackResourceDriftResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "events",
+      "operation": "DeleteArchive",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "AWSEvents.DeleteArchive"
+        },
+        "body": {
+          "ArchiveName": "{{archive_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "events",
+      "operation": "DescribeArchive",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "AWSEvents.DescribeArchive"
+        },
+        "body": {
+          "ArchiveName": "{{archive_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Archive {{archive_name}} does not exist."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStackResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStackResource",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "LogicalResourceId": "Archive"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStackResourceResponse": {
+            "DescribeStackResourceResult": {
+              "StackResourceDetail": {
+                "LastUpdatedTimestamp": "<shaped-not-asserted>",
+                "Metadata": "{}",
+                "PhysicalResourceId": "{{archive_name}}",
+                "ResourceStatus": "CREATE_COMPLETE",
+                "StackId": "{{stack_id}}",
+                "StackName": "{{stack}}",
+                "DriftInformation": {
+                  "StackResourceDriftStatus": "IN_SYNC"
+                },
+                "LogicalResourceId": "Archive",
+                "ResourceType": "AWS::Events::Archive"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeStackResourceResponse.DescribeStackResourceResult.StackResourceDetail.LastUpdatedTimestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStackResourceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DetectStackResourceDrift",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DetectStackResourceDrift",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "LogicalResourceId": "Archive"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DetectStackResourceDriftResponse": {
+            "DetectStackResourceDriftResult": {
+              "StackResourceDrift": {
+                "PhysicalResourceId": "{{archive_name}}",
+                "StackResourceDriftStatus": "DELETED",
+                "StackId": "{{stack_id}}",
+                "LogicalResourceId": "Archive",
+                "Timestamp": "<shaped-not-asserted>",
+                "ResourceType": "AWS::Events::Archive"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DetectStackResourceDriftResponse.DetectStackResourceDriftResult.StackResourceDrift.Timestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DetectStackResourceDriftResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStackResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStackResource",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "LogicalResourceId": "Archive"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStackResourceResponse": {
+            "DescribeStackResourceResult": {
+              "StackResourceDetail": {
+                "LastUpdatedTimestamp": "<shaped-not-asserted>",
+                "Metadata": "{}",
+                "PhysicalResourceId": "{{archive_name}}",
+                "ResourceStatus": "CREATE_COMPLETE",
+                "StackId": "{{stack_id}}",
+                "StackName": "{{stack}}",
+                "DriftInformation": {
+                  "StackResourceDriftStatus": "DELETED"
+                },
+                "LogicalResourceId": "Archive",
+                "ResourceType": "AWS::Events::Archive"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeStackResourceResponse.DescribeStackResourceResult.StackResourceDetail.LastUpdatedTimestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStackResourceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "cloudformation",
+      "operation": "DeleteStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.DeleteStackResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 120,
+        "delay": 5
+      },
+      "expect_status": 400
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "plane:control"
+  ]
+}

@@ -1,0 +1,653 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudformation-sfn-owning-stack-reverse-lookup",
+  "scenario": "sfn-owning-stack-reverse-lookup",
+  "task": "DescribeStackResources by PhysicalResourceId resolves a state machine ARN to its owning stack both while the machine exists and after it is deleted out of band; ListTagsForResource shows the aws:cloudformation stack-id/stack-name/logical-id tags on the live machine but answers 200 with an empty tag list on the deleted ARN, so the tag route silently loses the owner.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudformation",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stack",
+      "kind": "input",
+      "pinned": "sim2real-probe-rl-stk-2e2a3e19"
+    },
+    {
+      "name": "sm",
+      "kind": "input",
+      "pinned": "sim2real-probe-rl-sm-2e2a3e19"
+    },
+    {
+      "name": "stack_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateStackResponse.CreateStackResult.StackId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "cloudformation",
+      "operation": "CreateStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "Capabilities.member.1": "CAPABILITY_IAM",
+          "TemplateBody": "{\"AWSTemplateFormatVersion\": \"2010-09-09\", \"Description\": \"sim2real probe: CFN-managed state machine\", \"Resources\": {\"ExecRole\": {\"Type\": \"AWS::IAM::Role\", \"Properties\": {\"AssumeRolePolicyDocument\": {\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"states.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}}}, \"Machine\": {\"Type\": \"AWS::StepFunctions::StateMachine\", \"Properties\": {\"StateMachineName\": \"{{sm}}\", \"RoleArn\": {\"Fn::GetAtt\": [\"ExecRole\", \"Arn\"]}, \"DefinitionString\": \"{\\\"Comment\\\": \\\"sim2real probe\\\", \\\"StartAt\\\": \\\"P\\\", \\\"States\\\": {\\\"P\\\": {\\\"Type\\\": \\\"Pass\\\", \\\"End\\\": true}}}\"}}}, \"Outputs\": {\"StateMachineArn\": {\"Value\": {\"Ref\": \"Machine\"}}}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.StackStatus",
+        "until": [
+          "CREATE_COMPLETE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStackResources",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStackResources",
+          "Version": "2010-05-15",
+          "PhysicalResourceId": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStackResourcesResponse": {
+            "DescribeStackResourcesResult": {
+              "StackResources": {
+                "member": [
+                  {
+                    "PhysicalResourceId": "<shaped-not-asserted>",
+                    "ResourceStatus": "CREATE_COMPLETE",
+                    "StackId": "{{stack_id}}",
+                    "StackName": "{{stack}}",
+                    "DriftInformation": {
+                      "StackResourceDriftStatus": "NOT_CHECKED"
+                    },
+                    "LogicalResourceId": "ExecRole",
+                    "Timestamp": "<shaped-not-asserted>",
+                    "ResourceType": "AWS::IAM::Role"
+                  },
+                  {
+                    "PhysicalResourceId": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}",
+                    "ResourceStatus": "CREATE_COMPLETE",
+                    "StackId": "{{stack_id}}",
+                    "StackName": "{{stack}}",
+                    "DriftInformation": {
+                      "StackResourceDriftStatus": "NOT_CHECKED"
+                    },
+                    "LogicalResourceId": "Machine",
+                    "Timestamp": "<shaped-not-asserted>",
+                    "ResourceType": "AWS::StepFunctions::StateMachine"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.DescribeStackResourcesResult.StackResources.member[0].PhysicalResourceId",
+            "policy": "shape:regex:^{{stack}}-ExecRole-[A-Za-z0-9]+$"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.DescribeStackResourcesResult.StackResources.member[0].Timestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.DescribeStackResourcesResult.StackResources.member[1].Timestamp",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "states",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.ListTagsForResource",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "resourceArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tags": [
+            {
+              "key": "aws:cloudformation:stack-id",
+              "value": "{{stack_id}}"
+            },
+            {
+              "key": "aws:cloudformation:stack-name",
+              "value": "{{stack}}"
+            },
+            {
+              "key": "aws:cloudformation:logical-id",
+              "value": "Machine"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.tags",
+            "policy": "shape:array-unordered-exact"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "states",
+      "operation": "DeleteStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DeleteStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "states",
+      "operation": "DescribeStateMachine",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.DescribeStateMachine",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "stateMachineArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.swf.service.v2.model#StateMachineDoesNotExist",
+          "message": "State Machine Does Not Exist: 'arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}'"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400,
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStackResources",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStackResources",
+          "Version": "2010-05-15",
+          "PhysicalResourceId": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStackResourcesResponse": {
+            "DescribeStackResourcesResult": {
+              "StackResources": {
+                "member": [
+                  {
+                    "PhysicalResourceId": "<shaped-not-asserted>",
+                    "ResourceStatus": "CREATE_COMPLETE",
+                    "StackId": "{{stack_id}}",
+                    "StackName": "{{stack}}",
+                    "DriftInformation": {
+                      "StackResourceDriftStatus": "NOT_CHECKED"
+                    },
+                    "LogicalResourceId": "ExecRole",
+                    "Timestamp": "<shaped-not-asserted>",
+                    "ResourceType": "AWS::IAM::Role"
+                  },
+                  {
+                    "PhysicalResourceId": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}",
+                    "ResourceStatus": "CREATE_COMPLETE",
+                    "StackId": "{{stack_id}}",
+                    "StackName": "{{stack}}",
+                    "DriftInformation": {
+                      "StackResourceDriftStatus": "NOT_CHECKED"
+                    },
+                    "LogicalResourceId": "Machine",
+                    "Timestamp": "<shaped-not-asserted>",
+                    "ResourceType": "AWS::StepFunctions::StateMachine"
+                  }
+                ]
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.DescribeStackResourcesResult.StackResources.member[0].PhysicalResourceId",
+            "policy": "shape:regex:^{{stack}}-ExecRole-[A-Za-z0-9]+$"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.DescribeStackResourcesResult.StackResources.member[0].Timestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStackResourcesResponse.DescribeStackResourcesResult.StackResources.member[1].Timestamp",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "states",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSStepFunctions.ListTagsForResource",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "resourceArn": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tags": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStackResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStackResource",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "LogicalResourceId": "Machine"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStackResourceResponse": {
+            "DescribeStackResourceResult": {
+              "StackResourceDetail": {
+                "LastUpdatedTimestamp": "<shaped-not-asserted>",
+                "Metadata": "{}",
+                "PhysicalResourceId": "arn:aws:states:{{region}}:{{account}}:stateMachine:{{sm}}",
+                "ResourceStatus": "CREATE_COMPLETE",
+                "StackId": "{{stack_id}}",
+                "StackName": "{{stack}}",
+                "DriftInformation": {
+                  "StackResourceDriftStatus": "NOT_CHECKED"
+                },
+                "LogicalResourceId": "Machine",
+                "ResourceType": "AWS::StepFunctions::StateMachine"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeStackResourceResponse.DescribeStackResourceResult.StackResourceDetail.LastUpdatedTimestamp",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStackResourceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "cloudformation",
+      "operation": "DeleteStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "Stack with id {{stack}} does not exist"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 400,
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:deploy",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

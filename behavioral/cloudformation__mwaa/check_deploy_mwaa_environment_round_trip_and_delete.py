@@ -12,7 +12,7 @@ CHECK = "deploy-mwaa-environment-round-trip-and-delete"
 GROUP = "deploy"
 SERVICES = ["cloudformation", "mwaa"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

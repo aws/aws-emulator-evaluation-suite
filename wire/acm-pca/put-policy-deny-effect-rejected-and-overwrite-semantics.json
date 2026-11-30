@@ -1,0 +1,387 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "acm-pca-put-policy-deny-effect-rejected-and-overwrite-semantics",
+  "scenario": "put-policy-deny-effect-rejected-and-overwrite-semantics",
+  "task": "PutPolicy refuses a Deny-effect statement with its own exact error, and a second valid PutPolicy call replaces the resource policy outright rather than merging with the first.",
+  "metadata": {
+    "source": "recorded",
+    "service": "acm-pca",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.acmpca"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-acm-pca-policy-",
+      "suffix_length": 8
+    },
+    {
+      "name": "policy_ca_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CertificateAuthorityArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "acm-pca",
+      "operation": "CreateCertificateAuthority",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.CreateCertificateAuthority",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityConfiguration": {
+            "KeyAlgorithm": "RSA_2048",
+            "SigningAlgorithm": "SHA256WITHRSA",
+            "Subject": {
+              "CommonName": "{{resource_name}}"
+            }
+          },
+          "CertificateAuthorityType": "ROOT",
+          "UsageMode": "SHORT_LIVED_CERTIFICATE"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CertificateAuthorityArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CertificateAuthorityArn",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "PutPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.PutPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceArn": "{{policy_ca_arn}}",
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ProbeDeny\",\"Effect\":\"Deny\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"acm-pca:IssueCertificate\",\"Resource\":\"{{policy_ca_arn}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidPolicyException",
+          "message": "InvalidPolicy: Only the Allow effect is supported"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "PutPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.PutPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceArn": "{{policy_ca_arn}}",
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ProbeAllowV1\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":[\"acm-pca:IssueCertificate\",\"acm-pca:GetCertificate\"],\"Resource\":\"{{policy_ca_arn}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "GetPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.GetPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceArn": "{{policy_ca_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ProbeAllowV1\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":[\"acm-pca:IssueCertificate\",\"acm-pca:GetCertificate\"],\"Resource\":\"{{policy_ca_arn}}\"}]}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "PutPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.PutPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceArn": "{{policy_ca_arn}}",
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ProbeAllowV2\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":[\"acm-pca:ListPermissions\"],\"Resource\":\"{{policy_ca_arn}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "GetPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.GetPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceArn": "{{policy_ca_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ProbeAllowV2\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"acm-pca:ListPermissions\",\"Resource\":\"{{policy_ca_arn}}\"}]}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "acm-pca",
+      "operation": "DeletePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.DeletePolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceArn": "{{policy_ca_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "acm-pca",
+      "operation": "DeleteCertificateAuthority",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.DeleteCertificateAuthority",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{policy_ca_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    }
+  ]
+}

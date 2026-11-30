@@ -13,7 +13,7 @@ CHECK = "cfn-deploy-neptune-event-subscription-invalid-source-type-rejected-and-
 GROUP = "deploy"
 SERVICES = ["cloudformation", "neptune", "sns"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

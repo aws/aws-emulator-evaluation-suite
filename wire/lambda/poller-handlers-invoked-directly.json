@@ -1,0 +1,1182 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lambda-poller-handlers-invoked-directly",
+  "scenario": "poller-handlers-invoked-directly",
+  "task": "Recreating the job poller's handlers, a repeated CreateFunction for the same name is refused with ResourceConflictException; SubmitJob turns a scheduled-event envelope into {id: <envelope id>, status: SUCCEEDED}, CheckStatus echoes SUCCEEDED, collapses a non-terminal RUNNING to FAILED, and raises an unhandled KeyError on an envelope with no status member.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "lambda",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "submit_fn",
+      "kind": "input",
+      "pinned": "sim2real-probe-poller-submit-2e09a66c"
+    },
+    {
+      "name": "check_fn",
+      "kind": "input",
+      "pinned": "sim2real-probe-poller-check-2e09a66c"
+    },
+    {
+      "name": "role_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-poller-exec-role-2e09a66c"
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 3,
+          "path": "$.input"
+        },
+        {
+          "phase": "task",
+          "step": 5,
+          "path": "$.input"
+        },
+        {
+          "phase": "task",
+          "step": 6,
+          "path": "$.input"
+        }
+      ]
+    },
+    {
+      "name": "rule_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-poller-rule-2e09a66c"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"lambda.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real-probe job poller handler execution role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateRoleResponse": {
+            "CreateRoleResult": {
+              "Role": {
+                "AssumeRolePolicyDocument": "%7B%22Version%22%3A%20%222012-10-17%22%2C%20%22Statement%22%3A%20%5B%7B%22Effect%22%3A%20%22Allow%22%2C%20%22Principal%22%3A%20%7B%22Service%22%3A%20%22lambda.amazonaws.com%22%7D%2C%20%22Action%22%3A%20%22sts%3AAssumeRole%22%7D%5D%7D",
+                "RoleId": "[REDACTED:aws-access-key]",
+                "Path": "/",
+                "RoleName": "{{role_name}}",
+                "Arn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                "CreateDate": "<shaped-not-asserted>"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.CreateDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateRoleResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "events",
+      "operation": "PutRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.PutRule",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{rule_name}}",
+          "ScheduleExpression": "cron(0 18 ? * MON-FRI *)",
+          "State": "ENABLED",
+          "Description": "sim2real-probe job poller weekday trigger"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "CreateFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "FunctionName": "{{submit_fn}}",
+          "Runtime": "python3.12",
+          "Role": "{{role_arn}}",
+          "Handler": "index.main",
+          "Code": {
+            "ZipFile": "UEsDBBQAAAAAAAAAIVBvRDsrgAAAAIAAAAAIAAAAaW5kZXgucHlkZWYgbWFpbihldmVudCwgY29udGV4dCk6CiAgICBwcmludCgiVGhlIGpvYiBpcyBzdWJtaXR0ZWQgc3VjY2Vzc2Z1bGx5ISIpCiAgICByZXR1cm4geyJpZCI6IGV2ZW50WyJpZCJdLCAic3RhdHVzIjogIlNVQ0NFRURFRCJ9ClBLAQIUAxQAAAAAAAAAIVBvRDsrgAAAAIAAAAAIAAAAAAAAAAAAAACkAQAAAABpbmRleC5weVBLBQYAAAAAAQABADYAAACmAAAAAAA="
+          },
+          "Timeout": 30,
+          "MemorySize": 128,
+          "Description": "sim2real-probe job poller handler"
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "Description": "sim2real-probe job poller handler",
+          "TracingConfig": {
+            "Mode": "PassThrough"
+          },
+          "VpcConfig": null,
+          "DurableConfig": null,
+          "SigningJobArn": null,
+          "SnapStart": {
+            "OptimizationStatus": "Off",
+            "ApplyOn": "None"
+          },
+          "RevisionId": "<shaped-not-asserted>",
+          "LastModified": "<shaped-not-asserted>",
+          "FunctionName": "{{submit_fn}}",
+          "Runtime": "python3.12",
+          "Version": "$LATEST",
+          "PackageType": "Zip",
+          "LastUpdateStatus": null,
+          "Layers": null,
+          "TenancyConfig": null,
+          "FunctionArn": "arn:aws:lambda:{{region}}:{{account}}:function:{{submit_fn}}",
+          "KMSKeyArn": null,
+          "MemorySize": 128,
+          "ImageConfigResponse": null,
+          "LastUpdateStatusReason": null,
+          "CapacityProviderConfig": null,
+          "DeadLetterConfig": null,
+          "Timeout": 30,
+          "ConfigSha256": null,
+          "Handler": "index.main",
+          "CodeSha256": "fQBXJ9OTufzmlqlEuSVf9tQnsPpiaO4fhvl6UQx6xOE=",
+          "Role": "{{role_arn}}",
+          "SigningProfileVersionArn": null,
+          "MasterArn": null,
+          "RuntimeVersionConfig": {
+            "Error": null,
+            "RuntimeVersionArn": "arn:aws:lambda:{{region}}::runtime:36aeb19f3326e129d9f096dea0a3c6a9ca8dce2610e62d2b2060747602d863ae"
+          },
+          "CodeSize": 242,
+          "State": "Pending",
+          "StateReason": "The function is being created.",
+          "LoggingConfig": {
+            "LogFormat": "Text",
+            "ApplicationLogLevel": null,
+            "LogGroup": "/aws/lambda/{{submit_fn}}",
+            "SystemLogLevel": null
+          },
+          "Environment": null,
+          "EphemeralStorage": {
+            "Size": 512
+          },
+          "StateReasonCode": "Creating",
+          "LastUpdateStatusReasonCode": null,
+          "Architectures": [
+            "x86_64"
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RevisionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.RuntimeVersionConfig.RuntimeVersionArn",
+            "policy": "shape:regex:^arn:aws:lambda:[a-z0-9-]+::runtime:[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 201,
+      "delay_before": 15
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "GetFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{submit_fn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Configuration": {
+            "Description": "sim2real-probe job poller handler",
+            "TracingConfig": {
+              "Mode": "PassThrough"
+            },
+            "VpcConfig": null,
+            "DurableConfig": null,
+            "SigningJobArn": null,
+            "SnapStart": {
+              "OptimizationStatus": "Off",
+              "ApplyOn": "None"
+            },
+            "RevisionId": "<shaped-not-asserted>",
+            "LastModified": "<shaped-not-asserted>",
+            "FunctionName": "{{submit_fn}}",
+            "Runtime": "python3.12",
+            "Version": "$LATEST",
+            "PackageType": "Zip",
+            "LastUpdateStatus": "Successful",
+            "Layers": null,
+            "TenancyConfig": null,
+            "FunctionArn": "arn:aws:lambda:{{region}}:{{account}}:function:{{submit_fn}}",
+            "KMSKeyArn": null,
+            "MemorySize": 128,
+            "ImageConfigResponse": null,
+            "LastUpdateStatusReason": null,
+            "CapacityProviderConfig": null,
+            "DeadLetterConfig": null,
+            "Timeout": 30,
+            "ConfigSha256": null,
+            "Handler": "index.main",
+            "CodeSha256": "fQBXJ9OTufzmlqlEuSVf9tQnsPpiaO4fhvl6UQx6xOE=",
+            "Role": "{{role_arn}}",
+            "SigningProfileVersionArn": null,
+            "MasterArn": null,
+            "RuntimeVersionConfig": {
+              "Error": null,
+              "RuntimeVersionArn": "arn:aws:lambda:{{region}}::runtime:36aeb19f3326e129d9f096dea0a3c6a9ca8dce2610e62d2b2060747602d863ae"
+            },
+            "CodeSize": 242,
+            "State": "Active",
+            "StateReason": null,
+            "LoggingConfig": {
+              "LogFormat": "Text",
+              "ApplicationLogLevel": null,
+              "LogGroup": "/aws/lambda/{{submit_fn}}",
+              "SystemLogLevel": null
+            },
+            "Environment": null,
+            "EphemeralStorage": {
+              "Size": 512
+            },
+            "StateReasonCode": null,
+            "LastUpdateStatusReasonCode": null,
+            "Architectures": [
+              "x86_64"
+            ]
+          },
+          "Concurrency": null,
+          "TagsError": null,
+          "Code": {
+            "SourceKMSKeyArn": null,
+            "ResolvedImageUri": null,
+            "ResolvedS3Uri": null,
+            "RepositoryType": "S3",
+            "ResolvedS3Object": null,
+            "Error": null,
+            "ImageUri": null,
+            "Location": "<shaped-not-asserted>"
+          },
+          "Tags": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Code.Location",
+            "policy": "shape:regex:^https?://.+"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Configuration.RevisionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Configuration.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.Configuration.RuntimeVersionConfig.RuntimeVersionArn",
+            "policy": "shape:regex:^arn:aws:lambda:[a-z0-9-]+::runtime:[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.Configuration.State",
+        "until": [
+          "Active"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "CreateFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "FunctionName": "{{submit_fn}}",
+          "Runtime": "python3.12",
+          "Role": "{{role_arn}}",
+          "Handler": "index.main",
+          "Code": {
+            "ZipFile": "UEsDBBQAAAAAAAAAIVBvRDsrgAAAAIAAAAAIAAAAaW5kZXgucHlkZWYgbWFpbihldmVudCwgY29udGV4dCk6CiAgICBwcmludCgiVGhlIGpvYiBpcyBzdWJtaXR0ZWQgc3VjY2Vzc2Z1bGx5ISIpCiAgICByZXR1cm4geyJpZCI6IGV2ZW50WyJpZCJdLCAic3RhdHVzIjogIlNVQ0NFRURFRCJ9ClBLAQIUAxQAAAAAAAAAIVBvRDsrgAAAAIAAAAAIAAAAAAAAAAAAAACkAQAAAABpbmRleC5weVBLBQYAAAAAAQABADYAAACmAAAAAAA="
+          },
+          "Timeout": 30,
+          "MemorySize": 128,
+          "Description": "sim2real-probe job poller handler"
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "Type": "User",
+          "message": "Function already exist: {{submit_fn}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceConflictException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "CreateFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "FunctionName": "{{check_fn}}",
+          "Runtime": "python3.12",
+          "Role": "{{role_arn}}",
+          "Handler": "index.main",
+          "Code": {
+            "ZipFile": "UEsDBBQAAAAAAAAAIVCZUsnpvAAAALwAAAAIAAAAaW5kZXgucHlkZWYgbWFpbihldmVudCwgY29udGV4dCk6CiAgICBpZiBldmVudFsic3RhdHVzIl0gPT0gIlNVQ0NFRURFRCI6CiAgICAgICAgcmV0dXJuIHsic3RhdHVzIjogIlNVQ0NFRURFRCIsICJpZCI6IGV2ZW50WyJpZCJdfQogICAgZWxzZToKICAgICAgICByZXR1cm4geyJzdGF0dXMiOiAiRkFJTEVEIiwgImlkIjogZXZlbnRbImlkIl19ClBLAQIUAxQAAAAAAAAAIVCZUsnpvAAAALwAAAAIAAAAAAAAAAAAAACkAQAAAABpbmRleC5weVBLBQYAAAAAAQABADYAAADiAAAAAAA="
+          },
+          "Timeout": 30,
+          "MemorySize": 128,
+          "Description": "sim2real-probe job poller handler"
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "Description": "sim2real-probe job poller handler",
+          "TracingConfig": {
+            "Mode": "PassThrough"
+          },
+          "VpcConfig": null,
+          "DurableConfig": null,
+          "SigningJobArn": null,
+          "SnapStart": {
+            "OptimizationStatus": "Off",
+            "ApplyOn": "None"
+          },
+          "RevisionId": "<shaped-not-asserted>",
+          "LastModified": "<shaped-not-asserted>",
+          "FunctionName": "{{check_fn}}",
+          "Runtime": "python3.12",
+          "Version": "$LATEST",
+          "PackageType": "Zip",
+          "LastUpdateStatus": null,
+          "Layers": null,
+          "TenancyConfig": null,
+          "FunctionArn": "arn:aws:lambda:{{region}}:{{account}}:function:{{check_fn}}",
+          "KMSKeyArn": null,
+          "MemorySize": 128,
+          "ImageConfigResponse": null,
+          "LastUpdateStatusReason": null,
+          "CapacityProviderConfig": null,
+          "DeadLetterConfig": null,
+          "Timeout": 30,
+          "ConfigSha256": null,
+          "Handler": "index.main",
+          "CodeSha256": "E73yxRna5TqnXsYxClaBCX7ls1hvFCKN6h36aGmMqQM=",
+          "Role": "{{role_arn}}",
+          "SigningProfileVersionArn": null,
+          "MasterArn": null,
+          "RuntimeVersionConfig": {
+            "Error": null,
+            "RuntimeVersionArn": "arn:aws:lambda:{{region}}::runtime:36aeb19f3326e129d9f096dea0a3c6a9ca8dce2610e62d2b2060747602d863ae"
+          },
+          "CodeSize": 302,
+          "State": "Pending",
+          "StateReason": "The function is being created.",
+          "LoggingConfig": {
+            "LogFormat": "Text",
+            "ApplicationLogLevel": null,
+            "LogGroup": "/aws/lambda/{{check_fn}}",
+            "SystemLogLevel": null
+          },
+          "Environment": null,
+          "EphemeralStorage": {
+            "Size": 512
+          },
+          "StateReasonCode": "Creating",
+          "LastUpdateStatusReasonCode": null,
+          "Architectures": [
+            "x86_64"
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RevisionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.RuntimeVersionConfig.RuntimeVersionArn",
+            "policy": "shape:regex:^arn:aws:lambda:[a-z0-9-]+::runtime:[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "GetFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{check_fn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Configuration": {
+            "Description": "sim2real-probe job poller handler",
+            "TracingConfig": {
+              "Mode": "PassThrough"
+            },
+            "VpcConfig": null,
+            "DurableConfig": null,
+            "SigningJobArn": null,
+            "SnapStart": {
+              "OptimizationStatus": "Off",
+              "ApplyOn": "None"
+            },
+            "RevisionId": "<shaped-not-asserted>",
+            "LastModified": "<shaped-not-asserted>",
+            "FunctionName": "{{check_fn}}",
+            "Runtime": "python3.12",
+            "Version": "$LATEST",
+            "PackageType": "Zip",
+            "LastUpdateStatus": "Successful",
+            "Layers": null,
+            "TenancyConfig": null,
+            "FunctionArn": "arn:aws:lambda:{{region}}:{{account}}:function:{{check_fn}}",
+            "KMSKeyArn": null,
+            "MemorySize": 128,
+            "ImageConfigResponse": null,
+            "LastUpdateStatusReason": null,
+            "CapacityProviderConfig": null,
+            "DeadLetterConfig": null,
+            "Timeout": 30,
+            "ConfigSha256": null,
+            "Handler": "index.main",
+            "CodeSha256": "E73yxRna5TqnXsYxClaBCX7ls1hvFCKN6h36aGmMqQM=",
+            "Role": "{{role_arn}}",
+            "SigningProfileVersionArn": null,
+            "MasterArn": null,
+            "RuntimeVersionConfig": {
+              "Error": null,
+              "RuntimeVersionArn": "arn:aws:lambda:{{region}}::runtime:36aeb19f3326e129d9f096dea0a3c6a9ca8dce2610e62d2b2060747602d863ae"
+            },
+            "CodeSize": 302,
+            "State": "Active",
+            "StateReason": null,
+            "LoggingConfig": {
+              "LogFormat": "Text",
+              "ApplicationLogLevel": null,
+              "LogGroup": "/aws/lambda/{{check_fn}}",
+              "SystemLogLevel": null
+            },
+            "Environment": null,
+            "EphemeralStorage": {
+              "Size": 512
+            },
+            "StateReasonCode": null,
+            "LastUpdateStatusReasonCode": null,
+            "Architectures": [
+              "x86_64"
+            ]
+          },
+          "Concurrency": null,
+          "TagsError": null,
+          "Code": {
+            "SourceKMSKeyArn": null,
+            "ResolvedImageUri": null,
+            "ResolvedS3Uri": null,
+            "RepositoryType": "S3",
+            "ResolvedS3Object": null,
+            "Error": null,
+            "ImageUri": null,
+            "Location": "<shaped-not-asserted>"
+          },
+          "Tags": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Code.Location",
+            "policy": "shape:regex:^https?://.+"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Configuration.RevisionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Configuration.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.Configuration.RuntimeVersionConfig.RuntimeVersionArn",
+            "policy": "shape:regex:^arn:aws:lambda:[a-z0-9-]+::runtime:[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.Configuration.State",
+        "until": [
+          "Active"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{submit_fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "version": "0",
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41",
+          "detail-type": "Scheduled Event",
+          "source": "aws.events",
+          "account": "{{account}}",
+          "time": "2026-10-09T18:00:00Z",
+          "region": "{{region}}",
+          "resources": [
+            "arn:aws:events:{{region}}:{{account}}:rule/{{rule_name}}"
+          ],
+          "detail": {}
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41",
+          "status": "SUCCEEDED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{check_fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41",
+          "status": "SUCCEEDED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "status": "SUCCEEDED",
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{check_fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41",
+          "status": "RUNNING"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "status": "FAILED",
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{check_fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "version": "0",
+          "id": "89d1a02d-5ec7-412e-82f5-13505f849b41",
+          "detail-type": "Scheduled Event",
+          "source": "aws.events",
+          "account": "{{account}}",
+          "time": "2026-10-09T18:00:00Z",
+          "region": "{{region}}",
+          "resources": [
+            "arn:aws:events:{{region}}:{{account}}:rule/{{rule_name}}"
+          ],
+          "detail": {}
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "errorMessage": "'status'",
+          "errorType": "KeyError",
+          "requestId": "<shaped-not-asserted>",
+          "stackTrace": [
+            "  File \"/var/task/index.py\", line 2, in main\n    if event[\"status\"] == \"SUCCEEDED\":\n"
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amz-function-error": "Unhandled",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.requestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "lambda",
+      "operation": "DeleteFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-03-31/functions/{{submit_fn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "lambda",
+      "operation": "DeleteFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-03-31/functions/{{check_fn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/lambda/{{submit_fn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "optional": true,
+      "delay_before": 15.0
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/lambda/{{check_fn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "lambda",
+      "operation": "GetFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{check_fn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Type": "User",
+          "Message": "Function not found: arn:aws:lambda:{{region}}:{{account}}:function:{{check_fn}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 15,
+        "delay": 2
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeleteRoleResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DeleteRoleResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "events",
+      "operation": "DeleteRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.DeleteRule",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{rule_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

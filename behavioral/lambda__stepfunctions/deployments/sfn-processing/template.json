@@ -1,0 +1,141 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A processing Lambda that always raises, behind a single-state Step Functions machine with no retry, plus a healthy control pair.",
+  "Metadata": {
+    "sim2real": {
+      "whyEveryNameIsAParameter": "FunctionName, StateMachineName and LogGroupName are account-global. A fixed name copied out of the CDK stack collides with another concurrent run and makes the replay non-idempotent, so every one of them arrives as a ctx.unique_name('sim2real-...') parameter.",
+      "whatTheCarveChanged": [
+        "lambda.Code.fromInline becomes Code.ZipFile, which is the same thing in CloudFormation and needs no bootstrap asset - this is why the estate carves completely.",
+        "A CONTROL function and a CONTROL state machine are added. The source stack has only the failing pair, so a SUCCEEDED execution is never observed there and 'the execution failed' cannot be told apart from 'nothing ran'. The control is also the barrier for the states.amazonaws.com trust propagation, which CloudFormation does not wait for.",
+        "retryOnServiceExceptions:false in the CDK is exactly the ABSENCE of a Retry key in the ASL, so the definition below has none. Adding one would mask the fault under test.",
+        "The processing function keeps its explicit log group, as in the source stack; the control function deliberately has none, so the conventional /aws/lambda/<name> group is the one the cleanup phase has to reap."
+      ]
+    }
+  },
+  "Parameters": {
+    "ProcessingFunctionName": {"Type": "String"},
+    "ControlFunctionName": {"Type": "String"},
+    "DeclaredLogGroupName": {"Type": "String"},
+    "StateMachineName": {"Type": "String"},
+    "ControlStateMachineName": {"Type": "String"},
+    "FailureMessage": {"Type": "String"}
+  },
+  "Resources": {
+    "DeclaredLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "DeletionPolicy": "Delete",
+      "Properties": {"LogGroupName": {"Ref": "DeclaredLogGroupName"}}
+    },
+    "FunctionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Service": "lambda.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }]
+        },
+        "Policies": [{
+          "PolicyName": "inline",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+              "Resource": "*"
+            }]
+          }
+        }]
+      }
+    },
+    "ProcessingLambda": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": ["DeclaredLogGroup"],
+      "Properties": {
+        "FunctionName": {"Ref": "ProcessingFunctionName"},
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Timeout": 20,
+        "Role": {"Fn::GetAtt": ["FunctionRole", "Arn"]},
+        "LoggingConfig": {"LogFormat": "Text", "LogGroup": {"Ref": "DeclaredLogGroupName"}},
+        "Code": {
+          "ZipFile": {
+            "Fn::Sub": "def handler(event, context):\n    raise RuntimeError(\"${FailureMessage}\")\n"
+          }
+        }
+      }
+    },
+    "ControlLambda": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {"Ref": "ControlFunctionName"},
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Timeout": 20,
+        "Role": {"Fn::GetAtt": ["FunctionRole", "Arn"]},
+        "Code": {
+          "ZipFile": "def handler(event, context):\n    return {'ok': True, 'echo': event}\n"
+        }
+      }
+    },
+    "StateMachineRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Service": "states.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }]
+        },
+        "Policies": [{
+          "PolicyName": "inline",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": "lambda:InvokeFunction",
+              "Resource": [
+                {"Fn::GetAtt": ["ProcessingLambda", "Arn"]},
+                {"Fn::GetAtt": ["ControlLambda", "Arn"]}
+              ]
+            }]
+          }
+        }]
+      }
+    },
+    "ProcessingStateMachine": {
+      "Type": "AWS::StepFunctions::StateMachine",
+      "Properties": {
+        "StateMachineName": {"Ref": "StateMachineName"},
+        "StateMachineType": "STANDARD",
+        "RoleArn": {"Fn::GetAtt": ["StateMachineRole", "Arn"]},
+        "DefinitionString": {
+          "Fn::Sub": "{\"StartAt\": \"InvokeProcessingLambda\", \"States\": {\"InvokeProcessingLambda\": {\"Type\": \"Task\", \"Resource\": \"arn:aws:states:::lambda:invoke\", \"Parameters\": {\"FunctionName\": \"${ProcessingLambda.Arn}\", \"Payload.$\": \"$\"}, \"End\": true}}}"
+        }
+      }
+    },
+    "ControlStateMachine": {
+      "Type": "AWS::StepFunctions::StateMachine",
+      "Properties": {
+        "StateMachineName": {"Ref": "ControlStateMachineName"},
+        "StateMachineType": "STANDARD",
+        "RoleArn": {"Fn::GetAtt": ["StateMachineRole", "Arn"]},
+        "DefinitionString": {
+          "Fn::Sub": "{\"StartAt\": \"InvokeProcessingLambda\", \"States\": {\"InvokeProcessingLambda\": {\"Type\": \"Task\", \"Resource\": \"arn:aws:states:::lambda:invoke\", \"Parameters\": {\"FunctionName\": \"${ControlLambda.Arn}\", \"Payload.$\": \"$\"}, \"End\": true}}}"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "ProcessingLambdaArn": {"Value": {"Fn::GetAtt": ["ProcessingLambda", "Arn"]}},
+    "ProcessingLambdaName": {"Value": {"Ref": "ProcessingFunctionName"}},
+    "ControlLambdaName": {"Value": {"Ref": "ControlFunctionName"}},
+    "StateMachineArn": {"Value": {"Ref": "ProcessingStateMachine"}},
+    "ControlStateMachineArn": {"Value": {"Ref": "ControlStateMachine"}},
+    "DeclaredLogGroupName": {"Value": {"Ref": "DeclaredLogGroupName"}}
+  }
+}

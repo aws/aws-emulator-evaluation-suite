@@ -1,0 +1,744 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-cats-traj-output-location-mistakes",
+  "scenario": "cats-traj-output-location-mistakes",
+  "task": "Athena refuses a DDL StartQueryExecution in a workgroup with no default output location, with a scheme-less OutputLocation, and with no QueryString, each with its own INVALID_INPUT message; the corrected call runs CREATE DATABASE as a DDL/CREATE_DATABASE execution whose .txt result lands under the given prefix and whose database Glue then serves.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "athena",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "bkt",
+      "kind": "input",
+      "pinned": "sim2real-probe-cats-{{name_token}}"
+    },
+    {
+      "name": "wg",
+      "kind": "input",
+      "pinned": "sim2real-probe-cats-wg-{{name_token}}"
+    },
+    {
+      "name": "db",
+      "kind": "input",
+      "pinned": "sim2real_probe_cats_{{name_token}}"
+    },
+    {
+      "name": "q1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.QueryExecutionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.CreateWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{wg}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "CREATE DATABASE IF NOT EXISTS {{db}}",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "No output location provided. You did not provide an output location for  your query results. Either specify an S3 bucket location or enable Athena managed query results in your workgroup settings."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "CREATE DATABASE IF NOT EXISTS {{db}}",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultConfiguration": {
+            "OutputLocation": "{{bkt}}/athena-results/"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "outputLocation is not a valid S3 path."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg}}",
+          "ResultConfiguration": {
+            "OutputLocation": "s3://{{bkt}}/athena-results/"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "1 validation error detected: Value null at 'queryString' failed to satisfy constraint: Member must not be null"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "CREATE DATABASE IF NOT EXISTS {{db}}",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultConfiguration": {
+            "OutputLocation": "s3://{{bkt}}/athena-results/"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutionId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecutionId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecution": {
+            "EngineVersion": {
+              "EffectiveEngineVersion": "Athena engine version 3",
+              "SelectedEngineVersion": "AUTO"
+            },
+            "Query": "CREATE DATABASE IF NOT EXISTS {{db}}",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q1}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+            },
+            "ResultReuseConfiguration": {
+              "ResultReuseByAgeConfiguration": {
+                "Enabled": false
+              }
+            },
+            "StatementType": "DDL",
+            "Statistics": {
+              "DataScannedInBytes": 0,
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "QueryQueueTimeInMillis": "<shaped-not-asserted>",
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              },
+              "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+              "ServiceProcessingTimeInMillis": "<shaped-not-asserted>",
+              "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+            },
+            "Status": {
+              "CompletionDateTime": 1791536288.662,
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": 1791536288.349
+            },
+            "SubstatementType": "CREATE_DATABASE",
+            "WorkGroup": "{{wg}}"
+          },
+          "QueryExecutionDetail": {
+            "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt",
+            "Query": "CREATE DATABASE IF NOT EXISTS {{db}}",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q1}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bkt}}/athena-results/{{q1}}.txt"
+            },
+            "Stats": {
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "ProcessedBytes": 0,
+              "ProcessedInputBytes": 0,
+              "ProcessedInputRows": 0,
+              "ProcessedRows": 0,
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              }
+            },
+            "Status": {
+              "CompletionDateTime": 1791536288.662,
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": 1791536288.349
+            },
+            "WorkGroup": "{{wg}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecution.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Stats.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.QueryExecutionDetail.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.QueryExecution.Status.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryResults",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Output": "",
+          "ResultSet": {
+            "ColumnInfos": [],
+            "ResultRows": [],
+            "ResultSetMetadata": {
+              "ColumnInfo": []
+            },
+            "Rows": []
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Database": {
+            "CatalogId": "{{account}}",
+            "CatalogIdentifier": "{{account}}",
+            "CreateTableDefaultPermissions": [
+              {
+                "__type": "PrincipalPermissions",
+                "Permissions": [
+                  "ALL"
+                ],
+                "Principal": {
+                  "DataLakePrincipalIdentifier": "IAM_ALLOWED_PRINCIPALS"
+                }
+              }
+            ],
+            "CreateTime": 1791536288.0,
+            "DatabaseId": "<shaped-not-asserted>",
+            "Name": "{{db}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Database.CreateTime",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.Database.DatabaseId",
+            "policy": "shape:regex:^[0-9a-f]{32}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "GetDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "EntityNotFoundException",
+          "Message": "Database {{db}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bkt}}?delete",
+        "headers": {},
+        "body": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Quiet>true</Quiet><Object><Key>athena-results/{{q1}}.txt</Key></Object><Object><Key>athena-results/{{q1}}.txt.metadata</Key></Object><Object><Key>athena-results/{{q1}}.csv</Key></Object><Object><Key>athena-results/{{q1}}.csv.metadata</Key></Object></Delete>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c3",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

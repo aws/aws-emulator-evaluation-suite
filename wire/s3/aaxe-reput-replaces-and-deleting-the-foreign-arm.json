@@ -1,0 +1,538 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-aaxe-reput-replaces-and-deleting-the-foreign-arm",
+  "scenario": "aaxe-reput-replaces-and-deleting-the-foreign-arm",
+  "task": "Re-putting the foreign export without BucketAccountId replaces the document (Get shows no BucketAccountId), re-putting it with the caller's account makes it same-account, DeleteBucketAnalyticsConfiguration removes it alone, a second delete is NoSuchConfiguration, and the list then holds only the own-account export.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "name_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "",
+      "suffix_length": 8
+    },
+    {
+      "name": "b",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxf-{{name_token}}-src"
+    },
+    {
+      "name": "dst",
+      "kind": "input",
+      "pinned": "sim2real-probe-aaxf-{{name_token}}-dst"
+    },
+    {
+      "name": "facct",
+      "kind": "input",
+      "pinned": "sim2real-foreign-acct"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{b}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>testAnalyticsConfiguration</Id><StorageClassAnalysis><DataExport><OutputSchemaVersion>V_1</OutputSchemaVersion><Destination><S3BucketDestination><Format>CSV</Format><BucketAccountId>{{facct}}</BucketAccountId><Bucket>arn:aws:s3:::{{dst}}</Bucket><Prefix>exports/</Prefix></S3BucketDestination></Destination></DataExport></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?analytics&id=ownAccountExport",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>ownAccountExport</Id><StorageClassAnalysis><DataExport><OutputSchemaVersion>V_1</OutputSchemaVersion><Destination><S3BucketDestination><Format>CSV</Format><BucketAccountId>{{account}}</BucketAccountId><Bucket>arn:aws:s3:::{{dst}}</Bucket></S3BucketDestination></Destination></DataExport></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AnalyticsConfiguration": {
+            "Id": "testAnalyticsConfiguration",
+            "StorageClassAnalysis": {
+              "DataExport": {
+                "OutputSchemaVersion": "V_1",
+                "Destination": {
+                  "S3BucketDestination": {
+                    "Bucket": "arn:aws:s3:::{{dst}}",
+                    "Format": "CSV",
+                    "BucketAccountId": "{{facct}}",
+                    "Prefix": "exports/"
+                  }
+                }
+              }
+            },
+            "Filter": null
+          }
+        },
+        "headers": {
+          "content-length": "536"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AnalyticsConfiguration.Filter",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>testAnalyticsConfiguration</Id><StorageClassAnalysis><DataExport><OutputSchemaVersion>V_1</OutputSchemaVersion><Destination><S3BucketDestination><Format>CSV</Format><Bucket>arn:aws:s3:::{{dst}}</Bucket></S3BucketDestination></Destination></DataExport></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AnalyticsConfiguration": {
+            "Id": "testAnalyticsConfiguration",
+            "StorageClassAnalysis": {
+              "DataExport": {
+                "OutputSchemaVersion": "V_1",
+                "Destination": {
+                  "S3BucketDestination": {
+                    "Bucket": "arn:aws:s3:::{{dst}}",
+                    "Format": "CSV",
+                    "BucketAccountId": null,
+                    "Prefix": null
+                  }
+                }
+              }
+            },
+            "Filter": null
+          }
+        },
+        "headers": {
+          "content-length": "455"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AnalyticsConfiguration.StorageClassAnalysis.DataExport.Destination.S3BucketDestination.BucketAccountId",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.AnalyticsConfiguration.StorageClassAnalysis.DataExport.Destination.S3BucketDestination.Prefix",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.AnalyticsConfiguration.Filter",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": "<AnalyticsConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Id>testAnalyticsConfiguration</Id><StorageClassAnalysis><DataExport><OutputSchemaVersion>V_1</OutputSchemaVersion><Destination><S3BucketDestination><Format>CSV</Format><BucketAccountId>{{account}}</BucketAccountId><Bucket>arn:aws:s3:::{{dst}}</Bucket></S3BucketDestination></Destination></DataExport></StorageClassAnalysis></AnalyticsConfiguration>"
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketAnalyticsConfigurationsResult": {
+            "IsTruncated": "false",
+            "AnalyticsConfiguration": [
+              {
+                "Id": "ownAccountExport",
+                "StorageClassAnalysis": {
+                  "DataExport": {
+                    "OutputSchemaVersion": "V_1",
+                    "Destination": {
+                      "S3BucketDestination": {
+                        "Bucket": "arn:aws:s3:::{{dst}}",
+                        "Format": "CSV",
+                        "BucketAccountId": "{{account}}"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "Id": "testAnalyticsConfiguration",
+                "StorageClassAnalysis": {
+                  "DataExport": {
+                    "OutputSchemaVersion": "V_1",
+                    "Destination": {
+                      "S3BucketDestination": {
+                        "Bucket": "arn:aws:s3:::{{dst}}",
+                        "Format": "CSV",
+                        "BucketAccountId": "{{account}}"
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "ContinuationToken": null,
+            "NextContinuationToken": null
+          }
+        },
+        "headers": {
+          "content-length": "951"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.NextContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.ContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteBucketAnalyticsConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}?analytics&id=testAnalyticsConfiguration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchConfiguration",
+            "Message": "The specified configuration does not exist.",
+            "RequestId": "AAA0FWDKQFNM13BI",
+            "HostId": "aaAAGJYM+K+1kiKiQR4nNZM1LMOl73mfH6lgBATAgKamIcNN/x1UVWKihCDUG57WXOxybwhpcov="
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListBucketAnalyticsConfigurations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{b}}?analytics",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketAnalyticsConfigurationsResult": {
+            "IsTruncated": "false",
+            "AnalyticsConfiguration": {
+              "Id": "ownAccountExport",
+              "StorageClassAnalysis": {
+                "DataExport": {
+                  "OutputSchemaVersion": "V_1",
+                  "Destination": {
+                    "S3BucketDestination": {
+                      "Bucket": "arn:aws:s3:::{{dst}}",
+                      "Format": "CSV",
+                      "BucketAccountId": "{{account}}"
+                    }
+                  }
+                }
+              }
+            },
+            "ContinuationToken": null,
+            "NextContinuationToken": null
+          }
+        },
+        "headers": {
+          "content-length": "552"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.NextContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.ListBucketAnalyticsConfigurationsResult.ContinuationToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ]
+}

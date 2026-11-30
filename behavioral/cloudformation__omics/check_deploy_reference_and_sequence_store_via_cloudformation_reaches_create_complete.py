@@ -11,7 +11,7 @@ CHECK = "deploy-reference-and-sequence-store-via-cloudformation-reaches-create-c
 GROUP = "deploy"
 SERVICES = ["cloudformation", "omics"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

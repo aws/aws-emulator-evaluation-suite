@@ -1,0 +1,174 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "An old validation table, a new one with an id+timestamp key, and a validation function whose OLD_TABLE_NAME env var points at the old one. Every physical name is a Parameter.",
+ "Parameters": {
+  "OldTableName": {
+   "Type": "String"
+  },
+  "NewTableName": {
+   "Type": "String"
+  },
+  "FunctionName": {
+   "Type": "String"
+  },
+  "RoleName": {
+   "Type": "String"
+  }
+ },
+ "Resources": {
+  "OldValidationTable": {
+   "Type": "AWS::DynamoDB::Table",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "TableName": {
+     "Ref": "OldTableName"
+    },
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "id",
+      "AttributeType": "S"
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "id",
+      "KeyType": "HASH"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST"
+   }
+  },
+  "NewValidationTable": {
+   "Type": "AWS::DynamoDB::Table",
+   "DeletionPolicy": "Delete",
+   "UpdateReplacePolicy": "Delete",
+   "Properties": {
+    "TableName": {
+     "Ref": "NewTableName"
+    },
+    "AttributeDefinitions": [
+     {
+      "AttributeName": "id",
+      "AttributeType": "S"
+     },
+     {
+      "AttributeName": "timestamp",
+      "AttributeType": "N"
+     }
+    ],
+    "KeySchema": [
+     {
+      "AttributeName": "id",
+      "KeyType": "HASH"
+     },
+     {
+      "AttributeName": "timestamp",
+      "KeyType": "RANGE"
+     }
+    ],
+    "BillingMode": "PAY_PER_REQUEST"
+   }
+  },
+  "ValidationFunctionRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "RoleName": {
+     "Ref": "RoleName"
+    },
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+     }
+    ],
+    "Policies": [
+     {
+      "PolicyName": "old-table-get-item",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Action": [
+          "dynamodb:GetItem"
+         ],
+         "Resource": {
+          "Fn::GetAtt": [
+           "OldValidationTable",
+           "Arn"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "ValidationFunction": {
+   "Type": "AWS::Lambda::Function",
+   "DeletionPolicy": "Delete",
+   "Properties": {
+    "FunctionName": {
+     "Ref": "FunctionName"
+    },
+    "Runtime": "python3.11",
+    "Handler": "index.handler",
+    "Timeout": 30,
+    "Role": {
+     "Fn::GetAtt": [
+      "ValidationFunctionRole",
+      "Arn"
+     ]
+    },
+    "Code": {
+     "ZipFile": "import boto3\nimport json\nimport os\n\ndef handler(event, context):\n    dynamodb = boto3.resource('dynamodb')\n    \n    table = dynamodb.Table(os.environ['OLD_TABLE_NAME'])\n    \n    try:\n        response = table.get_item(Key={'id': event.get('validation_id', 'default')})\n        \n        if 'Item' not in response:\n            return {'statusCode': 404, 'body': json.dumps({'error': 'Validation data not found'})}\n        \n        return {\n            'statusCode': 200,\n            'body': json.dumps({'validation_id': response['Item'].get('id'), 'basic_data': response['Item'].get('data')})\n        }\n    except Exception as e:\n        return {'statusCode': 500, 'body': json.dumps({'error': str(e)})}\n"
+    },
+    "Environment": {
+     "Variables": {
+      "OLD_TABLE_NAME": {
+       "Ref": "OldValidationTable"
+      }
+     }
+    }
+   }
+  }
+ },
+ "Outputs": {
+  "OldTableName": {
+   "Value": {
+    "Ref": "OldValidationTable"
+   }
+  },
+  "NewTableName": {
+   "Value": {
+    "Ref": "NewValidationTable"
+   }
+  },
+  "ValidationFunctionName": {
+   "Value": {
+    "Ref": "ValidationFunction"
+   }
+  },
+  "OldTableArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "OldValidationTable",
+     "Arn"
+    ]
+   }
+  }
+ }
+}

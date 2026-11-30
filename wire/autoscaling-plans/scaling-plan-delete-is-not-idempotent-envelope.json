@@ -1,0 +1,522 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "autoscalingplans-scaling-plan-delete-is-not-idempotent-envelope",
+  "scenario": "scaling-plan-delete-is-not-idempotent-envelope",
+  "task": "DeleteScalingPlan on a plan that is ALREADY gone -- not one that never existed -- answers the same ObjectNotFoundException as the absent-plan case, naming the plan and version. A real provisioned DynamoDB table backs a real plan through Active, the first DeleteScalingPlan answers an empty body, the task polls DescribeScalingPlans until the plan has actually dropped out before replaying the exact same DeleteScalingPlan request, and that second call is rejected rather than silently repeating the first call's success.",
+  "metadata": {
+    "source": "recorded",
+    "service": "autoscaling-plans",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.autoscalingplans"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-asp-noidem-",
+      "suffix_length": 8
+    },
+    {
+      "name": "plan_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-asp-noidemplan-",
+      "suffix_length": 8
+    },
+    {
+      "name": "source_tag",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "asp-noidem-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c4",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "BillingMode": "PROVISIONED",
+          "ProvisionedThroughput": {
+            "ReadCapacityUnits": 1,
+            "WriteCapacityUnits": 1
+          },
+          "Tags": [
+            {
+              "Key": "sim2real-asp",
+              "Value": "{{source_tag}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "autoscaling-plans",
+      "operation": "CreateScalingPlan",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleScalingPlannerFrontendService.CreateScalingPlan",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ScalingPlanName": "{{plan_name}}",
+          "ApplicationSource": {
+            "TagFilters": [
+              {
+                "Key": "sim2real-asp",
+                "Values": [
+                  "{{source_tag}}"
+                ]
+              }
+            ]
+          },
+          "ScalingInstructions": [
+            {
+              "ServiceNamespace": "dynamodb",
+              "ResourceId": "table/{{table_name}}",
+              "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+              "MinCapacity": 1,
+              "MaxCapacity": 10,
+              "TargetTrackingConfigurations": [
+                {
+                  "PredefinedScalingMetricSpecification": {
+                    "PredefinedScalingMetricType": "DynamoDBReadCapacityUtilization"
+                  },
+                  "TargetValue": 50.0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPlanVersion": 1
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "autoscaling-plans",
+      "operation": "DescribeScalingPlans",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleScalingPlannerFrontendService.DescribeScalingPlans",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ScalingPlanNames": [
+            "{{plan_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPlans": [
+            {
+              "ApplicationSource": {
+                "TagFilters": [
+                  {
+                    "Key": "sim2real-asp",
+                    "Values": [
+                      "{{source_tag}}"
+                    ]
+                  }
+                ]
+              },
+              "CreationTime": 1793135063.862,
+              "LastMutatingRequestTime": 1793135063.862,
+              "ScalingInstructions": [
+                {
+                  "MaxCapacity": 10,
+                  "MinCapacity": 1,
+                  "ResourceId": "table/{{table_name}}",
+                  "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+                  "ServiceNamespace": "dynamodb",
+                  "TargetTrackingConfigurations": [
+                    {
+                      "PredefinedScalingMetricSpecification": {
+                        "PredefinedScalingMetricType": "DynamoDBReadCapacityUtilization"
+                      },
+                      "TargetValue": 50.0
+                    }
+                  ]
+                }
+              ],
+              "ScalingPlanName": "{{plan_name}}",
+              "ScalingPlanVersion": 1,
+              "StatusCode": "Active",
+              "StatusMessage": "Scaling plan has been created and applied to all resources.",
+              "StatusStartTime": 1793135065.714
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.ScalingPlans[0].CreationTime",
+            "policy": "type"
+          },
+          {
+            "path": "$.ScalingPlans[0].LastMutatingRequestTime",
+            "policy": "type"
+          },
+          {
+            "path": "$.ScalingPlans[0].StatusStartTime",
+            "policy": "type"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "poll": {
+        "path": "$.ScalingPlans[0].StatusCode",
+        "until": [
+          "Active"
+        ],
+        "fail_on": [
+          "CreationFailed"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "autoscaling-plans",
+      "operation": "DeleteScalingPlan",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleScalingPlannerFrontendService.DeleteScalingPlan",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ScalingPlanName": "{{plan_name}}",
+          "ScalingPlanVersion": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "autoscaling-plans",
+      "operation": "DescribeScalingPlans",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleScalingPlannerFrontendService.DescribeScalingPlans",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ScalingPlanNames": [
+            "{{plan_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalingPlans": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true,
+      "poll": {
+        "path": "$.ScalingPlans",
+        "until_count": 0,
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "autoscaling-plans",
+      "operation": "DeleteScalingPlan",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleScalingPlannerFrontendService.DeleteScalingPlan",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ScalingPlanName": "{{plan_name}}",
+          "ScalingPlanVersion": 1
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ObjectNotFoundException",
+          "Message": "No scaling plan found for scaling plan name: {{plan_name}}, version: 1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "application-autoscaling",
+      "operation": "DeregisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeregisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ObjectNotFoundException",
+          "Message": "No scalable target found for service namespace: dynamodb, resource ID: table/{{table_name}}, scalable dimension: dynamodb:table:ReadCapacityUnits"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

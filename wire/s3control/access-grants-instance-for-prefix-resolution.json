@@ -1,0 +1,262 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3control-access-grants-instance-for-prefix-resolution",
+  "scenario": "access-grants-instance-for-prefix-resolution",
+  "task": "Resolving which Access Grants instance covers an S3 prefix answers with the account's own instance for a bucket that exists, and rejects a prefix naming a bucket that does not — the bucket, not the instance, is what it validates.",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3control",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3control"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3c-agp-bkt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent",
+      "kind": "input",
+      "pinned": "sim2real-probe-s3c-absent-4d2c9a"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3control",
+      "operation": "CreateAccessGrantsInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v20180820/accessgrantsinstance",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<CreateAccessGrantsInstanceRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><Tags><Tag><Key>sim2real</Key><Value>probe</Value></Tag></Tags></CreateAccessGrantsInstanceRequest>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateAccessGrantsInstanceResult": {
+            "CreatedAt": "<shaped-not-asserted>",
+            "AccessGrantsInstanceId": "default",
+            "AccessGrantsInstanceArn": "arn:aws:s3:{{region}}:{{account}}:access-grants/default"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreateAccessGrantsInstanceResult.CreatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessGrantsInstanceForPrefix",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accessgrantsinstance/prefix?s3prefix=s3%3A%2F%2F{{bkt}}%2F%2A",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetAccessGrantsInstanceForPrefixResult": {
+            "AccessGrantsInstanceId": "default",
+            "AccessGrantsInstanceArn": "arn:aws:s3:{{region}}:{{account}}:access-grants/default"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 24,
+        "delay": 5
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "GetAccessGrantsInstanceForPrefix",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/accessgrantsinstance/prefix?s3prefix=s3%3A%2F%2F{{absent}}%2F%2A",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "InvalidRequest",
+              "Message": "The requested S3 Bucket does not exist"
+            },
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "s3control",
+      "operation": "DeleteAccessGrantsInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/v20180820/accessgrantsinstance",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "plane:control",
+    "resource:account-singleton:s3-access-grants-instance"
+  ]
+}

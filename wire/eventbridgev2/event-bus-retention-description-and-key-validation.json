@@ -1,0 +1,630 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "eventbridgev2-event-bus-retention-description-and-key-validation",
+  "scenario": "event-bus-retention-description-and-key-validation",
+  "task": "Setup: CreateEventBus with a description and a 2-day retention period answers 200 and DescribeEventBus reaches ACTIVE. Graded task: CreateEventBus with RetentionPeriodInDays 0 or 366, or a 513-character description, is refused with InvalidInputException naming the constraint; UpdateEventBus with RetentionPeriodInDays 366 or a 513-character description is refused the same way, with a KMS key that does not exist answers AccessDeniedException KMS_KEY_NOT_FOUND, and against an absent bus answers ResourceNotFoundException; DescribeEventBus still shows the original description and retention, and ListEventBuses under the refused name prefix lists nothing. Teardown: DeleteEventBus answers 200 and DescribeEventBus 404 once it is gone.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "eventbridgev2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.eventbridgev2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bus_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ebv2-bus-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bus_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-tok-",
+      "suffix_length": 8
+    },
+    {
+      "name": "refused_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ebv2-refused-",
+      "suffix_length": 8
+    },
+    {
+      "name": "refused_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-tok-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_id",
+      "kind": "input",
+      "pinned": "a1b2c3d4e5f6a7b8c9d0e1f2a"
+    },
+    {
+      "name": "bus_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.EventBusArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "eventbridgev2",
+      "operation": "CreateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/CreateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "Name": "{{bus_name}}",
+          "ClientToken": "{{bus_token}}",
+          "Description": "kept description",
+          "StorageConfiguration": {
+            "RetentionPeriodInDays": 2
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "eventbridgev2",
+      "operation": "DescribeEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DescribeEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 4
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "CreateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/CreateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "Name": "{{refused_name}}",
+          "ClientToken": "{{refused_token}}",
+          "StorageConfiguration": {
+            "RetentionPeriodInDays": 0
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#InvalidInputException",
+          "Message": "1 validation error detected: Value '0' at 'storageConfiguration.retentionPeriodInDays' failed to satisfy constraint: Member must have value greater than or equal to 1"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "CreateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/CreateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "Name": "{{refused_name}}",
+          "ClientToken": "{{refused_token}}",
+          "StorageConfiguration": {
+            "RetentionPeriodInDays": 366
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#InvalidInputException",
+          "Message": "1 validation error detected: Value '366' at 'storageConfiguration.retentionPeriodInDays' failed to satisfy constraint: Member must have value less than or equal to 365"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "CreateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/CreateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "Name": "{{refused_name}}",
+          "ClientToken": "{{refused_token}}",
+          "Description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#InvalidInputException",
+          "Message": "1 validation error detected: Value 'ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' at 'description' failed to satisfy constraint: Member must have length less than or equal to 512"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "UpdateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/UpdateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}",
+          "StorageConfiguration": {
+            "RetentionPeriodInDays": 366
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#InvalidInputException",
+          "Message": "1 validation error detected: Value '366' at 'storageConfiguration.retentionPeriodInDays' failed to satisfy constraint: Member must have value less than or equal to 365"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "UpdateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/UpdateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}",
+          "Description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#InvalidInputException",
+          "Message": "1 validation error detected: Value 'ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' at 'description' failed to satisfy constraint: Member must have length less than or equal to 512"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "UpdateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/UpdateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}",
+          "EncryptionConfiguration": {
+            "KmsKeyIdentifier": "arn:aws:kms:{{region}}:{{account}}:key/00000000-0000-0000-0000-000000000000"
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#AccessDeniedException",
+          "Message": "KMS_KEY_NOT_FOUND: The event bus's KMS key does not exist."
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "UpdateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/UpdateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "arn:aws:events:{{region}}:{{account}}:event-busv2/{{refused_name}}/{{missing_id}}",
+          "Description": "never applied"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#ResourceNotFoundException",
+          "Message": "Resource does not exist"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "DescribeEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DescribeEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "Description": "kept description",
+          "EventBusArn": "{{bus_arn}}",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "Name": "{{bus_name}}",
+          "State": "ACTIVE",
+          "StorageConfiguration": {
+            "RetentionPeriodInDays": 2,
+            "RetentionWindowStartTime": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.StorageConfiguration.RetentionWindowStartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 4
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "ListEventBuses",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/ListEventBuses",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "NamePrefix": "{{refused_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EventBuses": []
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "eventbridgev2",
+      "operation": "DeleteEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DeleteEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "eventbridgev2",
+      "operation": "DescribeEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DescribeEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

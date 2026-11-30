@@ -1,0 +1,762 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "amplify-afs-traj-manual-deploy-job-sequencing",
+  "scenario": "afs-traj-manual-deploy-job-sequencing",
+  "task": "A fileMap CreateDeployment returns per-file upload URLs and job 1. A second CreateDeployment while job 1 is unstarted is refused BadRequest naming job 2 - yet it leaves job 2 behind as PENDING. StartDeployment with neither jobId nor sourceUrl, and with an unissued jobId, are refused. StopJob(1) cancels job 1, but CreateDeployment is refused again (naming job 3, which it also leaves PENDING); ListJobs shows 3 and 2 PENDING. Only the NEWEST job gates the next deployment: StopJob(3) lets CreateDeployment issue job 4 with a zip upload URL while job 2 stays PENDING.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "amplify",
+    "capture_region": "us-west-2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "app_name",
+      "kind": "input",
+      "pinned": "sim2real-probe-afs-jobs-61e0b7c3"
+    },
+    {
+      "name": "app_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.app.appId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "amplify",
+      "operation": "CreateApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{app_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "amplify",
+      "operation": "CreateBranch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "branchName": "main"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "CreateDeployment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches/main/deployments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "fileMap": {
+            "index.html": "4d2b6c1f0e9a8b7c6d5e4f3a2b1c0d9e"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fileUploadUrls": {
+            "index.html": "<shaped-not-asserted>"
+          },
+          "jobId": "1",
+          "zipUploadUrl": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.fileUploadUrls.index.html",
+            "policy": "shape:regex:^https://[a-z0-9.-]+/d[a-z0-9]+/main/0000000001/DEPLOY/index\\.html\\?.*X-Amz-Signature=[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "CreateDeployment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches/main/deployments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The last job(deployment) 2 was not finished, please wait until it finish or use StopJob operation to cancel it before creating a new deployment."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "StartDeployment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches/main/deployments/start",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Must specify jobId or sourceUrl for StartDeploymentRequest."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "StartDeployment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches/main/deployments/start",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "jobId": "7"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Job 7 not found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "GetJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_id}}/branches/main/jobs/1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "job": {
+            "steps": [],
+            "summary": {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000001",
+              "jobId": "1",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "PENDING"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "StopJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_id}}/branches/main/jobs/1/stop",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobSummary": {
+            "commitId": null,
+            "commitMessage": null,
+            "commitTime": null,
+            "endTime": null,
+            "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000001",
+            "jobId": "1",
+            "jobType": null,
+            "sourceUrl": null,
+            "sourceUrlType": null,
+            "startTime": null,
+            "status": "CANCELLED"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "CreateDeployment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches/main/deployments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The last job(deployment) 3 was not finished, please wait until it finish or use StopJob operation to cancel it before creating a new deployment."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "ListJobs",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_id}}/branches/main/jobs",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobSummaries": [
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000003",
+              "jobId": "3",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "PENDING"
+            },
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000002",
+              "jobId": "2",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "PENDING"
+            },
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000001",
+              "jobId": "1",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "CANCELLED"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "StopJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_id}}/branches/main/jobs/3/stop",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobSummary": {
+            "commitId": null,
+            "commitMessage": null,
+            "commitTime": null,
+            "endTime": null,
+            "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000003",
+            "jobId": "3",
+            "jobType": null,
+            "sourceUrl": null,
+            "sourceUrlType": null,
+            "startTime": null,
+            "status": "CANCELLED"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "CreateDeployment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/apps/{{app_id}}/branches/main/deployments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fileUploadUrls": null,
+          "jobId": "4",
+          "zipUploadUrl": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.zipUploadUrl",
+            "policy": "shape:regex:^https://[a-z0-9.-]+/d[a-z0-9]+/main/0000000004/DEPLOY/artifacts\\.zip\\?.*X-Amz-Signature=[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "amplify",
+      "operation": "ListJobs",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_id}}/branches/main/jobs",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "jobSummaries": [
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000004",
+              "jobId": "4",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "PENDING"
+            },
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000003",
+              "jobId": "3",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "CANCELLED"
+            },
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000002",
+              "jobId": "2",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "PENDING"
+            },
+            {
+              "commitId": null,
+              "commitMessage": null,
+              "commitTime": null,
+              "endTime": null,
+              "jobArn": "arn:aws:amplify:{{region}}:{{account}}:apps/{{app_id}}/branches/main/jobs/0000000001",
+              "jobId": "1",
+              "jobType": null,
+              "sourceUrl": null,
+              "sourceUrlType": null,
+              "startTime": null,
+              "status": "CANCELLED"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "amplify",
+      "operation": "DeleteApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "amplify",
+      "operation": "GetApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "App {{app_id}} not found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "mode": "golden"
+      },
+      "grade_body": true,
+      "expect_status": 404
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

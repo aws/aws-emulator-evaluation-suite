@@ -260,7 +260,7 @@ def _create_server(ctx, transfer, **kwargs) -> str:
 
 
 def _all_keys(s3, bucket: str, prefix: str = '') -> set[str]:
-    """Every key under `prefix`, fully paginated. The sandbox accounts are a shared pool and a
+    """Every key under `prefix`, fully paginated. The sandbox accounts are a shared account and a
     membership assertion off page one is a latent flake, not a fidelity signal."""
     keys = set()
     for page in s3.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=prefix):

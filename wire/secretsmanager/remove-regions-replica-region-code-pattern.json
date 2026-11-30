@@ -1,0 +1,501 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "secretsmanager-remove-regions-replica-region-code-pattern",
+  "scenario": "remove-regions-replica-region-code-pattern",
+  "task": "RemoveRegionsFromReplication refuses a Region written as an Availability Zone name and leaves the replica in place, while the bare Region code removes the replica, after which the primary reports no replication status at all.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "secretsmanager",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.secretsmanager"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "secretsmanager",
+      "operation": "CreateSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.CreateSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{secret_name}}",
+          "SecretString": "replica-removal-probe",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "AddReplicaRegions": [
+            {
+              "Region": "{{foreign_region}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "secretsmanager",
+      "operation": "DescribeSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.DescribeSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ARN": "{{secret_arn}}",
+          "CreatedDate": "<shaped-not-asserted>",
+          "LastChangedDate": "<shaped-not-asserted>",
+          "Name": "{{secret_name}}",
+          "PrimaryRegion": "{{region}}",
+          "ReplicationStatus": [
+            {
+              "KmsKeyId": "alias/aws/secretsmanager",
+              "Region": "{{foreign_region}}",
+              "Status": "InSync",
+              "StatusMessage": "Replication succeeded"
+            }
+          ],
+          "VersionIdsToStages": {
+            "{{version_id}}": [
+              "AWSCURRENT"
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastChangedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ReplicationStatus[0].Status",
+        "until": [
+          "InSync"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "secretsmanager",
+      "operation": "RemoveRegionsFromReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.RemoveRegionsFromReplication",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}",
+          "RemoveReplicaRegions": [
+            "{{foreign_region}}a"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value '[{{foreign_region}}a]' at 'removeReplicaRegions' failed to satisfy constraint: Member must satisfy constraint: [Member must have length less than or equal to 128, Member must have length greater than or equal to 1, Member must satisfy regular expression pattern: ^([a-z]+-)+\\d+$]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "secretsmanager",
+      "operation": "DescribeSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.DescribeSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ARN": "{{secret_arn}}",
+          "CreatedDate": "<shaped-not-asserted>",
+          "LastChangedDate": "<shaped-not-asserted>",
+          "Name": "{{secret_name}}",
+          "PrimaryRegion": "{{region}}",
+          "ReplicationStatus": [
+            {
+              "KmsKeyId": "alias/aws/secretsmanager",
+              "Region": "{{foreign_region}}",
+              "Status": "InSync",
+              "StatusMessage": "Replication succeeded"
+            }
+          ],
+          "VersionIdsToStages": {
+            "{{version_id}}": [
+              "AWSCURRENT"
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastChangedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "secretsmanager",
+      "operation": "RemoveRegionsFromReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.RemoveRegionsFromReplication",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}",
+          "RemoveReplicaRegions": [
+            "{{foreign_region}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ARN": "{{secret_arn}}",
+          "ReplicationStatus": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "secretsmanager",
+      "operation": "DescribeSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.DescribeSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ARN": "{{secret_arn}}",
+          "CreatedDate": "<shaped-not-asserted>",
+          "LastChangedDate": "<shaped-not-asserted>",
+          "Name": "{{secret_name}}",
+          "VersionIdsToStages": {
+            "{{version_id}}": [
+              "AWSCURRENT"
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastChangedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ReplicationStatus",
+        "until_absent": true,
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "secretsmanager",
+      "operation": "RemoveRegionsFromReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.RemoveRegionsFromReplication",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}",
+          "RemoveReplicaRegions": [
+            "{{foreign_region}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "secretsmanager",
+      "operation": "DescribeSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.DescribeSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.ReplicationStatus",
+        "until_absent": true,
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "secretsmanager",
+      "operation": "DeleteSecret",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "secretsmanager.DeleteSecret",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SecretId": "{{secret_name}}",
+          "ForceDeleteWithoutRecovery": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "secret_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-secretsmanager-rmp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "secret_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.ARN"
+      }
+    },
+    {
+      "name": "version_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.VersionId"
+      }
+    }
+  ]
+}

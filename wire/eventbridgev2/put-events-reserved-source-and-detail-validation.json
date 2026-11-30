@@ -1,0 +1,381 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "eventbridgev2-put-events-reserved-source-and-detail-validation",
+  "scenario": "put-events-reserved-source-and-detail-validation",
+  "task": "Setup: CreateEventBus answers 200 and DescribeEventBus reaches ACTIVE. Graded task: PutEvents with one entry whose Source starts with the reserved aws. prefix, one whose Detail is a JSON array and one well-formed entry answers 200 with FailedEntryCount 2, a per-entry ValidationError and MalformedDetail with their messages, and the good entry PUBLISHED; PutEvents with entries missing Source and DetailType is refused whole with InvalidInputException naming both members; PutEvents against an absent bus answers ResourceNotFoundException. Teardown: DeleteEventBus answers 200 and DescribeEventBus 404 once it is gone.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "eventbridgev2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.eventbridgev2"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bus_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ebv2-bus-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bus_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-tok-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_id",
+      "kind": "input",
+      "pinned": "a1b2c3d4e5f6a7b8c9d0e1f2a"
+    },
+    {
+      "name": "bus_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.EventBusArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "eventbridgev2",
+      "operation": "CreateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/CreateEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "Name": "{{bus_name}}",
+          "ClientToken": "{{bus_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "eventbridgev2",
+      "operation": "DescribeEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DescribeEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 4
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "PutEvents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/PutEvents",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}",
+          "Entries": [
+            {
+              "Source": "aws.s3",
+              "DetailType": "Object Created",
+              "Detail": "{\"key\": \"a\"}"
+            },
+            {
+              "Source": "sim2real.orders",
+              "DetailType": "OrderPlaced",
+              "Detail": "[1, 2]"
+            },
+            {
+              "Source": "sim2real.orders",
+              "DetailType": "OrderPlaced",
+              "Detail": "{\"orderId\": \"o-1\"}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Entries": [
+            {
+              "ErrorCode": "ValidationError",
+              "ErrorMessage": "Source must not start with the reserved prefix aws."
+            },
+            {
+              "ErrorCode": "MalformedDetail",
+              "ErrorMessage": "Detail is not valid JSON"
+            },
+            {
+              "EventId": "<shaped-not-asserted>",
+              "SequenceNumber": "10000000000000003000",
+              "SuccessCode": "PUBLISHED"
+            }
+          ],
+          "FailedEntryCount": 2
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Entries[2].EventId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Entries[2].SequenceNumber",
+            "policy": "shape:regex:^[0-9]{1,128}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "PutEvents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/PutEvents",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}",
+          "Entries": [
+            {
+              "DetailType": "OrderPlaced",
+              "Detail": "{}"
+            },
+            {
+              "Source": "sim2real.orders",
+              "Detail": "{}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#InvalidInputException",
+          "Message": "2 validation errors detected: Value null at 'entries.1.member.source' failed to satisfy constraint: Member must not be null; Value null at 'entries.2.member.detailType' failed to satisfy constraint: Member must not be null"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "eventbridgev2",
+      "operation": "PutEvents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/PutEvents",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "arn:aws:events:{{region}}:{{account}}:event-busv2/{{bus_name}}/{{missing_id}}",
+          "Entries": [
+            {
+              "Source": "sim2real.orders",
+              "DetailType": "OrderPlaced",
+              "Detail": "{}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "__type": "com.amazon.nexus.v20250515.exceptions#ResourceNotFoundException",
+          "Message": "Event bus not found: {{bus_name}}"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "eventbridgev2",
+      "operation": "DeleteEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DeleteEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "eventbridgev2",
+      "operation": "DescribeEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/AWSEventsV2/operation/DescribeEventBus",
+        "headers": {
+          "smithy-protocol": "rpc-v2-cbor",
+          "Content-Type": "application/cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "EventBusArn": "{{bus_arn}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

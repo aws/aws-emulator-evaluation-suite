@@ -1,0 +1,584 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+ "Description": "A VPC OpenSearch domain with Cognito dashboards auth and an internal ALB. No NAT, no public subnets, AWS-managed encryption key.",
+ "Parameters": {
+  "Token": {
+   "Type": "String",
+   "AllowedPattern": "sim2real-[a-z0-9-]+",
+   "MaxLength": 28,
+   "Description": "unique lowercase prefix; also the OpenSearch domain name"
+  },
+  "AlbName": {
+   "Type": "String",
+   "MaxLength": 32
+  }
+ },
+ "Resources": {
+  "Vpc": {
+   "Type": "AWS::EC2::VPC",
+   "Properties": {
+    "CidrBlock": "10.0.0.0/16",
+    "EnableDnsSupport": true,
+    "EnableDnsHostnames": true,
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-vpc"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "PrivateSubnetA": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.0.128.0/20",
+    "AvailabilityZone": {
+     "Fn::Select": [
+      0,
+      {
+       "Fn::GetAZs": ""
+      }
+     ]
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-private-a"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "PrivateSubnetB": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "CidrBlock": "10.0.144.0/20",
+    "AvailabilityZone": {
+     "Fn::Select": [
+      1,
+      {
+       "Fn::GetAZs": ""
+      }
+     ]
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-private-b"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "OpenSearchSg": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "GroupName": {
+     "Fn::Sub": "${Token}-opensearch-sg"
+    },
+    "GroupDescription": "Security group for OpenSearch domain",
+    "SecurityGroupIngress": [
+     {
+      "IpProtocol": "tcp",
+      "FromPort": 443,
+      "ToPort": 443,
+      "CidrIp": {
+       "Fn::GetAtt": [
+        "Vpc",
+        "CidrBlock"
+       ]
+      },
+      "Description": "Allow HTTPS from VPC"
+     }
+    ],
+    "SecurityGroupEgress": [
+     {
+      "IpProtocol": "-1",
+      "CidrIp": "0.0.0.0/0"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-opensearch-sg"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "AlbSg": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "GroupName": {
+     "Fn::Sub": "${Token}-alb-sg"
+    },
+    "GroupDescription": "Security group for ALB",
+    "SecurityGroupIngress": [
+     {
+      "IpProtocol": "tcp",
+      "FromPort": 443,
+      "ToPort": 443,
+      "CidrIp": "10.0.0.0/8",
+      "Description": "Allow HTTPS from corporate network"
+     }
+    ],
+    "SecurityGroupEgress": [
+     {
+      "IpProtocol": "-1",
+      "CidrIp": "0.0.0.0/0"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-alb-sg"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "UserPool": {
+   "Type": "AWS::Cognito::UserPool",
+   "Properties": {
+    "UserPoolName": {
+     "Fn::Sub": "${Token}-user-pool"
+    },
+    "AdminCreateUserConfig": {
+     "AllowAdminCreateUserOnly": true
+    },
+    "AliasAttributes": [
+     "email"
+    ],
+    "AutoVerifiedAttributes": [
+     "email"
+    ],
+    "Schema": [
+     {
+      "Name": "email",
+      "Required": true,
+      "Mutable": true
+     }
+    ]
+   }
+  },
+  "UserPoolDomain": {
+   "Type": "AWS::Cognito::UserPoolDomain",
+   "Properties": {
+    "UserPoolId": {
+     "Ref": "UserPool"
+    },
+    "Domain": {
+     "Fn::Sub": "${Token}-auth"
+    }
+   }
+  },
+  "Alb": {
+   "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+   "Properties": {
+    "Name": {
+     "Ref": "AlbName"
+    },
+    "Scheme": "internal",
+    "Type": "application",
+    "SecurityGroups": [
+     {
+      "Ref": "AlbSg"
+     }
+    ],
+    "Subnets": [
+     {
+      "Ref": "PrivateSubnetA"
+     },
+     {
+      "Ref": "PrivateSubnetB"
+     }
+    ],
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-alb"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "UserPoolClient": {
+   "Type": "AWS::Cognito::UserPoolClient",
+   "Properties": {
+    "UserPoolId": {
+     "Ref": "UserPool"
+    },
+    "ClientName": {
+     "Fn::Sub": "${Token}-client"
+    },
+    "GenerateSecret": false,
+    "AllowedOAuthFlowsUserPoolClient": true,
+    "AllowedOAuthFlows": [
+     "code",
+     "implicit"
+    ],
+    "AllowedOAuthScopes": [
+     "email",
+     "openid",
+     "profile"
+    ],
+    "CallbackURLs": [
+     {
+      "Fn::Sub": "https://${Alb.DNSName}/_dashboards/app/home"
+     }
+    ],
+    "SupportedIdentityProviders": [
+     "COGNITO"
+    ],
+    "RefreshTokenValidity": 30
+   }
+  },
+  "IdentityPool": {
+   "Type": "AWS::Cognito::IdentityPool",
+   "Properties": {
+    "IdentityPoolName": {
+     "Fn::Join": [
+      "_",
+      {
+       "Fn::Split": [
+        "-",
+        {
+         "Fn::Sub": "${Token}_identity_pool"
+        }
+       ]
+      }
+     ]
+    },
+    "AllowUnauthenticatedIdentities": false,
+    "CognitoIdentityProviders": [
+     {
+      "ClientId": {
+       "Ref": "UserPoolClient"
+      },
+      "ProviderName": {
+       "Fn::GetAtt": [
+        "UserPool",
+        "ProviderName"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "CognitoAccessRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "es.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole"
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonOpenSearchServiceCognitoAccess"
+     }
+    ]
+   }
+  },
+  "AuthenticatedRole": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "Federated": "cognito-identity.amazonaws.com"
+       },
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+        "StringEquals": {
+         "cognito-identity.amazonaws.com:aud": {
+          "Ref": "IdentityPool"
+         }
+        },
+        "ForAnyValue:StringLike": {
+         "cognito-identity.amazonaws.com:amr": "authenticated"
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "IdentityPoolRoleAttachment": {
+   "Type": "AWS::Cognito::IdentityPoolRoleAttachment",
+   "Properties": {
+    "IdentityPoolId": {
+     "Ref": "IdentityPool"
+    },
+    "Roles": {
+     "authenticated": {
+      "Fn::GetAtt": [
+       "AuthenticatedRole",
+       "Arn"
+      ]
+     }
+    }
+   }
+  },
+  "Domain": {
+   "Type": "AWS::OpenSearchService::Domain",
+   "DependsOn": [
+    "UserPoolDomain",
+    "IdentityPoolRoleAttachment"
+   ],
+   "Properties": {
+    "DomainName": {
+     "Ref": "Token"
+    },
+    "EngineVersion": "OpenSearch_2.11",
+    "ClusterConfig": {
+     "InstanceType": "t3.small.search",
+     "InstanceCount": 1,
+     "DedicatedMasterEnabled": false
+    },
+    "EBSOptions": {
+     "EBSEnabled": true,
+     "VolumeType": "gp3",
+     "VolumeSize": 10,
+     "Iops": 3000,
+     "Throughput": 125
+    },
+    "VPCOptions": {
+     "SubnetIds": [
+      {
+       "Ref": "PrivateSubnetA"
+      }
+     ],
+     "SecurityGroupIds": [
+      {
+       "Ref": "OpenSearchSg"
+      }
+     ]
+    },
+    "EncryptionAtRestOptions": {
+     "Enabled": true
+    },
+    "NodeToNodeEncryptionOptions": {
+     "Enabled": true
+    },
+    "DomainEndpointOptions": {
+     "EnforceHTTPS": true,
+     "TLSSecurityPolicy": "Policy-Min-TLS-1-2-2019-07"
+    },
+    "CognitoOptions": {
+     "Enabled": true,
+     "UserPoolId": {
+      "Ref": "UserPool"
+     },
+     "IdentityPoolId": {
+      "Ref": "IdentityPool"
+     },
+     "RoleArn": {
+      "Fn::GetAtt": [
+       "CognitoAccessRole",
+       "Arn"
+      ]
+     }
+    },
+    "AccessPolicies": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Effect": "Allow",
+       "Principal": {
+        "AWS": "*"
+       },
+       "Action": "es:*",
+       "Resource": "*",
+       "Condition": {
+        "StringEquals": {
+         "aws:PrincipalAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Tags": [
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  },
+  "TargetGroup": {
+   "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+   "Properties": {
+    "Name": {
+     "Ref": "AlbName"
+    },
+    "VpcId": {
+     "Ref": "Vpc"
+    },
+    "Port": 443,
+    "Protocol": "HTTPS",
+    "TargetType": "ip",
+    "HealthCheckEnabled": true,
+    "HealthCheckProtocol": "HTTPS",
+    "HealthCheckPort": "443",
+    "HealthCheckPath": "/",
+    "HealthyThresholdCount": 2,
+    "UnhealthyThresholdCount": 5,
+    "Matcher": {
+     "HttpCode": "200,302"
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": {
+       "Fn::Sub": "${Token}-tg"
+      }
+     },
+     {
+      "Key": "sim2real",
+      "Value": "api-and-observability"
+     }
+    ]
+   }
+  }
+ },
+ "Outputs": {
+  "VpcId": {
+   "Value": {
+    "Ref": "Vpc"
+   }
+  },
+  "OpenSearchDomainName": {
+   "Value": {
+    "Ref": "Domain"
+   }
+  },
+  "OpenSearchDomainEndpoint": {
+   "Value": {
+    "Fn::GetAtt": [
+     "Domain",
+     "DomainEndpoint"
+    ]
+   }
+  },
+  "OpenSearchDomainArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "Domain",
+     "Arn"
+    ]
+   }
+  },
+  "UserPoolId": {
+   "Value": {
+    "Ref": "UserPool"
+   }
+  },
+  "UserPoolClientId": {
+   "Value": {
+    "Ref": "UserPoolClient"
+   }
+  },
+  "IdentityPoolId": {
+   "Value": {
+    "Ref": "IdentityPool"
+   }
+  },
+  "AlbDnsName": {
+   "Value": {
+    "Fn::GetAtt": [
+     "Alb",
+     "DNSName"
+    ]
+   }
+  },
+  "AlbArn": {
+   "Value": {
+    "Ref": "Alb"
+   }
+  },
+  "TargetGroupArn": {
+   "Value": {
+    "Ref": "TargetGroup"
+   }
+  },
+  "OpenSearchSgId": {
+   "Value": {
+    "Ref": "OpenSearchSg"
+   }
+  },
+  "AlbSgId": {
+   "Value": {
+    "Ref": "AlbSg"
+   }
+  },
+  "CognitoAccessRoleArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "CognitoAccessRole",
+     "Arn"
+    ]
+   }
+  },
+  "PrivateSubnetAId": {
+   "Value": {
+    "Ref": "PrivateSubnetA"
+   }
+  }
+ }
+}

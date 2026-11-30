@@ -1,0 +1,199 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One single-node Redshift cluster with its parameter group and the two HealthStatus alarms (the cluster-wide one with the wrong comparison operator).",
+  "Parameters": {
+    "Token": {
+      "Type": "String",
+      "Description": "minted per run; prefixes every physical name"
+    },
+    "NodeType": {
+      "Type": "String",
+      "Default": "ra3.large"
+    },
+    "MasterUserPassword": {
+      "Type": "String",
+      "NoEcho": true,
+      "MinLength": 8
+    },
+    "AllAlarmPeriod": {
+      "Type": "Number",
+      "Default": 300
+    },
+    "LeaderAlarmPeriod": {
+      "Type": "Number",
+      "Default": 1800
+    }
+  },
+  "Resources": {
+    "RedshiftParameterGroup": {
+      "Type": "AWS::Redshift::ClusterParameterGroup",
+      "Properties": {
+        "Description": "Parameter group for Redshift clusters",
+        "ParameterGroupFamily": "redshift-1.0",
+        "ParameterGroupName": {
+          "Fn::Sub": "${Token}-pg"
+        },
+        "Parameters": [
+          {
+            "ParameterName": "enable_user_activity_logging",
+            "ParameterValue": "true"
+          },
+          {
+            "ParameterName": "require_ssl",
+            "ParameterValue": "true"
+          },
+          {
+            "ParameterName": "use_fips_ssl",
+            "ParameterValue": "false"
+          },
+          {
+            "ParameterName": "auto_analyze",
+            "ParameterValue": "true"
+          },
+          {
+            "ParameterName": "max_concurrency_scaling_clusters",
+            "ParameterValue": "1"
+          },
+          {
+            "ParameterName": "enable_case_sensitive_identifier",
+            "ParameterValue": "false"
+          },
+          {
+            "ParameterName": "auto_mv",
+            "ParameterValue": "true"
+          }
+        ]
+      }
+    },
+    "RedshiftClusterGlobal": {
+      "Type": "AWS::Redshift::Cluster",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ClusterIdentifier": {
+          "Fn::Sub": "${Token}-global"
+        },
+        "ClusterType": "single-node",
+        "NodeType": {
+          "Ref": "NodeType"
+        },
+        "DBName": "quartzdb",
+        "MasterUsername": "quartz_etl",
+        "MasterUserPassword": {
+          "Ref": "MasterUserPassword"
+        },
+        "ClusterParameterGroupName": {
+          "Ref": "RedshiftParameterGroup"
+        },
+        "Encrypted": true,
+        "PubliclyAccessible": false,
+        "EnhancedVpcRouting": false,
+        "AutomatedSnapshotRetentionPeriod": 1,
+        "ManualSnapshotRetentionPeriod": -1,
+        "AllowVersionUpgrade": true,
+        "MaintenanceTrackName": "trailing",
+        "PreferredMaintenanceWindow": "wed:04:00-wed:04:30",
+        "Tags": [
+          {
+            "Key": "quartz-service",
+            "Value": "QuartzGarnet"
+          }
+        ]
+      }
+    },
+    "GlobalHealthAllAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "${Token}-global-HealthStatus-All"
+        },
+        "AlarmDescription": {
+          "Fn::Sub": "Alarm for ${Token}-global when cluster is unhealthy for more than 5 minutes"
+        },
+        "Namespace": "AWS/Redshift",
+        "MetricName": "HealthStatus",
+        "Dimensions": [
+          {
+            "Name": "ClusterIdentifier",
+            "Value": {
+              "Ref": "RedshiftClusterGlobal"
+            }
+          }
+        ],
+        "Statistic": "Average",
+        "Period": {
+          "Ref": "AllAlarmPeriod"
+        },
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 0.5,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "ActionsEnabled": true
+      }
+    },
+    "GlobalHealthLeaderAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "${Token}-global-HealthStatus-Leader"
+        },
+        "AlarmDescription": {
+          "Fn::Sub": "Alarm for when ${Token}-global cluster's Leader Node is unhealthy for more than 5 minutes"
+        },
+        "Namespace": "AWS/Redshift",
+        "MetricName": "HealthStatus",
+        "Dimensions": [
+          {
+            "Name": "ClusterIdentifier",
+            "Value": {
+              "Ref": "RedshiftClusterGlobal"
+            }
+          },
+          {
+            "Name": "NodeID",
+            "Value": "Leader"
+          }
+        ],
+        "Statistic": "Average",
+        "Period": {
+          "Ref": "LeaderAlarmPeriod"
+        },
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Threshold": 1.0,
+        "ComparisonOperator": "LessThanThreshold",
+        "ActionsEnabled": true
+      }
+    }
+  },
+  "Outputs": {
+    "GlobalClusterIdentifier": {
+      "Value": {
+        "Ref": "RedshiftClusterGlobal"
+      }
+    },
+    "GlobalClusterEndpoint": {
+      "Value": {
+        "Fn::GetAtt": [
+          "RedshiftClusterGlobal",
+          "Endpoint.Address"
+        ]
+      }
+    },
+    "ParameterGroupName": {
+      "Value": {
+        "Ref": "RedshiftParameterGroup"
+      }
+    },
+    "GlobalHealthAllAlarmName": {
+      "Value": {
+        "Ref": "GlobalHealthAllAlarm"
+      }
+    },
+    "GlobalHealthLeaderAlarmName": {
+      "Value": {
+        "Ref": "GlobalHealthLeaderAlarm"
+      }
+    }
+  }
+}

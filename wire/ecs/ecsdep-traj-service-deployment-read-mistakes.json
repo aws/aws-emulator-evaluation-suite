@@ -1,0 +1,1230 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ecs-ecsdep-traj-service-deployment-read-mistakes",
+  "scenario": "ecsdep-traj-service-deployment-read-mistakes",
+  "task": "An agent reading the service's deployment history forgets the service, lower-cases a status filter, overshoots maxResults, filters on an ancient window, replays a made-up token, feeds DescribeServiceDeployments the service ARN or the DescribeServices deployment id, overshoots the 20-ARN batch, and hands DescribeServiceRevisions a deployment ARN; each is refused with its own message, and the corrected list -> describe deployment -> describe revision chain returns the settled deployment and the revision's task definition and network.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "ecs",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:deploy",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "cluster",
+      "kind": "input",
+      "pinned": "sim2real-probe-ecsdep-read-cl-f6c4d218"
+    },
+    {
+      "name": "fam",
+      "kind": "input",
+      "pinned": "sim2real-probe-ecsdep-read-td-f6c4d218"
+    },
+    {
+      "name": "svc",
+      "kind": "input",
+      "pinned": "sim2real-probe-ecsdep-read-svc-f6c4d218"
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "step": 1,
+        "path": "$.CreateVpcResponse.vpc.vpcId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "subnet_id",
+      "kind": "minted",
+      "origin": {
+        "step": 2,
+        "path": "$.CreateSubnetResponse.subnet.subnetId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "td1",
+      "kind": "minted",
+      "origin": {
+        "step": 4,
+        "path": "$.taskDefinition.taskDefinitionArn",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "ecs_dep_id",
+      "kind": "minted",
+      "origin": {
+        "step": 5,
+        "path": "$.service.deployments[0].id",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "dep_num",
+      "kind": "minted",
+      "origin": {
+        "step": 5,
+        "path": "$.service.deployments[0].id",
+        "phase": "setup"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    },
+    {
+      "name": "dep1",
+      "kind": "minted",
+      "origin": {
+        "step": 11,
+        "path": "$.serviceDeployments[0].serviceDeploymentArn",
+        "phase": "task"
+      }
+    },
+    {
+      "name": "rev1",
+      "kind": "minted",
+      "origin": {
+        "step": 11,
+        "path": "$.serviceDeployments[0].targetServiceRevisionArn",
+        "phase": "task"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateVpc",
+          "Version": "2016-11-15",
+          "CidrBlock": "10.146.0.0/24",
+          "TagSpecification.1.ResourceType": "vpc",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{cluster}}",
+          "TagSpecification.1.Tag.2.Key": "sim2real",
+          "TagSpecification.1.Tag.2.Value": "wire-probe"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSubnet",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "CidrBlock": "10.146.0.0/26",
+          "TagSpecification.1.ResourceType": "subnet",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{cluster}}",
+          "TagSpecification.1.Tag.2.Key": "sim2real",
+          "TagSpecification.1.Tag.2.Value": "wire-probe"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "ecs",
+      "operation": "CreateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.CreateCluster",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "clusterName": "{{cluster}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "ecs",
+      "operation": "RegisterTaskDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.RegisterTaskDefinition",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "family": "{{fam}}",
+          "networkMode": "awsvpc",
+          "requiresCompatibilities": [
+            "FARGATE"
+          ],
+          "cpu": "256",
+          "memory": "512",
+          "containerDefinitions": [
+            {
+              "name": "app",
+              "image": "public.ecr.aws/docker/library/busybox:latest",
+              "essential": true,
+              "command": [
+                "sleep",
+                "3600"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "ecs",
+      "operation": "CreateService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.CreateService",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "serviceName": "{{svc}}",
+          "taskDefinition": "{{td1}}",
+          "desiredCount": 0,
+          "launchType": "FARGATE",
+          "networkConfiguration": {
+            "awsvpcConfiguration": {
+              "subnets": [
+                "{{subnet_id}}"
+              ],
+              "assignPublicIp": "DISABLED"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "ListServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.ListServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "The Service ARN provided is invalid."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "ListServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.ListServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "service": "{{svc}}",
+          "status": [
+            "successful"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "1 validation error detected: Value '[successful]' at 'statusFilter' failed to satisfy constraint: Member must satisfy constraint: [Member must satisfy enum value set: [IN_PROGRESS, CREATED, ROLLBACK_IN_PROGRESS, STOPPED, STOP_REQUESTED, ROLLBACK_REQUESTED, ROLLBACK_SUCCESSFUL, PENDING, ROLLBACK_FAILED, SUCCESSFUL]]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "ListServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.ListServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "service": "{{svc}}",
+          "maxResults": 101
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "Max results must be between 1 and 100"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "ListServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.ListServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "service": "{{svc}}",
+          "createdAt": {
+            "after": 1000,
+            "before": 2000
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "Before and After time filter must be within the last 3 months."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "ListServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.ListServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "service": "{{svc}}",
+          "nextToken": "bogus"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "Invalid parameter: NextToken"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "ListServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.ListServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "service": "{{svc}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "serviceDeployments": [
+            {
+              "serviceDeploymentArn": "arn:aws:ecs:{{region}}:{{account}}:service-deployment/{{cluster}}/{{svc}}/mHA5bDu4gwmbiU1-6acUI",
+              "serviceArn": "arn:aws:ecs:{{region}}:{{account}}:service/{{cluster}}/{{svc}}",
+              "clusterArn": "arn:aws:ecs:{{region}}:{{account}}:cluster/{{cluster}}",
+              "status": "SUCCESSFUL",
+              "targetServiceRevisionArn": "arn:aws:ecs:{{region}}:{{account}}:service-revision/{{cluster}}/{{svc}}/{{dep_num}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.serviceDeployments[0].serviceDeploymentArn",
+            "policy": "shape:regex:^arn:aws:ecs:[a-z0-9-]+:[0-9]{12}:service-deployment/sim2real-probe-[a-z0-9-]+/sim2real-probe-[a-z0-9-]+/[A-Za-z0-9_-]{21}$"
+          }
+        ],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.serviceDeployments[0].status",
+        "until": [
+          "SUCCESSFUL",
+          "STOPPED",
+          "ROLLBACK_SUCCESSFUL",
+          "ROLLBACK_FAILED"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServices",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServices",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "services": [
+            "{{svc}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "failures": [],
+          "services": [
+            {
+              "serviceName": "{{svc}}",
+              "serviceArn": "arn:aws:ecs:{{region}}:{{account}}:service/{{cluster}}/{{svc}}",
+              "clusterArn": "arn:aws:ecs:{{region}}:{{account}}:cluster/{{cluster}}",
+              "status": "ACTIVE",
+              "taskDefinition": "{{td1}}",
+              "desiredCount": 0,
+              "launchType": "FARGATE",
+              "deployments": [
+                {
+                  "id": "{{ecs_dep_id}}",
+                  "status": "PRIMARY",
+                  "taskDefinition": "{{td1}}"
+                }
+              ]
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceDeploymentArns": [
+            "arn:aws:ecs:{{region}}:{{account}}:service/{{cluster}}/{{svc}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "The Service ARN provided is invalid."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceDeploymentArns": [
+            "{{ecs_dep_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "The Service ARN provided is invalid."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceDeploymentArns": [
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}",
+            "{{dep1}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "Service Deployment ARN count cannot exceed 20"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceDeployments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceDeployments",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceDeploymentArns": [
+            "{{dep1}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "failures": [],
+          "serviceDeployments": [
+            {
+              "serviceDeploymentArn": "{{dep1}}",
+              "serviceArn": "arn:aws:ecs:{{region}}:{{account}}:service/{{cluster}}/{{svc}}",
+              "clusterArn": "arn:aws:ecs:{{region}}:{{account}}:cluster/{{cluster}}",
+              "status": "SUCCESSFUL",
+              "targetServiceRevision": {
+                "arn": "{{rev1}}"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceRevisions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceRevisions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceRevisionArns": [
+            "{{dep1}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "The Service ARN provided is invalid."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceRevisions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceRevisions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceRevisionArns": [
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}",
+            "{{rev1}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "Service Revision ARN count cannot exceed 20"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "ecs",
+      "operation": "DescribeServiceRevisions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServiceRevisions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceRevisionArns": [
+            "{{rev1}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "failures": [],
+          "serviceRevisions": [
+            {
+              "serviceRevisionArn": "{{rev1}}",
+              "serviceArn": "arn:aws:ecs:{{region}}:{{account}}:service/{{cluster}}/{{svc}}",
+              "clusterArn": "arn:aws:ecs:{{region}}:{{account}}:cluster/{{cluster}}",
+              "taskDefinition": "{{td1}}",
+              "launchType": "FARGATE",
+              "containerImages": [
+                {
+                  "containerName": "app",
+                  "image": "public.ecr.aws/docker/library/busybox:latest"
+                }
+              ],
+              "networkConfiguration": {
+                "awsvpcConfiguration": {
+                  "assignPublicIp": "DISABLED",
+                  "subnets": [
+                    "{{subnet_id}}"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "ecs",
+      "operation": "DeleteService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DeleteService",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "service": "{{svc}}",
+          "force": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "ecs",
+      "operation": "DescribeServices",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DescribeServices",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}",
+          "services": [
+            "{{svc}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.services[0].status",
+        "until": [
+          "INACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "ecs",
+      "operation": "DeleteCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DeleteCluster",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "cluster": "{{cluster}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "ecs",
+      "operation": "DeregisterTaskDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DeregisterTaskDefinition",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "taskDefinition": "{{td1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "ecs",
+      "operation": "DeleteTaskDefinitions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerServiceV20141113.DeleteTaskDefinitions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "taskDefinitions": [
+            "{{td1}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSubnet",
+          "Version": "2016-11-15",
+          "SubnetId": "{{subnet_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteVpc",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    }
+  ]
+}

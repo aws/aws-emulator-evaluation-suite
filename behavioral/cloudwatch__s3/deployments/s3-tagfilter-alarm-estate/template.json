@@ -1,0 +1,79 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "A serverless app's S3 storage estate: the metrics bucket with its three-arm metrics configuration partition, plus one decoy alarm on the PREFIX arm. See Metadata.",
+  "Metadata": {
+    "Sim2RealCarve": {
+      "kept": [
+        "all three metrics configurations verbatim: EntireBucket with no filter, ImportantPrefix with Prefix 'important/', ImportantTag with TagFilters priority=high"
+      ],
+      "added": [
+        "DecoyPrefixArmAlarm: an AWS/S3 AllRequests alarm on BucketName + FilterId=ImportantPrefix. Upstream deploys no alarm on this bucket, so the task's answer (no alarm consumes the tag-filtered metric) is an ABSENCE; the decoy is its differential barrier. It proves the alarm survey sees alarms on this bucket at all, and that the answer comes from joining on FilterId, not on BucketName alone. The answer is unchanged by it"
+      ],
+      "dropped": [
+        "Custom::S3AutoDeleteObjectsCustomResourceProvider (CDK autoDeleteObjects:true) -- a Lambda plus a bootstrap asset absent in a fresh account. Nothing in the replay writes an object, so the plain DeletionPolicy Delete bucket deletes cleanly",
+        "the eight sibling buckets of the upstream stack, which no assertion on this task reaches",
+        "the enforceSSL bucket policy -- orthogonal to the metrics sub-resource"
+      ],
+      "names": "every physical name arrives as a Parameter from ctx.unique_name; nothing is pinned"
+    }
+  },
+  "Parameters": {
+    "MetricsBucketName": {"Type": "String", "Description": "ctx.unique_name('sim2real-tfa-e2e-')"},
+    "DecoyAlarmName": {"Type": "String", "Description": "ctx.unique_name('sim2real-tfa-e2e-decoy-')"},
+    "TagFilterKey": {"Type": "String", "Description": "the tag key the third arm filters on"},
+    "TagFilterValue": {"Type": "String", "Description": "the tag value the third arm filters on"},
+    "MetricsPrefix": {"Type": "String", "Description": "the prefix the second arm filters on"}
+  },
+  "Resources": {
+    "MetricsBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BucketName": {"Ref": "MetricsBucketName"},
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "MetricsConfigurations": [
+          {"Id": "EntireBucket"},
+          {"Id": "ImportantPrefix", "Prefix": {"Ref": "MetricsPrefix"}},
+          {
+            "Id": "ImportantTag",
+            "TagFilters": [
+              {"Key": {"Ref": "TagFilterKey"}, "Value": {"Ref": "TagFilterValue"}}
+            ]
+          }
+        ]
+      }
+    },
+    "DecoyPrefixArmAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": {"Ref": "DecoyAlarmName"},
+        "Namespace": "AWS/S3",
+        "MetricName": "AllRequests",
+        "Dimensions": [
+          {"Name": "BucketName", "Value": {"Ref": "MetricsBucket"}},
+          {"Name": "FilterId", "Value": "ImportantPrefix"}
+        ],
+        "Statistic": "Sum",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Threshold": 100,
+        "ComparisonOperator": "GreaterThanThreshold"
+      }
+    }
+  },
+  "Outputs": {
+    "MetricsBucketName": {"Value": {"Ref": "MetricsBucket"}},
+    "DecoyAlarmName": {"Value": {"Ref": "DecoyPrefixArmAlarm"}}
+  }
+}

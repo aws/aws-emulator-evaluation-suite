@@ -1,0 +1,416 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodbstreams-get-shard-iterator-sequence-number-length-bounds",
+  "scenario": "get-shard-iterator-sequence-number-length-bounds",
+  "task": "GetShardIterator's SequenceNumber length bounds against a real, enabled stream: a 5-character SequenceNumber under AT_SEQUENCE_NUMBER and under AFTER_SEQUENCE_NUMBER, and a 41-character one, each refused with its own ValidationException message, after the TRIM_HORIZON iterator the same shard accepts, so each refusal is of the argument and not of the shard.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodbstreams",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.dynamodbstreams"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dbs-seqlen-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.TableDescription.LatestStreamArn"
+      }
+    },
+    {
+      "name": "shard_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.StreamDescription.Shards[0].ShardId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST",
+          "StreamSpecification": {
+            "StreamEnabled": true,
+            "StreamViewType": "KEYS_ONLY"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "dynamodbstreams",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDBStreams_20120810.DescribeStream",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "StreamArn": "{{stream_arn}}",
+          "Limit": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamDescription": {
+            "CreationRequestDateTime": 1792702877.259,
+            "KeySchema": [
+              {
+                "__type": "com.amazonaws.dynamodb.v20120810#KeySchemaElement",
+                "AttributeName": "pk",
+                "KeyType": "HASH"
+              }
+            ],
+            "LastEvaluatedShardId": "<shaped-not-asserted>",
+            "Shards": [
+              {
+                "SequenceNumberRange": {
+                  "StartingSequenceNumber": "<shaped-not-asserted>"
+                },
+                "ShardId": "<shaped-not-asserted>"
+              }
+            ],
+            "StreamArn": "{{stream_arn}}",
+            "StreamLabel": "<shaped-not-asserted>",
+            "StreamStatus": "ENABLED",
+            "StreamViewType": "KEYS_ONLY",
+            "TableName": "{{table_name}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamDescription.CreationRequestDateTime",
+            "policy": "type"
+          },
+          {
+            "path": "$.StreamDescription.LastEvaluatedShardId",
+            "policy": "shape:regex:^shardId-[0-9]{20}-[0-9a-f]{8}$"
+          },
+          {
+            "path": "$.StreamDescription.Shards[0].SequenceNumberRange.StartingSequenceNumber",
+            "policy": "shape:regex:^[0-9]{21,40}$"
+          },
+          {
+            "path": "$.StreamDescription.Shards[0].ShardId",
+            "policy": "shape:regex:^shardId-[0-9]{20}-[0-9a-f]{8}$"
+          },
+          {
+            "path": "$.StreamDescription.StreamLabel",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.StreamDescription.StreamStatus",
+        "until": [
+          "ENABLED"
+        ],
+        "max_attempts": 60,
+        "delay": 3.0
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "dynamodbstreams",
+      "operation": "GetShardIterator",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDBStreams_20120810.GetShardIterator",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "StreamArn": "{{stream_arn}}",
+          "ShardId": "{{shard_id}}",
+          "ShardIteratorType": "TRIM_HORIZON"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ShardIterator": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ShardIterator",
+            "policy": "shape:regex:^arn:aws:dynamodb:[a-z0-9-]+:[0-9]{12}:table/sim2real-probe-dbs-seqlen-[0-9a-f]{8}/stream/[0-9-]+T[0-9:.]+[|][-A-Za-z0-9+/=.:|]+$"
+          }
+        ],
+        "ignore": []
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 60,
+        "delay": 3.0
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dynamodbstreams",
+      "operation": "GetShardIterator",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDBStreams_20120810.GetShardIterator",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "StreamArn": "{{stream_arn}}",
+          "ShardId": "{{shard_id}}",
+          "ShardIteratorType": "AT_SEQUENCE_NUMBER",
+          "SequenceNumber": "12345"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Value at 'sequenceNumber' failed to satisfy constraint: Member must have length greater than or equal to 21"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodbstreams",
+      "operation": "GetShardIterator",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDBStreams_20120810.GetShardIterator",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "StreamArn": "{{stream_arn}}",
+          "ShardId": "{{shard_id}}",
+          "ShardIteratorType": "AFTER_SEQUENCE_NUMBER",
+          "SequenceNumber": "12345"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Value at 'sequenceNumber' failed to satisfy constraint: Member must have length greater than or equal to 21"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodbstreams",
+      "operation": "GetShardIterator",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDBStreams_20120810.GetShardIterator",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "StreamArn": "{{stream_arn}}",
+          "ShardId": "{{shard_id}}",
+          "ShardIteratorType": "AT_SEQUENCE_NUMBER",
+          "SequenceNumber": "11111111111111111111111111111111111111111"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "1 validation error detected: Value at 'sequenceNumber' failed to satisfy constraint: Member must have length less than or equal to 40"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    }
+  ]
+}

@@ -2,7 +2,8 @@
 
 A customer of an emulator sets one endpoint URL and reaches every host the emulator publishes
 without rerouting, resolving or re-signing. A URL or host a fidelity test is handed that no such
-customer can use fails the test (``PublishedUrlRejected``) before anything is dialed.
+customer can use fails the test (``PublishedUrlRejected``) before anything is dialed; in a wire
+wire fidelity test's answer it is a ``published_url`` difference.
 """
 
 import functools
@@ -11,49 +12,47 @@ import json
 import os
 import re
 import socket
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 import botocore
 
 from fidelity_tests_runner.target import (
-    PRIVATE_NETWORKS,
+    is_private_address,
     is_strict_loopback_host,
-    partition_suffixes,
+    under_partition,
     validate_endpoint,
 )
 
 #: Where a run reads the emulator's documented own hosts when its caller names none.
 OWN_HOSTS_ENV = "FIDELITY_TESTS_OWN_HOSTS"
 
-
-def under_partition(host: str) -> bool:
-    """Whether ``host`` is under an AWS partition's DNS suffix, matched on whole labels."""
-    host = (host or "").lower().rstrip(".")
-    if not host or not all(host.split(".")):
-        return False
-    return any(host == s or host.endswith(f".{s}") for s in partition_suffixes())
-
-
-def is_private_address(text: str) -> bool:
-    """A loopback or private-block IP literal, never link-local or the instance-metadata range."""
-    try:
-        ip = ipaddress.ip_address(text.strip("[]"))
-    except ValueError:
-        return False
-    if ip.version == 6 and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    if ip.is_loopback:
-        return True
-    return any(ip in n for n in PRIVATE_NETWORKS if n.version == ip.version)
+#: The domains AWS endpoints sit under, as regular expressions; the wire diff masks hosts under
+#: them. ``aws`` covers ``api.aws``, ``on.aws`` and ``public.ecr.aws``; ``awsdns-<nn>`` names
+#: Route 53 name servers.
+ENDPOINT_DOMAINS = (
+    r"amazonaws\.com(?:\.cn)?",
+    r"aws",
+    r"cloudfront\.net",
+    r"awsapps\.com",
+    r"amazoncognito\.com",
+    r"amplifyapp\.com",
+    r"elasticbeanstalk\.com",
+    r"awsapprunner\.com",
+    r"awsglobalaccelerator\.com",
+    r"amazonses\.com",
+    r"awswaf\.com",
+    r"awsdns-[0-9]{2}\.(?:com|net|org|co\.uk)",
+)
 
 
 #: Why a published value is unusable: ``published_url_violations`` reasons and wire diff reasons.
 NAME_UNDER_IP = "host_unresolvable"
 FOREIGN_HOST = "host_not_own"
 NOT_IDENTIFIED = "resource_not_identified"
+SIGNING = "signing_differs"
 
 #: What a published value is: ``published_url_violations`` value classes.
 URL = "url"
@@ -340,6 +339,13 @@ class OwnHosts:
             return True
         return self.loopback and is_strict_loopback_host(host)
 
+    def on_endpoint(self, host: str, port: int) -> bool:
+        """Whether ``host:port`` is the endpoint's listener, under any of its ``LOOPBACK_NAMES``."""
+        host = _canonical(host)
+        if port != self.port:
+            return False
+        return host == self.host or {host, self.host} <= LOOPBACK_NAMES
+
     def expected(self, value: str) -> str:
         """The form a customer of the emulator needs ``value`` in, naming no AWS host."""
         if "://" not in value:
@@ -375,6 +381,46 @@ class OwnHosts:
             return None
         return reason, f"its host is {why}; a customer of the emulator needs {self.expected(value)}"
 
+    def identity_problem(
+        self, golden: str, actual: str, resource: Sequence[str] = ()
+    ) -> str | None:
+        """Why the own-host ``actual`` does not name the resource AWS's ``golden`` names, or None.
+
+        Signed exactly when ``golden`` is; a signed URL is graded by its host and signing alone,
+        so AWS-internal paths are never required. The golden's path segments appear in order
+        among ``actual``'s whole path segments, and each ``resource`` label (the labels of the
+        golden's host that name the resource) is a path segment, or off the endpoint's listener a
+        host label, compared case-insensitively. A plain host (``_plain``) on the endpoint's port
+        is the listener; on another port it names no resource and is not held to them.
+        """
+        if is_signed(golden) != is_signed(actual):
+            return SIGNING
+        if is_signed(golden):
+            return None
+        try:
+            g = urlsplit(golden if "://" in golden else f"tcp://{_bracketed(golden)}")
+            a = urlsplit(actual if "://" in actual else f"tcp://{_bracketed(actual)}")
+            port = a.port or DEFAULT_PORTS.get(a.scheme.lower(), 0)
+        except ValueError:
+            return NOT_IDENTIFIED
+        have = _segments(a.path)
+        host = _canonical(a.hostname or "")
+        plain = self._plain(host)
+        listener = plain and port == self.port or "://" in actual and self.on_endpoint(host, port)
+        if listener or not plain:
+            names = {h.lower() for h in have} | (set() if listener else set(host.split(".")))
+            if any(r.lower() not in names for r in resource):
+                return NOT_IDENTIFIED
+        return None if _in_order(_segments(g.path), have) else NOT_IDENTIFIED
+
+    def _plain(self, host: str) -> bool:
+        """Whether ``host`` names no resource: an IP, ``localhost``, the endpoint or an exact entry.
+
+        Such a host on a port other than the endpoint's is a per-resource listener, whose
+        identity only a behavioral fidelity test's dial proves.
+        """
+        return is_ip_literal(host) or host in (self.host, "localhost") or host in self.entries
+
 
 def _bracketed(value: str) -> str:
     """A bare IPv6 ``host`` or ``host:port`` with its address bracketed, else ``value``."""
@@ -384,3 +430,12 @@ def _bracketed(value: str) -> str:
     if is_ip_literal(value):
         return f"[{value}]"
     return f"[{host}]:{port}" if is_ip_literal(host) and port.isdigit() else value
+
+
+def _segments(path: str) -> list[str]:
+    return [unquote(s) for s in path.split("/") if s]  # split first: an encoded "/" stays inside
+
+
+def _in_order(want: list[str], have: list[str]) -> bool:
+    rest = iter(have)
+    return all(any(w == h for h in rest) for w in want)

@@ -1,0 +1,570 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lambda-listing-qualified-identifier-and-missing-function-errors",
+  "scenario": "listing-qualified-identifier-and-missing-function-errors",
+  "task": "ListAliases and ListVersionsByFunction succeed against a function's unqualified name; each rejects a qualified identifier and an unknown function name with its own exact error.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "lambda",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lambda"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lambda-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "function_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lambda-listing-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_function_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lambda-listing-missing-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "Path": "/sim2real/",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"lambda.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn",
+            "policy": "shape:arn"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "lambda",
+      "operation": "CreateFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "FunctionName": "{{function_name}}",
+          "Runtime": "python3.12",
+          "Role": "{{role_arn}}",
+          "Handler": "index.handler",
+          "Code": {
+            "ZipFile": "UEsDBBQAAAAIAIF4MV01ODTkKQAAACoAAAAIAAAAaW5kZXgucHlLSU1TyEjMS8lJLdJILUvNK9FRSM7PK0mtKNG0UihKLSktylMAi3MBAFBLAQIUAxQAAAAIAIF4MV01ODTkKQAAACoAAAAIAAAAAAAAAAAAAACAAQAAAABpbmRleC5weVBLBQYAAAAAAQABADYAAABPAAAAAAA="
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.RevisionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.FunctionArn",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.LoggingConfig.LogGroup",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "delay_before": 15,
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "lambda",
+      "operation": "GetFunctionConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{function_name}}/configuration",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "Active"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 90,
+        "delay": 2.0
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{function_name}}/aliases",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Aliases": [],
+          "NextMarker": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/arn%3Aaws%3Alambda%3A{{region}}%3A{{account}}%3Afunction%3A{{function_name}}%3A1/aliases?FunctionVersion=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Type": "User",
+          "message": "Should not specify a qualifier in list alias request."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidParameterValueException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{missing_function_name}}/aliases",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Function not found: arn:aws:lambda:{{region}}:{{account}}:function:{{missing_function_name}}",
+          "Type": "User"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "ListVersionsByFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{function_name}}/versions",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Versions": [
+            {
+              "Description": "",
+              "TracingConfig": {
+                "Mode": "PassThrough"
+              },
+              "VpcConfig": null,
+              "DurableConfig": null,
+              "SigningJobArn": null,
+              "SnapStart": {
+                "OptimizationStatus": "Off",
+                "ApplyOn": "None"
+              },
+              "RevisionId": "<shaped-not-asserted>",
+              "LastModified": "<shaped-not-asserted>",
+              "FunctionName": "{{function_name}}",
+              "Runtime": "python3.12",
+              "Version": "$LATEST",
+              "PackageType": "Zip",
+              "LastUpdateStatus": null,
+              "Layers": null,
+              "TenancyConfig": null,
+              "FunctionArn": "arn:aws:lambda:{{region}}:{{account}}:function:{{function_name}}:$LATEST",
+              "KMSKeyArn": null,
+              "MemorySize": 128,
+              "ImageConfigResponse": null,
+              "LastUpdateStatusReason": null,
+              "CapacityProviderConfig": null,
+              "DeadLetterConfig": null,
+              "Timeout": 3,
+              "ConfigSha256": null,
+              "Handler": "index.handler",
+              "CodeSha256": "bipad2xwhucPzv8iipGD+N1WWsNDuz5BwRreir+zQZs=",
+              "Role": "{{role_arn}}",
+              "SigningProfileVersionArn": null,
+              "MasterArn": null,
+              "RuntimeVersionConfig": null,
+              "CodeSize": 155,
+              "State": null,
+              "StateReason": null,
+              "LoggingConfig": {
+                "LogFormat": "Text",
+                "ApplicationLogLevel": null,
+                "LogGroup": "/aws/lambda/{{function_name}}",
+                "SystemLogLevel": null
+              },
+              "Environment": null,
+              "EphemeralStorage": {
+                "Size": 512
+              },
+              "StateReasonCode": null,
+              "LastUpdateStatusReasonCode": null,
+              "Architectures": [
+                "x86_64"
+              ]
+            }
+          ],
+          "NextMarker": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Versions[0].RevisionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Versions[0].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "ListVersionsByFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{function_name}}%3A1/versions",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Type": null,
+          "message": "Should not specify a version number in list version request."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidParameterValueException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "ListVersionsByFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{missing_function_name}}/versions",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Type": "User",
+          "Message": "Function not found: arn:aws:lambda:{{region}}:{{account}}:function:{{missing_function_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "lambda",
+      "operation": "DeleteFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-03-31/functions/{{function_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ],
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ]
+}

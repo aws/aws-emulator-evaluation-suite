@@ -1,0 +1,590 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "servicecatalog-product-view-and-copy-product",
+  "scenario": "product-view-and-copy-product",
+  "task": "Create a product from a self-hosted template, copy it to a new target, poll the copy to completion and confirm the copy is a real, independently describable product. Covers the not-found envelopes for an unknown product-view id and an unknown copy-product token.",
+  "metadata": {
+    "source": "recorded",
+    "service": "service-catalog",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.servicecatalog"
+  },
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-cp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "product_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-cp-src-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_view_id",
+      "kind": "input",
+      "pinned": "prod-zzzzzzzzzzzzz"
+    },
+    {
+      "name": "missing_copy_token",
+      "kind": "input",
+      "pinned": "copy-zzzzzzzzzzzzz"
+    },
+    {
+      "name": "product_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.ProductViewDetail.ProductViewSummary.ProductId"
+      },
+      "uses": [
+        {
+          "phase": "teardown",
+          "step": 10,
+          "path": "$.body.Id"
+        }
+      ]
+    },
+    {
+      "name": "product_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.ProductViewDetail.ProductARN"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 4,
+          "path": "$.body.SourceProductArn"
+        }
+      ]
+    },
+    {
+      "name": "copy_product_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.CopyProductToken"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 5,
+          "path": "$.body.CopyProductToken"
+        }
+      ]
+    },
+    {
+      "name": "target_product_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.TargetProductId"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 6,
+          "path": "$.body.Id"
+        },
+        {
+          "phase": "teardown",
+          "step": 9,
+          "path": "$.body.Id"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.ETag",
+          "$.VersionId"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/template.json",
+        "headers": {},
+        "body": {
+          "AWSTemplateFormatVersion": "2010-09-09",
+          "Description": "sim2real wire fixture template",
+          "Resources": {
+            "Topic": {
+              "Type": "AWS::SNS::Topic"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "/AvNBA==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "servicecatalog",
+      "operation": "CreateProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{product_name}}",
+          "Owner": "sim2real-probe",
+          "ProductType": "CLOUD_FORMATION_TEMPLATE",
+          "IdempotencyToken": "{{$generated_uuid}}",
+          "ProvisioningArtifactParameters": {
+            "Name": "v1",
+            "Type": "CLOUD_FORMATION_TEMPLATE",
+            "Info": {
+              "LoadTemplateFromURL": "https://s3.amazonaws.com/{{bucket_name}}/template.json"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "CopyProduct",
+      "region": "us-west-2",
+      "delay_before": 8,
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CopyProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SourceProductArn": "{{product_arn}}",
+          "IdempotencyToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyProductToken": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CopyProductToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeCopyProductStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeCopyProductStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CopyProductToken": "{{copy_product_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyProductStatus": "SUCCEEDED",
+          "TargetProductId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.TargetProductId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.CopyProductStatus",
+        "until": [
+          "SUCCEEDED",
+          "FAILED"
+        ],
+        "max_attempts": 20,
+        "delay": 5
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeProductAsAdmin",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeProductAsAdmin",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{target_product_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Budgets": [],
+          "ProductViewDetail": {
+            "CreatedTime": 1793131844.0,
+            "ProductARN": "arn:aws:catalog:{{region}}:{{account}}:product/{{target_product_id}}",
+            "ProductViewSummary": {
+              "HasDefaultPath": false,
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{product_name}}",
+              "Owner": "sim2real-probe",
+              "ProductId": "{{target_product_id}}",
+              "Type": "CLOUD_FORMATION_TEMPLATE"
+            },
+            "Status": "CREATED"
+          },
+          "ProvisioningArtifactSummaries": [
+            {
+              "CreatedTime": 1793131844.0,
+              "Id": "<shaped-not-asserted>",
+              "Name": "v1",
+              "ProvisioningArtifactMetadata": {
+                "SourceProductId": "{{product_id}}",
+                "SourceProvisioningArtifactId": "<shaped-not-asserted>"
+              }
+            }
+          ],
+          "TagOptions": [],
+          "Tags": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ProductViewDetail.CreatedTime",
+            "policy": "type"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.Id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ProvisioningArtifactSummaries[0].CreatedTime",
+            "policy": "type"
+          },
+          {
+            "path": "$.ProvisioningArtifactSummaries[0].Id",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ProvisioningArtifactSummaries[0].ProvisioningArtifactMetadata.SourceProvisioningArtifactId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeProductView",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeProductView",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{missing_view_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "Product not found for ProductViewId: {{missing_view_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DescribeCopyProductStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DescribeCopyProductStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CopyProductToken": "{{missing_copy_token}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "Invalid CopyProductToken {{missing_copy_token}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "servicecatalog",
+      "operation": "DeleteProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{target_product_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "servicecatalog",
+      "operation": "DeleteProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{product_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/template.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ],
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ]
+}

@@ -1,0 +1,437 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-copy-object-lock-mode-outside-the-vocabulary",
+  "scenario": "copy-object-lock-mode-enum",
+  "task": "On an Object Lock bucket a copy naming a retention mode other than GOVERNANCE or COMPLIANCE is refused and writes no destination key; the same copy with GOVERNANCE is accepted, its new version carries that retention, and a governance-bypassing versioned delete removes it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:data-plane",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "vault",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-cplock-",
+      "suffix_length": 8
+    },
+    {
+      "name": "retain_until",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": 86400,
+      "unit": "ms",
+      "align": "minute",
+      "format": "iso8601"
+    },
+    {
+      "name": "source_version",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$headers.x-amz-version-id"
+      }
+    },
+    {
+      "name": "copy_version",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$headers.x-amz-version-id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{vault}}",
+        "headers": {
+          "x-amz-bucket-object-lock-enabled": "true"
+        },
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{vault}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{vault}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{vault}}/records/original.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "id,amount\n1,40\n2,15\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "KzHwyQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^[A-Za-z0-9._-]{32}$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{vault}}/records/retained.csv",
+        "headers": {
+          "x-amz-copy-source": "{{vault}}/records/original.csv",
+          "x-amz-object-lock-mode": "LEGALHOLD",
+          "x-amz-object-lock-retain-until-date": "{{retain_until}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Unknown wormMode directive.",
+            "ArgumentName": "x-amz-object-lock-mode",
+            "ArgumentValue": "LEGALHOLD",
+            "RequestId": "AAA00TAGUKAPRFO3",
+            "HostId": "00aAQRfQSfFWnVMFZSRKedRSwRnsauclo/giZvQXhjpiytGAMn86AIe0c9R0EcHUzVwreh/dhrJIirsT/v8RAfhEMtXk66c0"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{vault}}/records/retained.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "records/retained.csv",
+            "RequestId": "AAAAWIH053H57UJ9",
+            "HostId": "a/0aard7esdiHi+u11akuKEEgx7bvuUMHjGVBDXq2t+PrfSZ/Hek2H9n8pEdlCZBAPdAJDOHf1X="
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{vault}}/records/retained.csv",
+        "headers": {
+          "x-amz-copy-source": "{{vault}}/records/original.csv",
+          "x-amz-object-lock-mode": "GOVERNANCE",
+          "x-amz-object-lock-retain-until-date": "{{retain_until}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyObjectResult": {
+            "LastModified": "<shaped-not-asserted>",
+            "ETag": "\"5b0d3f6d5959f09d3e7323630b6d67c9\"",
+            "ChecksumCRC32": "KzHwyQ==",
+            "ChecksumType": "FULL_OBJECT"
+          }
+        },
+        "headers": {
+          "x-amz-copy-source-version-id": "{{source_version}}",
+          "x-amz-version-id": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-version-id",
+            "policy": "shape:regex:^[A-Za-z0-9._-]{32}$"
+          },
+          {
+            "path": "$.CopyObjectResult.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectRetention",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{vault}}/records/retained.csv?retention&versionId={{copy_version}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Retention": {
+            "Mode": "GOVERNANCE",
+            "RetainUntilDate": "{{retain_until}}"
+          }
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{vault}}/records/retained.csv?versionId={{copy_version}}",
+        "headers": {
+          "x-amz-bypass-governance-retention": "true"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "x-amz-version-id": "{{copy_version}}"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectRetention",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{vault}}/records/retained.csv?retention&versionId={{copy_version}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchVersion",
+            "Message": "The specified version does not exist.",
+            "Key": "records/retained.csv",
+            "VersionId": "{{copy_version}}",
+            "RequestId": "AAAAOOQ83DK595AD",
+            "HostId": "AaaAKXDpJcTyigH54KFkdpd/CshgVCoaRnFOCZ46RcnSaEFkaT48cgMMEbQuoUHcUsGHomAreJ2="
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.Error.RequestId",
+          "$.Error.HostId"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{vault}}/records/original.csv?versionId={{source_version}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "x-amz-version-id": "{{source_version}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{vault}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 204
+    }
+  ]
+}

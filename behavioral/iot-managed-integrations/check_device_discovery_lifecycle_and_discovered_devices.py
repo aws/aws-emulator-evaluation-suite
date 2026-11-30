@@ -66,7 +66,7 @@ def _iot_client(ctx):
     # iot-managed-integrations is only available in ca-central-1 / eu-west-1; the
     # runner's default region (us-west-2) has no endpoint for it, so on real AWS we
     # pin the client's region via ctx.client's region= override, which keeps the
-    # runner's leased credentials/endpoint wiring. On an emulator, keep using
+    # runner's credentials/endpoint wiring. On an emulator, keep using
     # ctx.client's single shared endpoint.
     return ctx.client("iot-managed-integrations", region="eu-west-1")
 def _error(fn):

@@ -12,7 +12,7 @@ CHECK = "cfn-deploy-neptune-global-cluster-round-trip-and-delete"
 GROUP = "deploy"
 SERVICES = ["cloudformation", "neptune"]
 
-# ---- CloudFormation helpers: copy VERBATIM; delete the ones the check never calls. ----
+# ---- CloudFormation helpers. ----
 
 _TERMINAL = frozenset({
     "CREATE_COMPLETE", "CREATE_FAILED", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED",

@@ -1,0 +1,349 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "route53-account-and-zone-limit-types-for-traffic-policy-and-vpc",
+  "scenario": "account-and-zone-limit-types-for-traffic-policy-and-vpc",
+  "task": "GetAccountLimit answers MAX_TRAFFIC_POLICY_INSTANCES_BY_OWNER and GetHostedZoneLimit answers MAX_VPCS_ASSOCIATED_BY_ZONE for a private zone with one associated VPC, each echoing its requested Type with Count reflecting exactly what the zone holds.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "route53",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.route53"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "dp:api",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-route53-lim-",
+      "suffix_length": 8
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateVpcResponse.vpc.vpcId"
+      },
+      "uses": [
+        {
+          "phase": "setup",
+          "step": 2,
+          "path": "$.body"
+        },
+        {
+          "phase": "teardown",
+          "step": 7,
+          "path": "$.body"
+        }
+      ]
+    },
+    {
+      "name": "hosted_zone_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateHostedZoneResponse.HostedZone.Id"
+      },
+      "uses": [
+        {
+          "phase": "teardown",
+          "step": 5,
+          "path": "$.path"
+        }
+      ]
+    },
+    {
+      "name": "bare_zone_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateHostedZoneResponse.HostedZone.Id"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 4,
+          "path": "$.path"
+        },
+        {
+          "phase": "teardown",
+          "step": 6,
+          "path": "$.path"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateVpc",
+          "Version": "2016-11-15",
+          "CidrBlock": "10.0.0.0/16"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "route53",
+      "operation": "CreateHostedZone",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2013-04-01/hostedzone",
+        "headers": {},
+        "body": "<CreateHostedZoneRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><Name>{{resource_name}}.com.</Name><VPC><VPCRegion>{{region}}</VPCRegion><VPCId>{{vpc_id}}</VPCId></VPC><CallerReference>{{$generated_uuid}}</CallerReference><HostedZoneConfig><PrivateZone>true</PrivateZone></HostedZoneConfig></CreateHostedZoneRequest>"
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "route53",
+      "operation": "GetAccountLimit",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2013-04-01/accountlimit/MAX_TRAFFIC_POLICY_INSTANCES_BY_OWNER",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetAccountLimitResponse": {
+            "Limit": {
+              "Type": "MAX_TRAFFIC_POLICY_INSTANCES_BY_OWNER",
+              "Value": "<shaped-not-asserted>"
+            },
+            "Count": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetAccountLimitResponse.Limit.Value",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.GetAccountLimitResponse.Count",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "route53",
+      "operation": "GetHostedZoneLimit",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2013-04-01/hostedzonelimit/{{bare_zone_id}}/MAX_VPCS_ASSOCIATED_BY_ZONE",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetHostedZoneLimitResponse": {
+            "Limit": {
+              "Type": "MAX_VPCS_ASSOCIATED_BY_ZONE",
+              "Value": "<shaped-not-asserted>"
+            },
+            "Count": "1"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetHostedZoneLimitResponse.Limit.Value",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "route53",
+      "operation": "DeleteHostedZone",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2013-04-01{{hosted_zone_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "route53",
+      "operation": "GetHostedZoneLimit",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2013-04-01/hostedzonelimit/{{bare_zone_id}}/MAX_VPCS_ASSOCIATED_BY_ZONE",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "NoSuchHostedZone",
+              "Message": "No hosted zone found with ID: {{bare_zone_id}}"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteVpc",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

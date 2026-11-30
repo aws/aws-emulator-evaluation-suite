@@ -44,7 +44,7 @@ def _lists_activity(sfn, name):
 
 
 def _poll_lists_activity(sfn, name, want, timeout_s=30.0, interval_s=2.0):
-    """Poll ListActivities for ``name``'s presence to equal ``want``; a sibling suite's own
+    """Poll ListActivities for ``name``'s presence to equal ``want``; another run's own
     concurrent activity traffic can delay propagation past a single read."""
     deadline = time.monotonic() + timeout_s
     seen = _lists_activity(sfn, name)

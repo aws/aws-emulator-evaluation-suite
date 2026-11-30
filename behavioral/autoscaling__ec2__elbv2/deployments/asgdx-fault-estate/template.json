@@ -1,0 +1,236 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "ASG health-check fault estate: an ingress-less SG on an ELB-checked, zero-grace ASG behind an internal NLB. No fixed physical names.",
+  "Parameters": {
+    "Token": {
+      "Type": "String",
+      "Description": "sim2real unique token used for Name tags"
+    },
+    "ImageId": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    },
+    "AvailabilityZone": {
+      "Type": "String"
+    }
+  },
+  "Resources": {
+    "HelperVpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "172.25.0.0/16",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Ref": "Token"
+            }
+          }
+        ]
+      }
+    },
+    "HelperSubnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "HelperVpc"
+        },
+        "CidrBlock": "172.25.0.0/23",
+        "AvailabilityZone": {
+          "Ref": "AvailabilityZone"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Ref": "Token"
+            }
+          }
+        ]
+      }
+    },
+    "HelperSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "sim2real helper sg with no ingress rules",
+        "VpcId": {
+          "Ref": "HelperVpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Ref": "Token"
+            }
+          }
+        ]
+      }
+    },
+    "HelperLaunchTemplate": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateData": {
+          "ImageId": {
+            "Ref": "ImageId"
+          },
+          "InstanceType": "t3.micro",
+          "SecurityGroupIds": [
+            {
+              "Fn::GetAtt": [
+                "HelperSecurityGroup",
+                "GroupId"
+              ]
+            }
+          ],
+          "MetadataOptions": {
+            "HttpTokens": "required"
+          },
+          "UserData": {
+            "Fn::Base64": "#!/bin/bash\ncat > /opt/s2r-hc.py <<'PYEOF'\nimport http.server\n\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        ok = self.path == \"/sync-health-check\"\n        self.send_response(200 if ok else 404)\n        self.end_headers()\n        if ok:\n            self.wfile.write(b\"OK\")\n\n    def log_message(self, *args):\n        pass\n\n\nhttp.server.HTTPServer((\"0.0.0.0\", 4000), Handler).serve_forever()\nPYEOF\nnohup /usr/bin/python3 /opt/s2r-hc.py >/dev/null 2>&1 &\n"
+          }
+        }
+      }
+    },
+    "HealthTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "HelperVpc"
+        },
+        "Protocol": "TCP",
+        "Port": 44300,
+        "TargetType": "instance",
+        "HealthCheckEnabled": true,
+        "HealthCheckProtocol": "HTTP",
+        "HealthCheckPort": "4000",
+        "HealthCheckPath": "/sync-health-check",
+        "HealthCheckIntervalSeconds": 20,
+        "HealthCheckTimeoutSeconds": 10,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 10,
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "0"
+          }
+        ]
+      }
+    },
+    "HelperNlb": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {
+        "Type": "network",
+        "Scheme": "internal",
+        "Subnets": [
+          {
+            "Ref": "HelperSubnet"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Ref": "Token"
+            }
+          }
+        ]
+      }
+    },
+    "HelperListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "HelperNlb"
+        },
+        "Protocol": "TCP",
+        "Port": 44300,
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "HealthTargetGroup"
+            }
+          }
+        ]
+      }
+    },
+    "HelperAsg": {
+      "Type": "AWS::AutoScaling::AutoScalingGroup",
+      "DependsOn": [
+        "HelperListener"
+      ],
+      "Properties": {
+        "MinSize": "0",
+        "MaxSize": "2",
+        "DesiredCapacity": "0",
+        "VPCZoneIdentifier": [
+          {
+            "Ref": "HelperSubnet"
+          }
+        ],
+        "LaunchTemplate": {
+          "LaunchTemplateId": {
+            "Ref": "HelperLaunchTemplate"
+          },
+          "Version": {
+            "Fn::GetAtt": [
+              "HelperLaunchTemplate",
+              "LatestVersionNumber"
+            ]
+          }
+        },
+        "HealthCheckType": "ELB",
+        "HealthCheckGracePeriod": 0,
+        "TargetGroupARNs": [
+          {
+            "Ref": "HealthTargetGroup"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Ref": "Token"
+            },
+            "PropagateAtLaunch": true
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "AutoScalingGroupName": {
+      "Value": {
+        "Ref": "HelperAsg"
+      }
+    },
+    "HelperSecurityGroupId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "HelperSecurityGroup",
+          "GroupId"
+        ]
+      }
+    },
+    "HelperSubnetId": {
+      "Value": {
+        "Ref": "HelperSubnet"
+      }
+    },
+    "LaunchTemplateId": {
+      "Value": {
+        "Ref": "HelperLaunchTemplate"
+      }
+    },
+    "TargetGroupArn": {
+      "Value": {
+        "Ref": "HealthTargetGroup"
+      }
+    },
+    "NetworkLoadBalancerArn": {
+      "Value": {
+        "Ref": "HelperNlb"
+      }
+    }
+  }
+}
