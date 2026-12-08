@@ -1,0 +1,403 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "resource-api-key-provider-name-validation",
+  "scenario": "resource-api-key-provider-name-validation",
+  "task": "A workload reads the API key stored under a credential provider whose name is exactly 128 characters; GetResourceApiKey refuses a 129-character provider name and a name holding a character outside letters, digits, hyphen and underscore with ValidationException, each naming the violated constraint, and an empty provider name with a 401 stating that the name must be provided.",
+  "metadata": {
+    "source": "aws",
+    "service": "bedrock-agentcore",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.bedrockagentcore"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "workload_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-akv-wl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "name_at_limit",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-akv-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "suffix_length": 64
+    },
+    {
+      "name": "stored_key",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "akv-test-value-",
+      "suffix_length": 24
+    },
+    {
+      "name": "name_over_limit",
+      "kind": "input",
+      "pinned": "{{name_at_limit}}x"
+    },
+    {
+      "name": "name_bad_char",
+      "kind": "input",
+      "pinned": "{{workload_name}}.provider"
+    },
+    {
+      "name": "workload_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.workloadAccessToken"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "bedrock-agentcore-control",
+      "operation": "CreateWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/CreateWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{workload_name}}"
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "bedrock-agentcore-control",
+      "operation": "CreateApiKeyCredentialProvider",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/CreateApiKeyCredentialProvider",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{name_at_limit}}",
+          "apiKey": "{{stored_key}}"
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetWorkloadAccessToken",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/GetWorkloadAccessToken",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadName": "{{workload_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "expiresIn": null,
+          "workloadAccessToken": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.workloadAccessToken",
+            "policy": "shape:regex:^[A-Za-z0-9+/_-]+={0,2}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetResourceApiKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/api-key",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadIdentityToken": "{{workload_token}}",
+          "resourceCredentialProviderName": "{{name_at_limit}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "apiKey": "{{stored_key}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetResourceApiKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/api-key",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadIdentityToken": "{{workload_token}}",
+          "resourceCredentialProviderName": "{{name_over_limit}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'resourceCredentialProviderName' failed to satisfy constraint: Member must have length less than or equal to 128"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetResourceApiKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/api-key",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadIdentityToken": "{{workload_token}}",
+          "resourceCredentialProviderName": "{{name_bad_char}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'resourceCredentialProviderName' failed to satisfy constraint: Member must satisfy regular expression pattern: [a-zA-Z0-9\\-_]+"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetResourceApiKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/api-key",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadIdentityToken": "{{workload_token}}",
+          "resourceCredentialProviderName": ""
+        }
+      },
+      "output": {
+        "status": 401,
+        "body": {
+          "Message": "CredentialProviderName must be provided"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotAuthorizedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 401
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "bedrock-agentcore-control",
+      "operation": "DeleteApiKeyCredentialProvider",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/DeleteApiKeyCredentialProvider",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{name_at_limit}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "bedrock-agentcore-control",
+      "operation": "DeleteWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/DeleteWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{workload_name}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

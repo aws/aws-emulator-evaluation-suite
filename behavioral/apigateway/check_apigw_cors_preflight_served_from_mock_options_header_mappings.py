@@ -72,8 +72,9 @@ def run(ctx) -> None:
     # Contrast: the sibling resource has no OPTIONS method, so nothing answers its preflight.
     nourl = _apigw_url(ctx, api_id, stage, "/nocors")
     status, headers, text = _http("OPTIONS", nourl, headers=preflight)
-    assert status == 403, (
-        f"a preflight to a resource with no OPTIONS method must be 403; got ({status}, {text!r})"
+    assert (status, _json(text)) == (403, {"message": "Missing Authentication Token"}), (
+        f"a preflight to a resource with no OPTIONS method must be 403 Missing Authentication "
+        f"Token; got ({status}, {text!r})"
     )
     assert headers.get("x-amzn-errortype", "").split(":", 1)[0] == "MissingAuthenticationTokenException", (
         f"x-amzn-ErrorType must be MissingAuthenticationTokenException; got "
@@ -159,7 +160,7 @@ def _delete_rest_api(ag, api_id, *, budget_s=150.0):
     from botocore.exceptions import ClientError
 
     deadline = time.monotonic() + budget_s
-    delay = 5.0
+    delay = 2.0
     while True:
         try:
             ag.delete_rest_api(restApiId=api_id)

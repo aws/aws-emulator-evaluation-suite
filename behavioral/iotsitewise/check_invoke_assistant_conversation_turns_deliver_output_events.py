@@ -19,7 +19,8 @@ def _outputs(resp) -> list[dict]:
     return found
 
 
-@tags("axis:happy-path", "cap:c6", "concern:data-plane", "dp:api", "plane:data")
+# sweep:never — InvokeAssistant bills a paid IoT SiteWise Assistant fee in the account; record it only attended
+@tags("axis:happy-path", "cap:c6", "concern:data-plane", "dp:api", "plane:data", "sweep:never")
 def run(ctx) -> None:
     """A conversation opened under a caller-chosen ID keeps that ID across turns, and every turn
     streams an output event carrying a non-empty message.

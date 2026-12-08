@@ -1,0 +1,561 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "connect-quick-connect-phone-destination-lifecycle",
+  "scenario": "quick-connect-phone-destination-lifecycle",
+  "task": "A PHONE_NUMBER quick connect created on a fresh instance returns its id and ARN, reads back with its name, description, phone configuration and tags, is listed under its own type filter and absent under another, refuses a second create under the same name with 409 DuplicateResourceException, and after deletion answers 404 and drops out of the filtered listing.",
+  "metadata": {
+    "source": "aws",
+    "service": "connect",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.connect"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "alias",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-connect-qc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-qc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "instance_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.Id"
+      }
+    },
+    {
+      "name": "qc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.QuickConnectId"
+      }
+    },
+    {
+      "name": "qc_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.QuickConnectARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "CreateInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/instance",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "IdentityManagementType": "CONNECT_MANAGED",
+          "InstanceAlias": "{{alias}}",
+          "InboundCallsEnabled": false,
+          "OutboundCallsEnabled": false
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Instance.InstanceStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATION_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreateQuickConnect",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/quick-connects/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{qc_name}}",
+          "Description": "Transfer destination for the front desk line",
+          "QuickConnectConfig": {
+            "QuickConnectType": "PHONE_NUMBER",
+            "PhoneConfig": {
+              "PhoneNumber": "+12065550142"
+            }
+          },
+          "Tags": {
+            "tier": "front-desk"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QuickConnectARN": "arn:aws:connect:{{region}}:{{account}}:instance/{{instance_id}}/transfer-destination/<shaped-not-asserted>",
+          "QuickConnectId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QuickConnectId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.QuickConnectARN",
+            "policy": "shape:regex:^arn:aws[a-z-]*:connect:{{region}}:{{account}}:instance/{{instance_id}}/transfer-destination/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribeQuickConnect",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/quick-connects/{{instance_id}}/{{qc_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QuickConnect": {
+            "Description": "Transfer destination for the front desk line",
+            "LastModifiedRegion": "{{region}}",
+            "LastModifiedTime": "<shaped-not-asserted>",
+            "Name": "{{qc_name}}",
+            "QuickConnectARN": "{{qc_arn}}",
+            "QuickConnectConfig": {
+              "FlowConfig": null,
+              "PhoneConfig": {
+                "PhoneNumber": "+12065550142"
+              },
+              "QueueConfig": null,
+              "QuickConnectType": "PHONE_NUMBER",
+              "UserConfig": null,
+              "UserGroupConfig": null
+            },
+            "QuickConnectId": "{{qc_id}}",
+            "Tags": {
+              "tier": "front-desk"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QuickConnect.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListQuickConnects",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/quick-connects/{{instance_id}}?QuickConnectTypes=PHONE_NUMBER"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "QuickConnectSummaryList": [
+            {
+              "Arn": "{{qc_arn}}",
+              "Id": "{{qc_id}}",
+              "LastModifiedRegion": "{{region}}",
+              "LastModifiedTime": "<shaped-not-asserted>",
+              "Name": "{{qc_name}}",
+              "QuickConnectType": "PHONE_NUMBER"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QuickConnectSummaryList[0].LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListQuickConnects",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/quick-connects/{{instance_id}}?QuickConnectTypes=QUEUE"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "QuickConnectSummaryList": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreateQuickConnect",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/quick-connects/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{qc_name}}",
+          "QuickConnectConfig": {
+            "QuickConnectType": "PHONE_NUMBER",
+            "PhoneConfig": {
+              "PhoneNumber": "+12065550142"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "Message": "A quick connect with name {{qc_name}} already exists in Amazon Connect"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^DuplicateResourceException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DeleteQuickConnect",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/quick-connects/{{instance_id}}/{{qc_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribeQuickConnect",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/quick-connects/{{instance_id}}/{{qc_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Resource not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListQuickConnects",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/quick-connects/{{instance_id}}?QuickConnectTypes=PHONE_NUMBER"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "QuickConnectSummaryList": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DeleteQuickConnect",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/quick-connects/{{instance_id}}/{{qc_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DeleteInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      },
+      "expect_status": 404
+    }
+  ]
+}

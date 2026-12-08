@@ -1,0 +1,587 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "opensearch-semantic-index-lifecycle",
+  "scenario": "semantic-index-lifecycle",
+  "task": "On a domain it creates, an index with a semantic enrichment text field is created, read back, refused a second create under the same name, extended with a second enriched field, read again, listed beside the domain's insights, deleted, and then reported not found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "opensearch",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.opensearch"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-osix-",
+      "suffix_length": 8
+    },
+    {
+      "name": "index_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "items-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "opensearch",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/domain",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DomainName": "{{domain_name}}",
+          "EngineVersion": "OpenSearch_2.19",
+          "ClusterConfig": {
+            "InstanceType": "t3.small.search",
+            "InstanceCount": 1,
+            "DedicatedMasterEnabled": false,
+            "ZoneAwarenessEnabled": false
+          },
+          "EBSOptions": {
+            "EBSEnabled": true,
+            "VolumeType": "gp3",
+            "VolumeSize": 10
+          },
+          "DomainEndpointOptions": {
+            "EnforceHTTPS": true
+          },
+          "TagList": [
+            {
+              "Key": "sim2real",
+              "Value": "semantic-index-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "opensearch",
+      "operation": "DescribeDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DomainStatus.DomainProcessingStatus",
+        "until": [
+          "Active"
+        ],
+        "max_attempts": 90,
+        "delay": 20
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "CreateIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "IndexName": "{{index_name}}",
+          "IndexSchema": {
+            "mappings": {
+              "properties": {
+                "sku": {
+                  "type": "keyword"
+                },
+                "title": {
+                  "type": "text",
+                  "semantic_enrichment": {
+                    "status": "ENABLED",
+                    "language_options": "english"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Status": "CREATED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "GetIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index/{{index_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "IndexSchema": {
+            "{{index_name}}": {
+              "settings": {
+                "index": {
+                  "replication": {
+                    "type": "DOCUMENT"
+                  },
+                  "search": {
+                    "default_pipeline": "{{index_name}}-search-pipeline"
+                  },
+                  "number_of_shards": "5",
+                  "provided_name": "{{index_name}}",
+                  "default_pipeline": "{{index_name}}-ingest-pipeline",
+                  "creation_date": "1796084425139",
+                  "number_of_replicas": "1",
+                  "uuid": "GvOPd28JTeG84vxLtI_7bg",
+                  "version": {
+                    "created": "136407827"
+                  }
+                }
+              },
+              "mappings": {
+                "properties": {
+                  "sku": {
+                    "type": "keyword"
+                  },
+                  "title": {
+                    "type": "text",
+                    "semantic_enrichment": {
+                      "status": "ENABLED",
+                      "embedding_field": "title_embedding",
+                      "language_option": "ENGLISH"
+                    }
+                  }
+                }
+              },
+              "aliases": {}
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.IndexSchema.{{index_name}}.settings.index.creation_date",
+            "policy": "shape:regex:^[0-9]{13}$"
+          },
+          {
+            "path": "$.IndexSchema.{{index_name}}.settings.index.uuid",
+            "policy": "shape:regex:^[A-Za-z0-9_-]{22}$"
+          },
+          {
+            "path": "$.IndexSchema.{{index_name}}.settings.index.version.created",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "CreateIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "IndexName": "{{index_name}}",
+          "IndexSchema": {
+            "mappings": {
+              "properties": {
+                "sku": {
+                  "type": "keyword"
+                },
+                "title": {
+                  "type": "text",
+                  "semantic_enrichment": {
+                    "status": "ENABLED",
+                    "language_options": "english"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "message": "Index {{index_name}} already exists"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceAlreadyExistsException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "UpdateIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index/{{index_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "IndexSchema": {
+            "mappings": {
+              "properties": {
+                "summary": {
+                  "type": "text",
+                  "semantic_enrichment": {
+                    "status": "ENABLED",
+                    "language_options": "english"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Status": "UPDATED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "GetIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index/{{index_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "IndexSchema": {
+            "{{index_name}}": {
+              "settings": {
+                "index": {
+                  "replication": {
+                    "type": "DOCUMENT"
+                  },
+                  "search": {
+                    "default_pipeline": "{{index_name}}-search-pipeline"
+                  },
+                  "number_of_shards": "5",
+                  "provided_name": "{{index_name}}",
+                  "default_pipeline": "{{index_name}}-ingest-pipeline",
+                  "creation_date": "1796084425139",
+                  "number_of_replicas": "1",
+                  "uuid": "GvOPd28JTeG84vxLtI_7bg",
+                  "version": {
+                    "created": "136407827"
+                  }
+                }
+              },
+              "mappings": {
+                "properties": {
+                  "summary": {
+                    "type": "text",
+                    "semantic_enrichment": {
+                      "status": "ENABLED",
+                      "embedding_field": "summary_embedding",
+                      "language_option": "ENGLISH"
+                    }
+                  },
+                  "sku": {
+                    "type": "keyword"
+                  },
+                  "title": {
+                    "type": "text",
+                    "semantic_enrichment": {
+                      "status": "ENABLED",
+                      "embedding_field": "title_embedding",
+                      "language_option": "ENGLISH"
+                    }
+                  }
+                }
+              },
+              "aliases": {}
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.IndexSchema.{{index_name}}.settings.index.creation_date",
+            "policy": "shape:regex:^[0-9]{13}$"
+          },
+          {
+            "path": "$.IndexSchema.{{index_name}}.settings.index.uuid",
+            "policy": "shape:regex:^[A-Za-z0-9_-]{22}$"
+          },
+          {
+            "path": "$.IndexSchema.{{index_name}}.settings.index.version.created",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "ListInsights",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/insights",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Entity": {
+            "Type": "DomainName",
+            "Value": "{{domain_name}}"
+          },
+          "MaxResults": 10
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Insights": [],
+          "NextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "DeleteIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index/{{index_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Status": "DELETED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "GetIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/index/{{index_name}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Resource index {{index_name}} does not exist"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "opensearch",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

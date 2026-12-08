@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any
 
+import requests
+
 from behavioral_harness import tags
 
 CHECK = "apigw-dynamodb-batch-write-integration-positive"
@@ -22,7 +24,7 @@ _REQUEST_TEMPLATE_BATCH = """{
 }"""
 
 
-@tags("axis:happy-path", "cap:c2", "concern:data-plane", "concern:e2e", "dp:api", "plane:data")
+@tags("axis:happy-path", "cap:c2", "concern:data-plane", "concern:e2e", "dp:api", "dp:endpoint", "plane:data")
 def run(ctx) -> None:
     """An AWS-integration mapped to dynamodb:BatchWriteItem persists multiple items from one API call."""
     table = _create_table(
@@ -53,22 +55,36 @@ def run(ctx) -> None:
 
     result = _poll_until(
         lambda: _invoke(ctx, api_id, resource_id, "POST", body),
-        lambda r: r["status"] == 200,
-        timeout_s=60.0,
+        # The one default integration response maps any DynamoDB answer to 200; a just-created
+        # role's refusal only shows in the body.
+        lambda r: r["status"] == 200 and _error_type(r["body"]) is None,
+        timeout_s=120.0,
         interval_s=3.0,
     )
     assert result["status"] == 200, result["body"]
 
     ddb = ctx.client("dynamodb")
-    got_a = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_a}})
-    got_b = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_b}})
-    got_c = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_c}})
+    got_a = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_a}}, ConsistentRead=True)
+    got_b = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_b}}, ConsistentRead=True)
+    got_c = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_c}}, ConsistentRead=True)
     assert "Item" in got_a, f"batch item {id_a!r} was not written by the API Gateway integration"
     assert "Item" in got_b, f"batch item {id_b!r} was not written by the API Gateway integration"
     assert "Item" in got_c, f"batch item {id_c!r} was not written by the API Gateway integration"
     assert got_a["Item"]["value"]["S"] == "one", got_a["Item"]["value"]["S"]
     assert got_b["Item"]["value"]["S"] == "two", got_b["Item"]["value"]["S"]
     assert got_c["Item"]["value"]["S"] == "three", got_c["Item"]["value"]["S"]
+
+    stage_url = _deploy_stage(ctx, api_id)
+    id_d = ctx.unique_name("sim2real-batch-d-")
+    served = _stage_post(ctx, f"{stage_url}/batch",
+                         json.dumps({"items": [{"id": id_d, "value": "four"}]}), want=200)
+    assert json.loads(served[1]) == {"UnprocessedItems": {}}, (
+        f"the stage's BatchWriteItem answer was {served!r}, expected 200 with no unprocessed items"
+    )
+    got_d = ddb.get_item(TableName=table["name"], Key={"id": {"S": id_d}}, ConsistentRead=True)
+    assert got_d.get("Item", {}).get("value", {}).get("S") == "four", (
+        f"the batch item written through the deployed stage was not stored: {got_d!r}"
+    )
 
 
 def _uname(ctx: Any, kind: str) -> str:
@@ -186,6 +202,40 @@ def _poll_until(probe, predicate, timeout_s: float = 60.0, interval_s: float = 3
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s; last={last!r}")
+
+
+def _error_type(body: str) -> str | None:
+    """The ``__type`` of a DynamoDB error body, or None for a body that is not one."""
+    try:
+        return json.loads(body).get("__type")
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _deploy_stage(ctx, api_id: str) -> str:
+    """Deploy the API to a stage and return its invoke URL."""
+    apigw = ctx.client("apigateway")
+    apigw.create_deployment(restApiId=api_id, stageName="live")
+    ctx.on_cleanup(lambda: apigw.delete_stage(restApiId=api_id, stageName="live"))
+    return ctx.api_url(api_id, "live")
+
+
+def _stage_post(ctx, url: str, body: str, want: int, timeout_s: float = 120.0) -> tuple[int, str]:
+    """POST body to the deployed stage until it answers ``want``; a new stage answers 403 or 404 first."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while True:
+        try:
+            resp = requests.post(url, data=body, headers={"Content-Type": "application/json"},
+                                 timeout=20, verify=ctx.http_verify)
+            last = (resp.status_code, resp.text)
+        except requests.ConnectionError as exc:
+            last = (None, repr(exc))
+        if last[0] == want:
+            return last
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"POST {url} never answered {want} within {timeout_s}s; last={last!r}")
+        time.sleep(2.0)
 
 
 if __name__ == "__main__":

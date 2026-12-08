@@ -1,0 +1,1066 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "deadline-fleet-update-and-list",
+  "scenario": "fleet-update-and-list",
+  "task": "A customer-managed fleet lists under its farm, refuses an update whose minimum worker count exceeds its maximum, takes a new name, description and a maximum of zero workers, is found by its new display name and not its old one, and is gone from GetFleet and the farm's fleet list once deleted.",
+  "metadata": {
+    "source": "aws",
+    "service": "deadline",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.deadline"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "farm_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-deadline-farm-",
+      "suffix_length": 12
+    },
+    {
+      "name": "farm_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.farmId"
+      }
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-deadline-fleet-role-",
+      "suffix_length": 12
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "fleet_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-deadline-fleet-",
+      "suffix_length": 12
+    },
+    {
+      "name": "fleet_name_2",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-deadline-fleet-renamed-",
+      "suffix_length": 12
+    },
+    {
+      "name": "fleet_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "tok-",
+      "suffix_length": 32
+    },
+    {
+      "name": "bad_update_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "tok-",
+      "suffix_length": 32
+    },
+    {
+      "name": "update_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "tok-",
+      "suffix_length": 32
+    },
+    {
+      "name": "fleet_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.fleetId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "CreateFarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2023-10-12/farms",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "displayName": "{{farm_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "farmId": "<shaped-not-asserted>",
+          "arn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.farmId",
+            "policy": "shape:regex:^farm-[0-9a-f]{32}$"
+          },
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:deadline:{{region}}:{{account}}:farm/farm-[0-9a-f]{32}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"credentials.deadline.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}, \"ArnEquals\": {\"aws:SourceArn\": \"arn:aws:deadline:{{region}}:{{account}}:farm/{{farm_id}}\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "fleet-worker",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"deadline:AssumeFleetRoleForWorker\", \"deadline:UpdateWorker\", \"deadline:DeleteWorker\", \"deadline:UpdateWorkerSchedule\", \"deadline:BatchGetJobEntity\", \"deadline:AssumeQueueRoleForWorker\"], \"Resource\": \"arn:aws:deadline:{{region}}:{{account}}:farm/{{farm_id}}/*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "CreateFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Client-Token": "{{fleet_token}}"
+        },
+        "body": {
+          "displayName": "{{fleet_name}}",
+          "description": "render nodes",
+          "roleArn": "{{role_arn}}",
+          "minWorkerCount": 0,
+          "maxWorkerCount": 2,
+          "configuration": {
+            "customerManaged": {
+              "mode": "NO_SCALING",
+              "workerCapabilities": {
+                "vCpuCount": {
+                  "min": 1,
+                  "max": 4
+                },
+                "memoryMiB": {
+                  "min": 1024,
+                  "max": 8192
+                },
+                "osFamily": "LINUX",
+                "cpuArchitectureType": "x86_64"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fleetId": "<shaped-not-asserted>",
+          "arn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.fleetId",
+            "policy": "shape:regex:^fleet-[0-9a-f]{32}$"
+          },
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:deadline:{{region}}:{{account}}:farm/{{farm_id}}/fleet/fleet-[0-9a-f]{32}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 45,
+      "grade_body": true
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "GetFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListFleets",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fleets": [
+            {
+              "fleetId": "{{fleet_id}}",
+              "farmId": "{{farm_id}}",
+              "displayName": "{{fleet_name}}",
+              "status": "ACTIVE",
+              "configuration": {
+                "customerManaged": {
+                  "mode": "NO_SCALING",
+                  "workerCapabilities": {
+                    "vCpuCount": {
+                      "min": 1,
+                      "max": 4
+                    },
+                    "memoryMiB": {
+                      "min": 1024,
+                      "max": 8192
+                    },
+                    "osFamily": "LINUX",
+                    "cpuArchitectureType": "x86_64"
+                  },
+                  "tagPropagationMode": "NO_PROPAGATION"
+                }
+              },
+              "minWorkerCount": 0,
+              "maxWorkerCount": 2,
+              "workerCount": 0,
+              "createdAt": "<shaped-not-asserted>",
+              "createdBy": "<shaped-not-asserted>",
+              "updatedBy": null,
+              "arn": "arn:aws:deadline:{{region}}:{{account}}:farm/{{farm_id}}/fleet/{{fleet_id}}"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.fleets[0].createdBy",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.fleets[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "UpdateFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Client-Token": "{{bad_update_token}}"
+        },
+        "body": {
+          "minWorkerCount": 3
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "minWorkerCount (3) must be less than or equal to maxWorkerCount (2)",
+          "reason": "FIELD_VALIDATION_FAILED",
+          "fieldList": [
+            {
+              "name": "minWorkerCount",
+              "message": "minWorkerCount (3) must be less than or equal to maxWorkerCount (2)"
+            },
+            {
+              "name": "maxWorkerCount",
+              "message": "minWorkerCount (3) must be less than or equal to maxWorkerCount (2)"
+            }
+          ]
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "UpdateFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Client-Token": "{{update_token}}"
+        },
+        "body": {
+          "displayName": "{{fleet_name_2}}",
+          "description": "drained",
+          "maxWorkerCount": 0
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "GetFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fleetId": "{{fleet_id}}",
+          "farmId": "{{farm_id}}",
+          "displayName": "{{fleet_name_2}}",
+          "status": "ACTIVE",
+          "configuration": {
+            "customerManaged": {
+              "mode": "NO_SCALING",
+              "workerCapabilities": {
+                "vCpuCount": {
+                  "min": 1,
+                  "max": 4
+                },
+                "memoryMiB": {
+                  "min": 1024,
+                  "max": 8192
+                },
+                "osFamily": "LINUX",
+                "cpuArchitectureType": "x86_64"
+              },
+              "tagPropagationMode": "NO_PROPAGATION"
+            }
+          },
+          "minWorkerCount": 0,
+          "maxWorkerCount": 0,
+          "workerCount": 0,
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "<shaped-not-asserted>",
+          "updatedBy": "<shaped-not-asserted>",
+          "updatedAt": "<shaped-not-asserted>",
+          "capabilities": {
+            "amounts": [
+              {
+                "name": "amount.worker.vcpu",
+                "min": 1.0,
+                "max": 4.0
+              },
+              {
+                "name": "amount.worker.memory",
+                "min": 1024.0,
+                "max": 8192.0
+              }
+            ],
+            "attributes": [
+              {
+                "name": "attr.worker.os.family",
+                "values": [
+                  "linux"
+                ]
+              },
+              {
+                "name": "attr.worker.cpu.arch",
+                "values": [
+                  "x86_64"
+                ]
+              }
+            ]
+          },
+          "roleArn": "{{role_arn}}",
+          "description": "drained",
+          "arn": "arn:aws:deadline:{{region}}:{{account}}:farm/{{farm_id}}/fleet/{{fleet_id}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.createdBy",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.updatedBy",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListFleets",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets?displayName={{fleet_name_2}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fleets": [
+            {
+              "fleetId": "{{fleet_id}}",
+              "farmId": "{{farm_id}}",
+              "displayName": "{{fleet_name_2}}",
+              "status": "ACTIVE",
+              "configuration": {
+                "customerManaged": {
+                  "mode": "NO_SCALING",
+                  "workerCapabilities": {
+                    "vCpuCount": {
+                      "min": 1,
+                      "max": 4
+                    },
+                    "memoryMiB": {
+                      "min": 1024,
+                      "max": 8192
+                    },
+                    "osFamily": "LINUX",
+                    "cpuArchitectureType": "x86_64"
+                  },
+                  "tagPropagationMode": "NO_PROPAGATION"
+                }
+              },
+              "minWorkerCount": 0,
+              "maxWorkerCount": 0,
+              "workerCount": 0,
+              "createdAt": "<shaped-not-asserted>",
+              "createdBy": "<shaped-not-asserted>",
+              "updatedBy": "<shaped-not-asserted>",
+              "updatedAt": "<shaped-not-asserted>",
+              "arn": "arn:aws:deadline:{{region}}:{{account}}:farm/{{farm_id}}/fleet/{{fleet_id}}"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.fleets[0].createdBy",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.fleets[0].updatedBy",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.fleets[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.fleets[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListFleets",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets?displayName={{fleet_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fleets": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "DeleteFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "GetFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Resource of type fleet with id {{fleet_id}} does not exist.",
+          "resourceType": "fleet",
+          "resourceId": "{{fleet_id}}"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListFleets",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fleets": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "deadline",
+      "operation": "DeleteFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "deadline",
+      "operation": "GetFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/fleets/{{fleet_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup"
+        },
+        "body": {
+          "logGroupName": "/aws/deadline/{{farm_id}}/{{fleet_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "fleet-worker"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "deadline",
+      "operation": "DeleteFarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2023-10-12/farms/{{farm_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

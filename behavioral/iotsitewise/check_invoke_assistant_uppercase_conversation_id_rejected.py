@@ -29,7 +29,8 @@ def _refusal(fn) -> tuple[int, str, str]:
     raise AssertionError(f"expected a refusal, but the call succeeded: {result!r}")
 
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "dp:api", "plane:data")
+# sweep:never — InvokeAssistant bills a paid IoT SiteWise Assistant fee in the account; record it only attended
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "dp:api", "plane:data", "sweep:never")
 def run(ctx) -> None:
     """A conversation ID in upper-case hex is refused with InvalidRequestException quoting the
     lowercase pattern, and the same UUID in lowercase then opens a conversation under that ID.

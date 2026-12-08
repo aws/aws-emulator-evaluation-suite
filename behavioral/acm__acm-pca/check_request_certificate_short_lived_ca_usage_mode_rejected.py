@@ -165,7 +165,7 @@ def _activate_root_ca(ctx, ca_arn, *, timeout_s):
 def _request_and_await_terminal(ctx, ca_arn, domain, *, timeout_s):
     acm = ctx.client("acm")
     cert_arn = acm.request_certificate(
-        DomainName=domain, CertificateAuthorityArn=ca_arn,
+        DomainName=domain, ValidationMethod="DNS", CertificateAuthorityArn=ca_arn,
         Tags=[{"Key": "sim2real", "Value": CHECK}],
     )["CertificateArn"]
     ctx.on_cleanup(lambda: acm.delete_certificate(CertificateArn=cert_arn))

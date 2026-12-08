@@ -1,0 +1,986 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "glue-iceberg-compaction-optimizer-get-and-delete",
+  "scenario": "iceberg-compaction-optimizer-get-and-delete",
+  "task": "A disabled compaction optimizer is added to an Iceberg table the fixture creates; reading it back returns the table's identity, the optimizer type and the stored role, enabled flag and strategy, no run has been recorded for it, and a batch read returns it beside a failure entry for the retention type the table lacks. After the delete the batch read reports the compaction optimizer only as a failure entry, and a new compaction optimizer with file thresholds can then be created on the same table and reads back with those thresholds.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "glue",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.glue"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-glue-opt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-glue-opt-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_glue_optdb_",
+      "suffix_length": 8
+    },
+    {
+      "name": "tbl",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_glue_opttbl_",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "metakey",
+      "kind": "minted",
+      "origin": {
+        "phase": "teardown",
+        "step": 17,
+        "path": "$.ListBucketResult.Contents.Key"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"glue.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateRoleResponse": {
+            "CreateRoleResult": {
+              "Role": {
+                "AssumeRolePolicyDocument": "%7B%22Version%22%3A%222012-10-17%22%2C%22Statement%22%3A%5B%7B%22Effect%22%3A%22Allow%22%2C%22Principal%22%3A%7B%22Service%22%3A%22glue.amazonaws.com%22%7D%2C%22Action%22%3A%22sts%3AAssumeRole%22%7D%5D%7D",
+                "RoleId": "<shaped-not-asserted>",
+                "Path": "/",
+                "RoleName": "{{role}}",
+                "Arn": "arn:aws:iam::{{account}}:role/{{role}}",
+                "CreateDate": "<shaped-not-asserted>"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.RoleId",
+            "policy": "shape:regex:^AROA[A-Z0-9]{16,}$"
+          },
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.CreateDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateRoleResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "iceberg-table-access",
+          "PolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\",\"s3:DeleteObject\"],\"Resource\":\"arn:aws:s3:::{{bucket}}/*\"},{\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],\"Resource\":\"arn:aws:s3:::{{bucket}}\"},{\"Effect\":\"Allow\",\"Action\":[\"glue:GetTable\",\"glue:UpdateTable\",\"glue:GetDatabase\"],\"Resource\":[\"arn:aws:glue:{{region}}:{{account}}:catalog\",\"arn:aws:glue:{{region}}:{{account}}:database/{{db}}\",\"arn:aws:glue:{{region}}:{{account}}:table/{{db}}/{{tbl}}\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{db}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "TableInput": {
+            "Name": "{{tbl}}",
+            "TableType": "EXTERNAL_TABLE",
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "id",
+                  "Type": "int"
+                },
+                {
+                  "Name": "label",
+                  "Type": "string"
+                }
+              ],
+              "Location": "s3://{{bucket}}/tbl/"
+            }
+          },
+          "OpenTableFormatInput": {
+            "IcebergInput": {
+              "MetadataOperation": "CREATE",
+              "Version": "2"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "glue",
+      "operation": "CreateTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction",
+          "TableOptimizerConfiguration": {
+            "roleArn": "{{role_arn}}",
+            "enabled": false,
+            "compactionConfiguration": {
+              "icebergConfiguration": {
+                "strategy": "binpack"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "TableOptimizer": {
+            "configuration": {
+              "compactionConfiguration": {
+                "icebergConfiguration": {
+                  "strategy": "binpack"
+                }
+              },
+              "enabled": false,
+              "roleArn": "{{role_arn}}"
+            },
+            "configurationSource": "table",
+            "type": "compaction"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "glue",
+      "operation": "ListTableOptimizerRuns",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.ListTableOptimizerRuns",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "TableOptimizerRuns": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "glue",
+      "operation": "BatchGetTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.BatchGetTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Entries": [
+            {
+              "catalogId": "{{account}}",
+              "databaseName": "{{db}}",
+              "tableName": "{{tbl}}",
+              "type": "compaction"
+            },
+            {
+              "catalogId": "{{account}}",
+              "databaseName": "{{db}}",
+              "tableName": "{{tbl}}",
+              "type": "retention"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failures": [
+            {
+              "catalogId": "{{account}}",
+              "databaseName": "{{db}}",
+              "error": {
+                "__type": "ErrorDetail",
+                "ErrorCode": "EntityNotFoundException",
+                "ErrorMessage": "No optimizer of type retention found for the table: {{tbl}}"
+              },
+              "tableName": "{{tbl}}",
+              "type": "retention"
+            }
+          ],
+          "TableOptimizers": [
+            {
+              "catalogId": "{{account}}",
+              "databaseName": "{{db}}",
+              "tableName": "{{tbl}}",
+              "tableOptimizer": {
+                "configuration": {
+                  "compactionConfiguration": {
+                    "icebergConfiguration": {
+                      "strategy": "binpack"
+                    }
+                  },
+                  "enabled": false,
+                  "roleArn": "{{role_arn}}"
+                },
+                "configurationSource": "table",
+                "type": "compaction"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "glue",
+      "operation": "DeleteTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "glue",
+      "operation": "BatchGetTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.BatchGetTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Entries": [
+            {
+              "catalogId": "{{account}}",
+              "databaseName": "{{db}}",
+              "tableName": "{{tbl}}",
+              "type": "compaction"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failures": [
+            {
+              "catalogId": "{{account}}",
+              "databaseName": "{{db}}",
+              "error": {
+                "__type": "ErrorDetail",
+                "ErrorCode": "EntityNotFoundException",
+                "ErrorMessage": "No optimizer of type compaction found for the table: {{tbl}}"
+              },
+              "tableName": "{{tbl}}",
+              "type": "compaction"
+            }
+          ],
+          "TableOptimizers": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "glue",
+      "operation": "CreateTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction",
+          "TableOptimizerConfiguration": {
+            "roleArn": "{{role_arn}}",
+            "enabled": false,
+            "compactionConfiguration": {
+              "icebergConfiguration": {
+                "strategy": "binpack",
+                "minInputFiles": 20,
+                "deleteFileThreshold": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "TableOptimizer": {
+            "configuration": {
+              "compactionConfiguration": {
+                "icebergConfiguration": {
+                  "deleteFileThreshold": 5,
+                  "minInputFiles": 20,
+                  "strategy": "binpack"
+                }
+              },
+              "enabled": false,
+              "roleArn": "{{role_arn}}"
+            },
+            "configurationSource": "table",
+            "type": "compaction"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTableOptimizer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTableOptimizer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CatalogId": "{{account}}",
+          "DatabaseName": "{{db}}",
+          "TableName": "{{tbl}}",
+          "Type": "compaction"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "Name": "{{tbl}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=tbl/",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "tbl/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "<shaped-not-asserted>",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "<shaped-not-asserted>",
+              "ChecksumAlgorithm": "CRC64NVME",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "<shaped-not-asserted>",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.Key",
+            "policy": "shape:regex:^tbl/metadata/00000-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.metadata\\.json$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.ETag",
+            "policy": "shape:regex:^\"?[0-9a-f]{32}\"?$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.Size",
+            "policy": "shape:integer"
+          }
+        ],
+        "ignore": [
+          "$.ListBucketResult.Contents.ChecksumAlgorithm",
+          "$.ListBucketResult.Contents.ChecksumType"
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{metakey}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "iceberg-table-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    }
+  ]
+}

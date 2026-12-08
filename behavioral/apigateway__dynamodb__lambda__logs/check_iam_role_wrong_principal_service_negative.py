@@ -63,10 +63,11 @@ def run(ctx) -> None:
     )["Role"]["Arn"]
     ctx.on_cleanup(lambda: iam.delete_role(RoleName=role_ec2_name))
 
-    code = _retry_negative_update(ctx, lam, func_name, role_ec2_arn)
-    assert code == "InvalidParameterValueException", (
-        f"expected InvalidParameterValueException re-pointing the function at an "
-        f"ec2.amazonaws.com-trusted role, got {code!r}"
+    refused = _retry_negative_update(ctx, lam, func_name, role_ec2_arn)
+    want = ("InvalidParameterValueException", "The role defined for the function cannot be assumed by Lambda.")
+    assert refused == want, (
+        f"expected {want!r} re-pointing the function at an ec2.amazonaws.com-trusted role, "
+        f"got {refused!r}"
     )
 
     # effect absent: the function's role was not changed
@@ -129,14 +130,14 @@ def _retry_create_function(lam, kwargs: dict[str, Any], timeout_s: float = 90.0)
             last_err = err
             if err.response["Error"]["Code"] != "InvalidParameterValueException":
                 raise
-            time.sleep(3.0)
+            time.sleep(2)
     raise AssertionError(f"create_function never succeeded within {timeout_s}s: {last_err}")
 
 
-def _retry_negative_update(ctx, lam, func_name: str, role_arn: str, attempts: int = 3) -> str | None:
+def _retry_negative_update(ctx, lam, func_name: str, role_arn: str, attempts: int = 3) -> tuple | None:
     """UpdateFunctionConfiguration against a wrongly-trusted role, a few times a few seconds
     apart, stopping early if the time budget runs low. Every attempt should fail; returns None
-    if one succeeds, else the last observed error code."""
+    if one succeeds, else the last observed (code, message)."""
     from botocore.exceptions import ClientError
 
     last_code = None
@@ -145,12 +146,12 @@ def _retry_negative_update(ctx, lam, func_name: str, role_arn: str, attempts: in
             left = ctx.time_left()
             if left is not None and left < 30:
                 break
-            time.sleep(3.0)
+            time.sleep(2)
         try:
             lam.update_function_configuration(FunctionName=func_name, Role=role_arn)
             return None
         except ClientError as err:
-            last_code = err.response["Error"]["Code"]
+            last_code = (err.response["Error"]["Code"], err.response["Error"].get("Message"))
     return last_code
 
 
@@ -167,7 +168,7 @@ def _retry_positive_update(lam, func_name: str, role_arn: str, timeout_s: float 
             last_err = err
             if err.response["Error"]["Code"] != "InvalidParameterValueException":
                 raise
-            time.sleep(3.0)
+            time.sleep(2)
     raise AssertionError(f"update_function_configuration never succeeded within {timeout_s}s: {last_err}")
 
 

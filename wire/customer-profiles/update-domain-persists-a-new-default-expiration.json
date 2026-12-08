@@ -1,0 +1,409 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-update-domain-persists-a-new-default-expiration",
+  "scenario": "update-domain-persists-a-new-default-expiration",
+  "task": "A domain created with a 30-day default expiration and its own dead-letter queue is updated to 120 days; the update answers with the new value and the queue URL kept, and a later GetDomain reads both back. A second update that sends only an empty DeadLetterQueueUrl clears the queue: its answer and a later GetDomain no longer carry a queue URL and keep the 120-day expiration.",
+  "metadata": {
+    "source": "aws",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpud-",
+      "suffix_length": 10
+    },
+    {
+      "name": "queue_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpdlq-",
+      "suffix_length": 10
+    },
+    {
+      "name": "queue_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "grade_body": true,
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{queue_name}}",
+          "Attributes": {
+            "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ProfilesDeadLetter\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"profile.amazonaws.com\"},\"Action\":\"sqs:SendMessage\",\"Resource\":\"arn:aws:sqs:{{region}}:{{account}}:{{queue_name}}\",\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"{{account}}\"}}}]}"
+          },
+          "tags": {
+            "sim2real": "update-domain-expiration"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueueUrl": "https://sqs.{{region}}.amazonaws.com/{{account}}/{{queue_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueueUrl",
+            "policy": "shape:regex:^https://{{$domain}}/{{account}}/{{queue_name}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 30,
+          "Tags": {
+            "sim2real": "update-domain-expiration"
+          },
+          "DeadLetterQueueUrl": "{{queue_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "UpdateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 120
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreatedAt": "<shaped-not-asserted>",
+          "DeadLetterQueueUrl": "{{queue_url}}",
+          "DefaultEncryptionKey": null,
+          "DefaultExpirationDays": 120,
+          "DomainName": "{{domain_name}}",
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Tags": {
+            "sim2real": "update-domain-expiration"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreatedAt": "<shaped-not-asserted>",
+          "DeadLetterQueueUrl": "{{queue_url}}",
+          "DefaultEncryptionKey": null,
+          "DefaultExpirationDays": 120,
+          "DomainName": "{{domain_name}}",
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Stats": {
+            "MeteringProfileCount": 0,
+            "ObjectCount": 0,
+            "PendingIngestionObjectCount": 0,
+            "ProfileCount": 0,
+            "TotalSize": 0
+          },
+          "Tags": {
+            "sim2real": "update-domain-expiration"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "UpdateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DeadLetterQueueUrl": ""
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreatedAt": "<shaped-not-asserted>",
+          "DefaultEncryptionKey": null,
+          "DefaultExpirationDays": 120,
+          "DomainName": "{{domain_name}}",
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Tags": {
+            "sim2real": "update-domain-expiration"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DeadLetterQueueUrl",
+            "policy": "expect_absent"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreatedAt": "<shaped-not-asserted>",
+          "DefaultEncryptionKey": null,
+          "DefaultExpirationDays": 120,
+          "DomainName": "{{domain_name}}",
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Stats": {
+            "MeteringProfileCount": 0,
+            "ObjectCount": 0,
+            "PendingIngestionObjectCount": 0,
+            "ProfileCount": 0,
+            "TotalSize": 0
+          },
+          "Tags": {
+            "sim2real": "update-domain-expiration"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DeadLetterQueueUrl",
+            "policy": "expect_absent"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -16,7 +16,7 @@ SERVICES = ["securityhub"]
 def run(ctx) -> None:
     """BatchEnableStandards drives a subscription PENDING->READY with populated controls, then removes it on disable."""
     sh = ctx.client("securityhub")
-    _ensure_hub_enabled(sh)
+    _ensure_hub_enabled(ctx, sh)
     all_standards = sh.describe_standards()["Standards"]
     enabled_arns = {s["StandardsArn"] for s in sh.get_enabled_standards()["StandardsSubscriptions"]}
     candidate = next((s for s in all_standards if s["StandardsArn"] not in enabled_arns), None)
@@ -85,12 +85,16 @@ def run(ctx) -> None:
         ) from exc
 
 
-def _ensure_hub_enabled(sh):
+def _ensure_hub_enabled(ctx, sh):
+    """Enable Security Hub for this check. When this call is what turned the hub on, cleanup
+    turns it back off, so the account's hub subscription ends in the state it started in."""
     try:
         sh.enable_security_hub(EnableDefaultStandards=False)
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ResourceConflictException":
             raise
+        return
+    ctx.on_cleanup(lambda: _disable_hub(sh))
 
 
 def _poll_until(probe, predicate, *, timeout_s=60.0, interval_s=2.0):
@@ -102,6 +106,14 @@ def _poll_until(probe, predicate, *, timeout_s=60.0, interval_s=2.0):
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s, last value: {last!r}")
+
+
+def _disable_hub(sh):
+    """Turn the hub off, then let its teardown settle: a hub enabled again within a second or two
+    of a disable can answer its first imports as unsubscribed, or drop them."""
+    sh.disable_security_hub()
+    # fixed-wait: DisableSecurityHub reports no completion; this settles the teardown, not a graded time
+    time.sleep(10)
 
 
 if __name__ == "__main__":

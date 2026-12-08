@@ -1,0 +1,1109 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "redshift-cluster-table-restore-from-snapshot",
+  "scenario": "cluster-table-restore-from-snapshot",
+  "task": "On a single-node cluster holding a small table, a manual snapshot is taken, the table is restored from it under a new name, the restore request is polled to success, the restored rows are read back through the Data API and the source table still holds its original rows.",
+  "metadata": {
+    "source": "aws",
+    "service": "redshift",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.redshift"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "cap:c4",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "cluster_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rs-ul-",
+      "suffix_length": 8
+    },
+    {
+      "name": "snapshot_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rs-snap-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db_user",
+      "kind": "input",
+      "pinned": "probeowner"
+    },
+    {
+      "name": "db_password",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "Pw1x",
+      "suffix_length": 20
+    },
+    {
+      "name": "load_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.Id"
+      }
+    },
+    {
+      "name": "restore_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 8,
+        "path": "$.RestoreTableFromClusterSnapshotResponse.RestoreTableFromClusterSnapshotResult.TableRestoreStatus.TableRestoreRequestId"
+      }
+    },
+    {
+      "name": "query_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.Id"
+      }
+    },
+    {
+      "name": "source_query_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 13,
+        "path": "$.Id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "CreateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateCluster",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}",
+          "NodeType": "ra3.large",
+          "ClusterType": "single-node",
+          "MasterUsername": "{{db_user}}",
+          "MasterUserPassword": "{{db_password}}",
+          "DBName": "dev",
+          "PubliclyAccessible": "false",
+          "Tags.Tag.1.Key": "purpose",
+          "Tags.Tag.1.Value": "table-restore"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "max_attempts": 90,
+        "delay": 20
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "redshift-data",
+      "operation": "BatchExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.BatchExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "ClientToken": "{{$generated_uuid}}",
+          "Sqls": [
+            "CREATE TABLE public.orders (id INT, label VARCHAR(16))",
+            "INSERT INTO public.orders VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma')"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "redshift-data",
+      "operation": "DescribeStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.DescribeStatement",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{load_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "FINISHED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "ABORTED"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "CreateClusterSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateClusterSnapshot",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}",
+          "SnapshotIdentifier": "{{snapshot_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "DescribeClusterSnapshots",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusterSnapshots",
+          "Version": "2012-12-01",
+          "SnapshotIdentifier": "{{snapshot_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeClusterSnapshotsResponse.DescribeClusterSnapshotsResult.Snapshots.Snapshot.Status",
+        "until": [
+          "available"
+        ],
+        "fail_on": [
+          "failed"
+        ],
+        "max_attempts": 60,
+        "delay": 15
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "max_attempts": 90,
+        "delay": 20
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "RestoreTableFromClusterSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "RestoreTableFromClusterSnapshot",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}",
+          "SnapshotIdentifier": "{{snapshot_name}}",
+          "SourceDatabaseName": "dev",
+          "SourceSchemaName": "public",
+          "SourceTableName": "orders",
+          "NewTableName": "orders_restored"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RestoreTableFromClusterSnapshotResponse": {
+            "RestoreTableFromClusterSnapshotResult": {
+              "TableRestoreStatus": {
+                "NewTableName": "orders_restored",
+                "ClusterIdentifier": "{{cluster_name}}",
+                "SnapshotIdentifier": "{{snapshot_name}}",
+                "RequestTime": "<shaped-not-asserted>",
+                "SourceTableName": "orders",
+                "SourceDatabaseName": "dev",
+                "TableRestoreRequestId": "<shaped-not-asserted>",
+                "SourceSchemaName": "public",
+                "Status": "<shaped-not-asserted>"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.RestoreTableFromClusterSnapshotResponse.RestoreTableFromClusterSnapshotResult.TableRestoreStatus.RequestTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.RestoreTableFromClusterSnapshotResponse.RestoreTableFromClusterSnapshotResult.TableRestoreStatus.TableRestoreRequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.RestoreTableFromClusterSnapshotResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.RestoreTableFromClusterSnapshotResponse.RestoreTableFromClusterSnapshotResult.TableRestoreStatus.Status",
+            "policy": "shape:regex:^(PENDING|IN_PROGRESS|SUCCEEDED)$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeTableRestoreStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeTableRestoreStatus",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}",
+          "TableRestoreRequestId": "{{restore_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeTableRestoreStatusResponse": {
+            "DescribeTableRestoreStatusResult": {
+              "TableRestoreStatusDetails": {
+                "TableRestoreStatus": {
+                  "NewTableName": "orders_restored",
+                  "ClusterIdentifier": "{{cluster_name}}",
+                  "SnapshotIdentifier": "{{snapshot_name}}",
+                  "ProgressInMegaBytes": "<shaped-not-asserted>",
+                  "TotalDataInMegaBytes": "<shaped-not-asserted>",
+                  "RequestTime": "<shaped-not-asserted>",
+                  "SourceTableName": "orders",
+                  "SourceDatabaseName": "dev",
+                  "TableRestoreRequestId": "{{restore_id}}",
+                  "SourceSchemaName": "public",
+                  "Status": "SUCCEEDED"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeTableRestoreStatusResponse.DescribeTableRestoreStatusResult.TableRestoreStatusDetails.TableRestoreStatus.ProgressInMegaBytes",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DescribeTableRestoreStatusResponse.DescribeTableRestoreStatusResult.TableRestoreStatusDetails.TableRestoreStatus.TotalDataInMegaBytes",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DescribeTableRestoreStatusResponse.DescribeTableRestoreStatusResult.TableRestoreStatusDetails.TableRestoreStatus.RequestTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeTableRestoreStatusResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeTableRestoreStatusResponse.DescribeTableRestoreStatusResult.TableRestoreStatusDetails.TableRestoreStatus.Status",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELED"
+        ],
+        "max_attempts": 60,
+        "delay": 15
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "redshift-data",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "ClientToken": "{{$generated_uuid}}",
+          "Sql": "SELECT id, label FROM public.orders_restored ORDER BY id"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "CreatedAt": "<shaped-not-asserted>",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "Id": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "redshift-data",
+      "operation": "DescribeStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.DescribeStatement",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{query_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "CreatedAt": "<shaped-not-asserted>",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "Duration": "<shaped-not-asserted>",
+          "HasResultSet": true,
+          "Id": "{{query_id}}",
+          "QueryString": "SELECT id, label FROM public.orders_restored ORDER BY id",
+          "RedshiftPid": "<shaped-not-asserted>",
+          "RedshiftQueryId": "<shaped-not-asserted>",
+          "ResultFormat": "json",
+          "ResultRows": 3,
+          "ResultSize": 47,
+          "Status": "FINISHED",
+          "UpdatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Duration",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.RedshiftPid",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.RedshiftQueryId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.UpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "FINISHED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "ABORTED"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "redshift-data",
+      "operation": "GetStatementResult",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.GetStatementResult",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{query_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ColumnMetadata": [
+            {
+              "isCaseSensitive": false,
+              "isCurrency": false,
+              "isSigned": true,
+              "label": "id",
+              "length": 0,
+              "name": "id",
+              "nullable": 1,
+              "precision": 10,
+              "scale": 0,
+              "schemaName": "public",
+              "tableName": "orders_restored",
+              "typeName": "int4"
+            },
+            {
+              "isCaseSensitive": true,
+              "isCurrency": false,
+              "isSigned": false,
+              "label": "label",
+              "length": 0,
+              "name": "label",
+              "nullable": 1,
+              "precision": 16,
+              "scale": 0,
+              "schemaName": "public",
+              "tableName": "orders_restored",
+              "typeName": "varchar"
+            }
+          ],
+          "Records": [
+            [
+              {
+                "longValue": 1
+              },
+              {
+                "stringValue": "alpha"
+              }
+            ],
+            [
+              {
+                "longValue": 2
+              },
+              {
+                "stringValue": "beta"
+              }
+            ],
+            [
+              {
+                "longValue": 3
+              },
+              {
+                "stringValue": "gamma"
+              }
+            ]
+          ],
+          "TotalNumRows": 3
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "redshift-data",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "ClientToken": "{{$generated_uuid}}",
+          "Sql": "SELECT id, label FROM public.orders ORDER BY id"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "CreatedAt": "<shaped-not-asserted>",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "Id": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Id",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "redshift-data",
+      "operation": "DescribeStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.DescribeStatement",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{source_query_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ClusterIdentifier": "{{cluster_name}}",
+          "CreatedAt": "<shaped-not-asserted>",
+          "Database": "dev",
+          "DbUser": "{{db_user}}",
+          "Duration": "<shaped-not-asserted>",
+          "HasResultSet": true,
+          "Id": "{{source_query_id}}",
+          "QueryString": "SELECT id, label FROM public.orders ORDER BY id",
+          "RedshiftPid": "<shaped-not-asserted>",
+          "RedshiftQueryId": "<shaped-not-asserted>",
+          "ResultFormat": "json",
+          "ResultRows": 3,
+          "ResultSize": 47,
+          "Status": "FINISHED",
+          "UpdatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Duration",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.RedshiftPid",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.RedshiftQueryId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.UpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "FINISHED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "ABORTED"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "redshift-data",
+      "operation": "GetStatementResult",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftData.GetStatementResult",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{source_query_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ColumnMetadata": [
+            {
+              "isCaseSensitive": false,
+              "isCurrency": false,
+              "isSigned": true,
+              "label": "id",
+              "length": 0,
+              "name": "id",
+              "nullable": 1,
+              "precision": 10,
+              "scale": 0,
+              "schemaName": "public",
+              "tableName": "orders",
+              "typeName": "int4"
+            },
+            {
+              "isCaseSensitive": true,
+              "isCurrency": false,
+              "isSigned": false,
+              "label": "label",
+              "length": 0,
+              "name": "label",
+              "nullable": 1,
+              "precision": 16,
+              "scale": 0,
+              "schemaName": "public",
+              "tableName": "orders",
+              "typeName": "varchar"
+            }
+          ],
+          "Records": [
+            [
+              {
+                "longValue": 1
+              },
+              {
+                "stringValue": "alpha"
+              }
+            ],
+            [
+              {
+                "longValue": 2
+              },
+              {
+                "stringValue": "beta"
+              }
+            ],
+            [
+              {
+                "longValue": 3
+              },
+              {
+                "stringValue": "gamma"
+              }
+            ]
+          ],
+          "TotalNumRows": 3
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "max_attempts": 90,
+        "delay": 20
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DeleteClusterSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteClusterSnapshot",
+          "Version": "2012-12-01",
+          "SnapshotIdentifier": "{{snapshot_name}}",
+          "SnapshotClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DeleteCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteCluster",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}",
+          "SkipFinalClusterSnapshot": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 90,
+        "delay": 15
+      },
+      "expect_status": 404
+    }
+  ]
+}

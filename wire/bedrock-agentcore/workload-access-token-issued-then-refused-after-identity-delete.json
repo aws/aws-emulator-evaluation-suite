@@ -1,0 +1,377 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "workload-access-token-issued-then-refused-after-identity-delete",
+  "scenario": "workload-access-token-issued-then-refused-after-identity-delete",
+  "task": "A workload identity the caller registered reads back with its name and ARN, and a token request naming it answers 200 with a non-empty workloadAccessToken; a token request naming a workload never registered is refused, and once the identity is deleted a token request naming it is refused too and the identity reads as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "bedrock-agentcore",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.bedrockagentcore"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "identity_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-wat-",
+      "suffix_length": 10
+    },
+    {
+      "name": "never_registered",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-wat-absent-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "bedrock-agentcore-control",
+      "operation": "CreateWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/CreateWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{identity_name}}",
+          "tags": {
+            "sim2real": "workload-access-token-issued-then-refused-after-identity-delete"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "bedrock-agentcore-control",
+      "operation": "GetWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/GetWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{identity_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "allowedResourceOauth2ReturnUrls": [],
+          "createdTime": "<shaped-not-asserted>",
+          "hostingEnvironment": null,
+          "lastUpdatedTime": "<shaped-not-asserted>",
+          "name": "{{identity_name}}",
+          "tags": null,
+          "workloadIdentityArn": "arn:aws:bedrock-agentcore:{{region}}:{{account}}:workload-identity-directory/default/workload-identity/{{identity_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.createdTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.lastUpdatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetWorkloadAccessToken",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/GetWorkloadAccessToken",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadName": "{{identity_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "expiresIn": null,
+          "workloadAccessToken": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.workloadAccessToken",
+            "policy": "shape:regex:^.{1,131072}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetWorkloadAccessToken",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/GetWorkloadAccessToken",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadName": "{{never_registered}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "Workload Identity does not belong to caller account"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "bedrock-agentcore-control",
+      "operation": "DeleteWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/DeleteWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{identity_name}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "bedrock-agentcore",
+      "operation": "GetWorkloadAccessToken",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/GetWorkloadAccessToken",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workloadName": "{{identity_name}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "Workload Identity does not belong to caller account"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "bedrock-agentcore-control",
+      "operation": "GetWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/GetWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{identity_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "WorkloadIdentity with id {{identity_name}} not found."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "bedrock-agentcore-control",
+      "operation": "DeleteWorkloadIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/identities/DeleteWorkloadIdentity",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{identity_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    }
+  ]
+}

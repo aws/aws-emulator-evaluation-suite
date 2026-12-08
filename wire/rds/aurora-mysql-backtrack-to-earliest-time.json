@@ -1,0 +1,691 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "rds-aurora-mysql-backtrack-to-earliest-time",
+  "scenario": "aurora-mysql-backtrack-to-earliest-time",
+  "task": "An Aurora MySQL cluster created with a one-hour backtrack window reports that window and an earliest backtrack time; backtracking it to that time is accepted, the backtrack is listed under its identifier until it completes, the cluster returns to available with its window unchanged, and backtracking a cluster that does not exist is refused as not found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "rds",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.rds"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "cluster_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rds-bt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "instance_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rds-bti-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rds-btx-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db_password",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "Pw",
+      "suffix_length": 20
+    },
+    {
+      "name": "earliest_backtrack",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.DescribeDBClustersResponse.DescribeDBClustersResult.DBClusters.DBCluster.EarliestBacktrackTime"
+      }
+    },
+    {
+      "name": "backtrack_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.BacktrackDBClusterResponse.BacktrackDBClusterResult.BacktrackIdentifier"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "rds",
+      "operation": "CreateDBCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateDBCluster",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}",
+          "Engine": "aurora-mysql",
+          "MasterUsername": "dbadmin",
+          "MasterUserPassword": "{{db_password}}",
+          "BacktrackWindow": "3600",
+          "BackupRetentionPeriod": "1",
+          "DeletionProtection": "false",
+          "Tags.Tag.1.Key": "sim2real",
+          "Tags.Tag.1.Value": "probe-rds"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "rds",
+      "operation": "CreateDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_name}}",
+          "DBClusterIdentifier": "{{cluster_name}}",
+          "Engine": "aurora-mysql",
+          "DBInstanceClass": "db.t4g.medium",
+          "PubliclyAccessible": "false",
+          "Tags.Tag.1.Key": "sim2real",
+          "Tags.Tag.1.Value": "probe-rds"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "rds",
+      "operation": "DescribeDBInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBInstances",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DBInstanceStatus",
+        "until": [
+          "available"
+        ],
+        "max_attempts": 120,
+        "delay": 10,
+        "fail_on": [
+          "failed",
+          "incompatible-parameters"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "rds",
+      "operation": "DescribeDBClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBClusters",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDBClustersResponse": {
+            "DescribeDBClustersResult": {
+              "DBClusters": {
+                "DBCluster": {
+                  "EarliestBacktrackTime": "<shaped-not-asserted>",
+                  "BacktrackWindow": "3600",
+                  "DBClusterIdentifier": "{{cluster_name}}",
+                  "Status": "available",
+                  "DeletionProtection": "false",
+                  "DBClusterArn": "arn:aws:rds:{{region}}:{{account}}:cluster:{{cluster_name}}",
+                  "MasterUsername": "dbadmin",
+                  "DBClusterMembers": {
+                    "DBClusterMember": {
+                      "DBInstanceIdentifier": "{{instance_name}}",
+                      "DBClusterParameterGroupStatus": "in-sync",
+                      "PromotionTier": "1",
+                      "IsClusterWriter": "true"
+                    }
+                  },
+                  "BackupRetentionPeriod": "1",
+                  "EngineMode": "provisioned",
+                  "Engine": "aurora-mysql",
+                  "TagList": {
+                    "Tag": {
+                      "Value": "probe-rds",
+                      "Key": "sim2real"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DescribeDBClustersResponse.DescribeDBClustersResult.DBClusters.DBCluster.EarliestBacktrackTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDBClustersResponse.DescribeDBClustersResult.DBClusters.DBCluster.Status",
+        "until": [
+          "available"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "rds",
+      "operation": "BacktrackDBCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "BacktrackDBCluster",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}",
+          "BacktrackTo": "{{earliest_backtrack}}",
+          "UseEarliestTimeOnPointInTimeUnavailable": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BacktrackDBClusterResponse": {
+            "BacktrackDBClusterResult": {
+              "BacktrackRequestCreationTime": "<shaped-not-asserted>",
+              "BacktrackTo": "<shaped-not-asserted>",
+              "DBClusterIdentifier": "{{cluster_name}}",
+              "BacktrackIdentifier": "<shaped-not-asserted>",
+              "Status": "PENDING"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.BacktrackDBClusterResponse.BacktrackDBClusterResult.BacktrackTo",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.BacktrackDBClusterResponse.BacktrackDBClusterResult.BacktrackRequestCreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.BacktrackDBClusterResponse.BacktrackDBClusterResult.BacktrackIdentifier",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "rds",
+      "operation": "DescribeDBClusterBacktracks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBClusterBacktracks",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}",
+          "BacktrackIdentifier": "{{backtrack_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDBClusterBacktracksResponse": {
+            "DescribeDBClusterBacktracksResult": {
+              "DBClusterBacktracks": {
+                "DBClusterBacktrack": {
+                  "BacktrackRequestCreationTime": "<shaped-not-asserted>",
+                  "BacktrackTo": "<shaped-not-asserted>",
+                  "DBClusterIdentifier": "{{cluster_name}}",
+                  "BacktrackIdentifier": "{{backtrack_id}}",
+                  "BacktrackedFrom": "<shaped-not-asserted>",
+                  "Status": "COMPLETED"
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DescribeDBClusterBacktracksResponse.DescribeDBClusterBacktracksResult.DBClusterBacktracks.DBClusterBacktrack.BacktrackRequestCreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeDBClusterBacktracksResponse.DescribeDBClusterBacktracksResult.DBClusterBacktracks.DBClusterBacktrack.BacktrackTo",
+            "policy": "shape:regex:^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+          },
+          {
+            "path": "$.DescribeDBClusterBacktracksResponse.DescribeDBClusterBacktracksResult.DBClusterBacktracks.DBClusterBacktrack.BacktrackedFrom",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDBClusterBacktracksResponse.DescribeDBClusterBacktracksResult.DBClusterBacktracks.DBClusterBacktrack.Status",
+        "until": [
+          "COMPLETED"
+        ],
+        "max_attempts": 90,
+        "delay": 10,
+        "fail_on": [
+          "FAILED"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "rds",
+      "operation": "DescribeDBClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBClusters",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDBClustersResponse": {
+            "DescribeDBClustersResult": {
+              "DBClusters": {
+                "DBCluster": {
+                  "EarliestBacktrackTime": "{{earliest_backtrack}}",
+                  "BacktrackWindow": "3600",
+                  "DBClusterIdentifier": "{{cluster_name}}",
+                  "Status": "available",
+                  "DeletionProtection": "false",
+                  "DBClusterArn": "arn:aws:rds:{{region}}:{{account}}:cluster:{{cluster_name}}",
+                  "MasterUsername": "dbadmin",
+                  "DBClusterMembers": {
+                    "DBClusterMember": {
+                      "DBInstanceIdentifier": "{{instance_name}}",
+                      "DBClusterParameterGroupStatus": "in-sync",
+                      "PromotionTier": "1",
+                      "IsClusterWriter": "true"
+                    }
+                  },
+                  "BackupRetentionPeriod": "1",
+                  "EngineMode": "provisioned",
+                  "Engine": "aurora-mysql",
+                  "TagList": {
+                    "Tag": {
+                      "Value": "probe-rds",
+                      "Key": "sim2real"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDBClustersResponse.DescribeDBClustersResult.DBClusters.DBCluster.Status",
+        "until": [
+          "available"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "rds",
+      "operation": "BacktrackDBCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "BacktrackDBCluster",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{missing_name}}",
+          "BacktrackTo": "{{earliest_backtrack}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "DBClusterNotFoundFault",
+              "Message": "Could not find specified DB Cluster"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "rds",
+      "operation": "DeleteDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "rds",
+      "operation": "DescribeDBInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBInstances",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "DBInstanceNotFound"
+        ],
+        "max_attempts": 120,
+        "delay": 10
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "rds",
+      "operation": "DeleteDBCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteDBCluster",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}",
+          "SkipFinalSnapshot": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "rds",
+      "operation": "DescribeDBClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBClusters",
+          "Version": "2014-10-31",
+          "DBClusterIdentifier": "{{cluster_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "DBClusterNotFoundFault"
+        ],
+        "max_attempts": 120,
+        "delay": 10
+      },
+      "expect_status": 404
+    }
+  ]
+}

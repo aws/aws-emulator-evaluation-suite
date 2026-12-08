@@ -152,6 +152,7 @@ def run(ctx) -> None:
     domain = f"{ctx.unique_name('sim2real-xsvc-acmpca-').lower()}.example.com"
     cert_arn = acm.request_certificate(
         DomainName=domain,
+        ValidationMethod="DNS",
         CertificateAuthorityArn=ca_arn,
         Tags=[{"Key": "sim2real", "Value": CHECK}],
     )["CertificateArn"]

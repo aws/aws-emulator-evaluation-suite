@@ -37,7 +37,7 @@ def run(ctx) -> None:
     api_id = apigw.create_rest_api(
         name=ctx.unique_name("sim2real-restapi-"), tags={"sim2real": CHECK}
     )["id"]
-    ctx.on_cleanup(lambda: apigw.delete_rest_api(restApiId=api_id))
+    ctx.on_cleanup(lambda: _drop_rest_api(apigw, api_id))
 
     root_items = apigw.get_resources(restApiId=api_id)["items"]
     root_id = next(i["id"] for i in root_items if i["path"] == "/")
@@ -77,8 +77,14 @@ def run(ctx) -> None:
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut_a = pool.submit(_put, templates_a, params_a)
         fut_b = pool.submit(_put, templates_b, params_b)
-        fut_a.result()
-        fut_b.result()
+        put_a = fut_a.result()
+        put_b = fut_b.result()
+
+    sent = [(put_a.get("responseTemplates"), put_a.get("responseParameters")),
+            (put_b.get("responseTemplates"), put_b.get("responseParameters"))]
+    assert sent == [(templates_a, params_a), (templates_b, params_b)], (
+        f"each PutIntegrationResponse must answer with the payload it wrote, got {sent!r}"
+    )
 
     final = apigw.get_integration_response(
         restApiId=api_id, resourceId=root_id, httpMethod="GET", statusCode="200"
@@ -92,6 +98,18 @@ def run(ctx) -> None:
         f"integration response is neither wholly A nor wholly B (partial merge?): "
         f"templates={final_templates} params={final_params}"
     )
+
+
+def _drop_rest_api(client, api_id: str) -> None:
+    """DeleteRestApi, retried a bounded number of times while the per-account delete quota throttles."""
+    for attempt in range(8):
+        try:
+            client.delete_rest_api(restApiId=api_id)
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "TooManyRequestsException" or attempt == 7:
+                raise
+            time.sleep(min(20.0, 2.0 * (attempt + 1)))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ SERVICES = ["securityhub"]
 def run(ctx) -> None:
     """UpdateSecurityControl sets a custom boolean parameter, and BatchGetSecurityControls reflects the new value."""
     sh = ctx.client("securityhub")
-    _ensure_hub_enabled(sh)
+    _ensure_hub_enabled(ctx, sh)
     control_id, param_name, default_value = _find_boolean_param_control(sh)
     if control_id is None:
         raise AssertionError(
@@ -46,7 +46,9 @@ def run(ctx) -> None:
     assert got_bool == custom_value, f"expected {param_name}={custom_value!r} via BatchGetSecurityControls, got {got_bool!r}"
 
 
-def _ensure_hub_enabled(sh):
+def _ensure_hub_enabled(ctx, sh):
+    """Enable Security Hub for this check. When this call is what turned the hub on, cleanup
+    turns it back off, so the account's hub subscription ends in the state it started in."""
     from botocore.exceptions import ClientError
 
     try:
@@ -54,6 +56,8 @@ def _ensure_hub_enabled(sh):
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ResourceConflictException":
             raise
+        return
+    ctx.on_cleanup(lambda: _disable_hub(sh))
 
 
 def _find_boolean_param_control(sh):
@@ -89,6 +93,14 @@ def _poll_until(probe, predicate, *, timeout_s=60.0, interval_s=2.0):
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s, last value: {last!r}")
+
+
+def _disable_hub(sh):
+    """Turn the hub off, then let its teardown settle: a hub enabled again within a second or two
+    of a disable can answer its first imports as unsubscribed, or drop them."""
+    sh.disable_security_hub()
+    # fixed-wait: DisableSecurityHub reports no completion; this settles the teardown, not a graded time
+    time.sleep(10)
 
 
 if __name__ == "__main__":

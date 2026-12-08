@@ -60,7 +60,7 @@ def _unique_domain(ctx, prefix="chk"):
 
 def _request(ctx, acm, **kwargs):
     """RequestCertificate + teardown registered at creation time. Returns the ARN."""
-    arn = _retry_throttle(lambda: acm.request_certificate(**kwargs))["CertificateArn"]
+    arn = _retry_throttle(lambda: acm.request_certificate(ValidationMethod="DNS", **kwargs))["CertificateArn"]
     ctx.on_cleanup(
         lambda: _retry_throttle(
             lambda: acm.delete_certificate(CertificateArn=arn), attempts=4, base_delay=3.0
@@ -91,7 +91,6 @@ def run(ctx) -> None:
         acm,
         DomainName=apex,
         SubjectAlternativeNames=[apex, alt_one, alt_two],
-        ValidationMethod="DNS",
         IdempotencyToken=uuid.uuid4().hex[:24],
     )
 

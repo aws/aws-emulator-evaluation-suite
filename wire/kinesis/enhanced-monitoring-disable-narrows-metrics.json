@@ -1,0 +1,666 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesis-enhanced-monitoring-disable-narrows-metrics",
+  "scenario": "enhanced-monitoring-disable-narrows-metrics",
+  "task": "A one-shard stream enables three shard-level metrics, then DisableEnhancedMonitoring removes one and then ALL of them: each answer reports the metrics before and after the change, and the stream summary read once the stream is ACTIVE again lists exactly the metrics left. An unknown metric name and a stream that does not exist are refused.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "kinesis",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesis"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kinesis-mon-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_stream",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kinesis-absent-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "ShardCount": 1,
+          "StreamModeDetails": {
+            "StreamMode": "PROVISIONED"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "EnableEnhancedMonitoring",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.EnableEnhancedMonitoring",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "ShardLevelMetrics": [
+            "IncomingBytes",
+            "OutgoingRecords",
+            "IteratorAgeMilliseconds"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CurrentShardLevelMetrics": [],
+          "DesiredShardLevelMetrics": [
+            "IncomingBytes",
+            "OutgoingRecords",
+            "IteratorAgeMilliseconds"
+          ],
+          "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+          "StreamName": "{{stream}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CurrentShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$.DesiredShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamDescriptionSummary": {
+            "ChannelCount": 0,
+            "ConsumerCount": 0,
+            "EncryptionType": "NONE",
+            "EnhancedMonitoring": [
+              {
+                "ShardLevelMetrics": [
+                  "IncomingBytes",
+                  "OutgoingRecords",
+                  "IteratorAgeMilliseconds"
+                ]
+              }
+            ],
+            "MaxRecordSizeInKiB": 1024,
+            "OpenShardCount": 1,
+            "QueueCount": 0,
+            "RetentionPeriodHours": 24,
+            "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+            "StreamCreationTimestamp": "<shaped-not-asserted>",
+            "StreamModeDetails": {
+              "StreamMode": "PROVISIONED"
+            },
+            "StreamName": "{{stream}}",
+            "StreamStatus": "ACTIVE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.StreamCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.EnhancedMonitoring[0].ShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DisableEnhancedMonitoring",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DisableEnhancedMonitoring",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "ShardLevelMetrics": [
+            "IncomingBytes"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CurrentShardLevelMetrics": [
+            "IncomingBytes",
+            "OutgoingRecords",
+            "IteratorAgeMilliseconds"
+          ],
+          "DesiredShardLevelMetrics": [
+            "OutgoingRecords",
+            "IteratorAgeMilliseconds"
+          ],
+          "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+          "StreamName": "{{stream}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CurrentShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$.DesiredShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamDescriptionSummary": {
+            "ChannelCount": 0,
+            "ConsumerCount": 0,
+            "EncryptionType": "NONE",
+            "EnhancedMonitoring": [
+              {
+                "ShardLevelMetrics": [
+                  "OutgoingRecords",
+                  "IteratorAgeMilliseconds"
+                ]
+              }
+            ],
+            "MaxRecordSizeInKiB": 1024,
+            "OpenShardCount": 1,
+            "QueueCount": 0,
+            "RetentionPeriodHours": 24,
+            "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+            "StreamCreationTimestamp": "<shaped-not-asserted>",
+            "StreamModeDetails": {
+              "StreamMode": "PROVISIONED"
+            },
+            "StreamName": "{{stream}}",
+            "StreamStatus": "ACTIVE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.StreamCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.EnhancedMonitoring[0].ShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DisableEnhancedMonitoring",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DisableEnhancedMonitoring",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "ShardLevelMetrics": [
+            "ALL"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CurrentShardLevelMetrics": [
+            "OutgoingRecords",
+            "IteratorAgeMilliseconds"
+          ],
+          "DesiredShardLevelMetrics": [],
+          "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+          "StreamName": "{{stream}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CurrentShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$.DesiredShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamDescriptionSummary": {
+            "ChannelCount": 0,
+            "ConsumerCount": 0,
+            "EncryptionType": "NONE",
+            "EnhancedMonitoring": [
+              {
+                "ShardLevelMetrics": []
+              }
+            ],
+            "MaxRecordSizeInKiB": 1024,
+            "OpenShardCount": 1,
+            "QueueCount": 0,
+            "RetentionPeriodHours": 24,
+            "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream}}",
+            "StreamCreationTimestamp": "<shaped-not-asserted>",
+            "StreamModeDetails": {
+              "StreamMode": "PROVISIONED"
+            },
+            "StreamName": "{{stream}}",
+            "StreamStatus": "ACTIVE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.StreamCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.EnhancedMonitoring[0].ShardLevelMetrics",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DisableEnhancedMonitoring",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DisableEnhancedMonitoring",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "ShardLevelMetrics": [
+            "IncomingMessages"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value '[IncomingMessages]' at 'shardLevelMetrics' failed to satisfy constraint: Member must satisfy constraint: [Member must satisfy enum value set: [ALL, IteratorAgeMilliseconds, IncomingBytes, WriteProvisionedThroughputExceeded, OutgoingRecords, ReadProvisionedThroughputExceeded, IncomingRecords, OutgoingBytes]]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DisableEnhancedMonitoring",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DisableEnhancedMonitoring",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{absent_stream}}",
+          "ShardLevelMetrics": [
+            "ALL"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Stream {{absent_stream}} under account {{account}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

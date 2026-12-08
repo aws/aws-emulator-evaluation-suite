@@ -1,0 +1,537 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "gamelift-anywhere-fleet-runtime-configuration",
+  "scenario": "anywhere-fleet-runtime-configuration",
+  "task": "An Anywhere fleet in its own custom location takes a runtime configuration: the first read shows what a fleet created without one holds, an update totalling 50 concurrent processes is stored and read back with its defaults filled in, an update totalling 51 is refused (50 concurrent processes per instance is a fixed service limit, the same in every account and not adjustable) and leaves the stored configuration unchanged, and an update naming a fleet id that does not exist is refused as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "gamelift",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.gamelift"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "fleet_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-gamelift-rtc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "location_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "custom-sim2real-probe-gamelift-rtcloc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_fleet_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "fleet-00000000-0000-0000-0000-",
+      "suffix_length": 12
+    },
+    {
+      "name": "fleet_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.FleetAttributes.FleetId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "gamelift",
+      "operation": "CreateLocation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.CreateLocation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "LocationName": "{{location_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "gamelift",
+      "operation": "CreateFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.CreateFleet",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{fleet_name}}",
+          "ComputeType": "ANYWHERE",
+          "Locations": [
+            {
+              "Location": "{{location_name}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "gamelift",
+      "operation": "DescribeRuntimeConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.DescribeRuntimeConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{fleet_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "NotFoundException",
+          "Message": "No RuntimeConfiguration for the fleet {{fleet_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "gamelift",
+      "operation": "UpdateRuntimeConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.UpdateRuntimeConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{fleet_id}}",
+          "RuntimeConfiguration": {
+            "ServerProcesses": [
+              {
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7777",
+                "ConcurrentExecutions": 20
+              },
+              {
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7800",
+                "ConcurrentExecutions": 30
+              }
+            ],
+            "GameSessionActivationTimeoutSeconds": 120
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuntimeConfiguration": {
+            "GameSessionActivationTimeoutSeconds": 120,
+            "MaxConcurrentGameSessionActivations": 2147483647,
+            "ServerProcesses": [
+              {
+                "ConcurrentExecutions": 20,
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7777"
+              },
+              {
+                "ConcurrentExecutions": 30,
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7800"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "gamelift",
+      "operation": "DescribeRuntimeConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.DescribeRuntimeConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{fleet_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuntimeConfiguration": {
+            "GameSessionActivationTimeoutSeconds": 120,
+            "MaxConcurrentGameSessionActivations": 2147483647,
+            "ServerProcesses": [
+              {
+                "ConcurrentExecutions": 20,
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7777"
+              },
+              {
+                "ConcurrentExecutions": 30,
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7800"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "gamelift",
+      "operation": "UpdateRuntimeConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.UpdateRuntimeConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{fleet_id}}",
+          "RuntimeConfiguration": {
+            "ServerProcesses": [
+              {
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7777",
+                "ConcurrentExecutions": 21
+              },
+              {
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7800",
+                "ConcurrentExecutions": 30
+              }
+            ],
+            "GameSessionActivationTimeoutSeconds": 120
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "LimitExceededException",
+          "Message": "50 limit for server processes. 51 server count detected."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "gamelift",
+      "operation": "DescribeRuntimeConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.DescribeRuntimeConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{fleet_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuntimeConfiguration": {
+            "GameSessionActivationTimeoutSeconds": 120,
+            "MaxConcurrentGameSessionActivations": 2147483647,
+            "ServerProcesses": [
+              {
+                "ConcurrentExecutions": 20,
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7777"
+              },
+              {
+                "ConcurrentExecutions": 30,
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7800"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "gamelift",
+      "operation": "UpdateRuntimeConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.UpdateRuntimeConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{missing_fleet_id}}",
+          "RuntimeConfiguration": {
+            "ServerProcesses": [
+              {
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7777",
+                "ConcurrentExecutions": 20
+              },
+              {
+                "LaunchPath": "/local/game/server.bin",
+                "Parameters": "-port 7800",
+                "ConcurrentExecutions": 30
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "NotFoundException",
+          "Message": "Fleet {{missing_fleet_id}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "gamelift",
+      "operation": "DeleteFleet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.DeleteFleet",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FleetId": "{{fleet_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "gamelift",
+      "operation": "DeleteLocation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GameLift.DeleteLocation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "LocationName": "{{location_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

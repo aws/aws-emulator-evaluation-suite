@@ -1,6 +1,8 @@
 """batch-update-automation-rules-toggle-status."""
 from __future__ import annotations
 
+import time
+
 from behavioral_harness import tags
 
 CHECK = "batch-update-automation-rules-toggle-status"
@@ -12,7 +14,7 @@ SERVICES = ["securityhub"]
 def run(ctx) -> None:
     """BatchUpdateAutomationRules toggles RuleStatus ENABLED<->DISABLED and BatchGetAutomationRules reflects it."""
     sh = ctx.client("securityhub")
-    _ensure_hub_enabled(sh)
+    _ensure_hub_enabled(ctx, sh)
     rule_arn = sh.create_automation_rule(
         RuleName=ctx.unique_name("sim2real-toggle-rule-"),
         RuleStatus="ENABLED",
@@ -50,7 +52,9 @@ def run(ctx) -> None:
     assert got3["RuleStatus"] == "ENABLED", f"expected RuleStatus ENABLED after toggling back, got {got3['RuleStatus']!r}"
 
 
-def _ensure_hub_enabled(sh):
+def _ensure_hub_enabled(ctx, sh):
+    """Enable Security Hub for this check. When this call is what turned the hub on, cleanup
+    turns it back off, so the account's hub subscription ends in the state it started in."""
     from botocore.exceptions import ClientError
 
     try:
@@ -58,6 +62,16 @@ def _ensure_hub_enabled(sh):
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ResourceConflictException":
             raise
+        return
+    ctx.on_cleanup(lambda: _disable_hub(sh))
+
+
+def _disable_hub(sh):
+    """Turn the hub off, then let its teardown settle: a hub enabled again within a second or two
+    of a disable can answer its first imports as unsubscribed, or drop them."""
+    sh.disable_security_hub()
+    # fixed-wait: DisableSecurityHub reports no completion; this settles the teardown, not a graded time
+    time.sleep(10)
 
 
 if __name__ == "__main__":

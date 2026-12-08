@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import ssl
 import time
 import urllib.parse
@@ -135,6 +136,12 @@ def run(ctx) -> None:
     want = {"access-control-allow-origin": "https://app.example.com", "x-query": "abc", "x-tier": "gold",
             "x-static": "fixed"}
     assert got == want, f"expected gateway-response headers {want!r}, got {got!r}"
+    refusal = (status, headers.get("x-amzn-errortype"), json.loads(body))
+    want_refusal = (403, "ForbiddenException", {"message": "Forbidden"})
+    assert refusal == want_refusal, (
+        f"the customized INVALID_API_KEY response must keep its default status and body "
+        f"{want_refusal!r}, got {refusal!r}"
+    )
 
 
 if __name__ == "__main__":

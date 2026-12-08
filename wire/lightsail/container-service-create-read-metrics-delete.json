@@ -1,0 +1,399 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lightsail-container-service-create-read-metrics-delete",
+  "scenario": "container-service-create-read-metrics-delete",
+  "task": "A nano container service with one node, once READY, answers a CPU utilization query over the last hour with the metric name and a datapoint list, refuses a metric period under 60 seconds, accepts its deletion with an empty body, and after deletion is not found by name and refuses its metric query.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "lightsail",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lightsail"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "service_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ls-cs-",
+      "suffix_length": 8
+    },
+    {
+      "name": "window_start",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": -3600
+    },
+    {
+      "name": "window_end",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": 0
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "lightsail",
+      "operation": "CreateContainerService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.CreateContainerService",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}",
+          "power": "nano",
+          "scale": 1,
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "container-service-lifecycle"
+            },
+            {
+              "key": "tier",
+              "value": "probe"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "lightsail",
+      "operation": "GetContainerServices",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetContainerServices",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.containerServices[0].state",
+        "until": [
+          "READY"
+        ],
+        "fail_on": [
+          "DISABLED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetContainerServiceMetricData",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetContainerServiceMetricData",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}",
+          "metricName": "CPUUtilization",
+          "startTime": "{{window_start}}",
+          "endTime": "{{window_end}}",
+          "period": 300,
+          "statistics": [
+            "Average",
+            "Maximum"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "metricData": [],
+          "metricName": "CPUUtilization"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.metricData",
+            "policy": "shape:list"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetContainerServiceMetricData",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetContainerServiceMetricData",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}",
+          "metricName": "CPUUtilization",
+          "startTime": "{{window_start}}",
+          "endTime": "{{window_end}}",
+          "period": 59,
+          "statistics": [
+            "Average"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidInputException",
+          "message": "Period must be between 60 and 86400 and must be a multiple of 60"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "DeleteContainerService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteContainerService",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetContainerServices",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetContainerServices",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "NotFoundException",
+          "message": "The specified resource does not exist"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "NotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetContainerServiceMetricData",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetContainerServiceMetricData",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}",
+          "metricName": "CPUUtilization",
+          "startTime": "{{window_start}}",
+          "endTime": "{{window_end}}",
+          "period": 300,
+          "statistics": [
+            "Average",
+            "Maximum"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidInputException",
+          "message": "Resource with name \"{{service_name}}\" does not exist."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "lightsail",
+      "operation": "DeleteContainerService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteContainerService",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "serviceName": "{{service_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    }
+  ]
+}

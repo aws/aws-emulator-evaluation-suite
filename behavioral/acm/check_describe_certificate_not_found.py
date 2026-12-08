@@ -36,6 +36,7 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
     resp = _retry_throttle(
         lambda: acm.request_certificate(
             DomainName=domain,
+            ValidationMethod="DNS",
             Tags=[{"Key": "sim2real", "Value": CHECK}],
             **kwargs,
         )
@@ -47,6 +48,26 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
         )
     )
     return arn, domain
+
+
+def _describe_populated(acm, arn, timeout_s=30.0, interval_s=1.5):
+    """DescribeCertificate once it carries DomainName: right after RequestCertificate the
+    record can 404 or lack it for a few seconds."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            cert = acm.describe_certificate(CertificateArn=arn)["Certificate"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+                raise
+            last = exc
+        else:
+            if "DomainName" in cert:
+                return cert
+            last = cert
+        time.sleep(interval_s)
+    raise AssertionError(f"certificate {arn} never carried DomainName within {timeout_s}s: {last!r}")
 
 def _nonexistent_certificate_arn(real_arn):
     """A well-formed, same-account, same-region ARN that refers to no certificate."""
@@ -62,9 +83,9 @@ def run(ctx) -> None:
     nonexistent same-account ARN yields ResourceNotFoundException with the exact message.
     """
     acm = ctx.client("acm")
-    real_arn, real_domain = _request_cert(ctx, acm, ValidationMethod="DNS")
+    real_arn, real_domain = _request_cert(ctx, acm)
 
-    live = acm.describe_certificate(CertificateArn=real_arn)["Certificate"]
+    live = _describe_populated(acm, real_arn)
     assert live["CertificateArn"] == real_arn, (
         f"expected DescribeCertificate on a live cert to echo its own ARN {real_arn}, "
         f"got {live.get('CertificateArn')}"

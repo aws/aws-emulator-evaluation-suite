@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -190,13 +191,14 @@ def run(ctx) -> None:
     http_ingress = _managed_connector(ctx, "HTTP_INGRESS")
     denied = _run_microvm(ctx, mvm, image_arn, http_ingress, internet_egress)
     connected = _run_microvm(ctx, mvm, image_arn, http_ingress, connector_arn)
-    assert connected["egress"] == [connector_arn], (
+    assert _names_connectors(connected["egress"], [connector_arn]), (
         f"RunMicrovm echoed egressNetworkConnectors {connected['egress']!r}, expected exactly "
-        f"[{connector_arn!r}] -- the treatment MicroVM is not attached to the connector under test"
+        f"[{connector_arn!r}], optionally with a ':<version>' suffix -- the treatment MicroVM is "
+        "not attached to the connector under test"
     )
-    assert denied["egress"] == [internet_egress], (
+    assert _names_connectors(denied["egress"], [internet_egress]), (
         f"RunMicrovm echoed egressNetworkConnectors {denied['egress']!r} for the control "
-        f"MicroVM, expected exactly [{internet_egress!r}]"
+        f"MicroVM, expected exactly [{internet_egress!r}], optionally with a ':<version>' suffix"
     )
 
     reached = _guest_connect(ctx, mvm, connected, target_ip)
@@ -270,6 +272,18 @@ def _network_part(address: str, cidr: str):
     if len(octets) != 4:
         return ["unparseable", address]
     return octets[:keep]
+
+
+def _names_connectors(echoed, arns) -> bool:
+    """Whether `echoed` names exactly `arns`, each unversioned or pinned to a version `:<n>`."""
+    return (
+        isinstance(echoed, list)
+        and len(echoed) == len(arns)
+        and all(
+            isinstance(e, str) and re.fullmatch(re.escape(a) + r"(:[1-9][0-9]*)?", e) is not None
+            for e, a in zip(echoed, arns, strict=True)
+        )
+    )
 
 
 def _wait_until(probe, predicate, deadline_s, interval_s, what):

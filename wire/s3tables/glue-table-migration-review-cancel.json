@@ -1,0 +1,1370 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3tables-glue-table-migration-review-cancel",
+  "scenario": "glue-table-migration-review-cancel",
+  "task": "A migration of a Glue Parquet table started for review waits in pendingReview with a valid plan, lists under its destination table, is cancelled, refuses a later approval, and its destination table is deleted.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3tables",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3tables"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3tmig-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3tmig-src-",
+      "suffix_length": 8
+    },
+    {
+      "name": "database",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_s3tmig_db_",
+      "suffix_length": 8
+    },
+    {
+      "name": "table_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3tmig-dst-",
+      "suffix_length": 8
+    },
+    {
+      "name": "namespace",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_ns_",
+      "suffix_length": 8
+    },
+    {
+      "name": "dest_table",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_tbl_",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "tb_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.arn"
+      }
+    },
+    {
+      "name": "migration_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 9,
+        "path": "$.migrationId"
+      }
+    },
+    {
+      "name": "table_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.tableARN"
+      }
+    },
+    {
+      "name": "table_report_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.migrationOutput.tableCompatibilityReport.key"
+      },
+      "optional": true
+    },
+    {
+      "name": "object_report_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.migrationOutput.objectCompatibilityReport.key"
+      },
+      "optional": true
+    },
+    {
+      "name": "stray_report_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "teardown",
+        "step": 27,
+        "path": "$.ListBucketResult.Contents.Key"
+      },
+      "optional": true
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"migration.s3tables.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\", \"aws:SourceArn\": \"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{table_bucket}}\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "migration-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"glue:GetTable\", \"glue:GetPartitions\", \"glue:GetColumnStatisticsForPartition\"], \"Resource\": [\"arn:aws:glue:{{region}}:{{account}}:catalog\", \"arn:aws:glue:{{region}}:{{account}}:database/{{database}}\", \"arn:aws:glue:{{region}}:{{account}}:table/{{database}}/numbers\"]}, {\"Effect\": \"Allow\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::{{bucket}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:GetObjectVersion\"], \"Resource\": \"arn:aws:s3:::{{bucket}}/rows/*\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:PutObject\", \"Resource\": \"arn:aws:s3:::{{bucket}}/reports/*\"}, {\"Effect\": \"Allow\", \"Action\": \"s3tables:CreateTable\", \"Resource\": \"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{table_bucket}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"s3tables:GetTable\", \"s3tables:GetTableMetadataLocation\", \"s3tables:UpdateTableMetadataLocation\", \"s3tables:GetTableData\", \"s3tables:PutTableData\", \"s3tables:PutTableMaintenanceConfiguration\"], \"Resource\": \"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{table_bucket}}/table/*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/rows/part-00000.parquet",
+        "headers": {
+          "Content-Type": "application/octet-stream"
+        },
+        "body": "PAR1\u0015\u0000\u0015\u0014\u0015\u0014,\u0015\u0002\u0015\u0000\u0015\u0006\u0015\u0006\u001c\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0002\u0001\u0007\u0000\u0000\u0000\u0015\u0004\u0019,5\u0000\u0018\u0006schema\u0015\u0002\u0000\u0015\u0002%\u0002\u0018\u0002id\u0000\u0016\u0002\u0019\u001c\u0019\u001c&\u0000\u001c\u0015\u0002\u0019%\u0006\u0000\u0019\u0018\u0002id\u0015\u0000\u0016\u0002\u0016:\u0016:&\bI\u001c\u0015\u0000\u0015\u0000\u0015\u0002\u0000<)\u0006\u0019&\u0000\u0002\u0000\u0000\u0000\u0016:\u0016\u0002&\b\u0016:\u0000( parquet-cpp-arrow version 26.0.1\u0019\u001c\u001c\u0000\u0000\u0000|\u0000\u0000\u0000PAR1"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "b/DZZg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{database}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{database}}",
+          "TableInput": {
+            "Name": "numbers",
+            "TableType": "EXTERNAL_TABLE",
+            "Parameters": {
+              "EXTERNAL": "TRUE",
+              "classification": "parquet"
+            },
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "id",
+                  "Type": "int"
+                }
+              ],
+              "Location": "s3://{{bucket}}/rows/",
+              "InputFormat": "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat",
+              "OutputFormat": "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat",
+              "SerdeInfo": {
+                "SerializationLibrary": "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{table_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/namespaces/{{$urlencode:tb_arn}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "namespace": [
+            "{{namespace}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "StartTableMigration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/start-table-migration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "roleARN": "{{role_arn}}",
+          "destinationTable": {
+            "tableBucketARN": "{{tb_arn}}",
+            "namespace": "{{namespace}}",
+            "name": "{{dest_table}}"
+          },
+          "sourceType": "glueTable",
+          "source": {
+            "glueTable": {
+              "catalogId": "{{account}}",
+              "databaseName": "{{database}}",
+              "tableName": "numbers"
+            }
+          },
+          "reviewMigrationPlan": true,
+          "migrationOutput": {
+            "bucket": "arn:aws:s3:::{{bucket}}",
+            "prefixes": {
+              "tableCompatibilityReport": "reports/",
+              "objectCompatibilityReport": "reports/",
+              "objectMigrationReport": "reports/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "migrationId": "<shaped-not-asserted>",
+          "state": "planning"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.migrationId",
+            "policy": "shape:regex:^[a-z0-9-]{1,64}$"
+          },
+          {
+            "path": "$.state",
+            "policy": "shape:regex:^(new|planning|pendingReview)$"
+          }
+        ]
+      },
+      "delay_before": 12,
+      "expect_status": 202
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableMigration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table-migration?migrationId={{migration_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "dataMigration": {
+            "maintenanceSettings": {
+              "icebergCompaction": {
+                "strategy": "binpack",
+                "targetFileSizeMB": 512
+              },
+              "icebergSnapshotManagement": {
+                "maxSnapshotAgeHours": 120,
+                "minSnapshotsToKeep": 3
+              }
+            },
+            "migrationPolicies": {
+              "incompatibleValuesPolicy": "fail",
+              "unmatchedSourceFieldsPolicy": "fail"
+            }
+          },
+          "hasValidPlan": true,
+          "migrationId": "{{migration_id}}",
+          "migrationOutput": {
+            "bucket": "arn:aws:s3:::{{bucket}}",
+            "objectCompatibilityReport": {
+              "checksumCRC64NVME": "<shaped-not-asserted>",
+              "key": "reports/{{migration_id}}/object-compatibility-report/v1/manifest.json",
+              "prefix": "reports/"
+            },
+            "objectMigrationReport": {
+              "prefix": "reports/"
+            },
+            "tableCompatibilityReport": {
+              "checksumCRC64NVME": "<shaped-not-asserted>",
+              "key": "reports/{{migration_id}}/table-compatibility-report/v1/report.csv",
+              "prefix": "reports/"
+            }
+          },
+          "migrationStats": {
+            "objectsFailedMigration": 0,
+            "objectsMigrated": 0,
+            "objectsPendingMigration": 1
+          },
+          "name": "{{dest_table}}",
+          "namespace": "{{namespace}}",
+          "planningStats": {
+            "objectsPlanned": 1,
+            "objectsScanned": 1,
+            "partitionCount": 0
+          },
+          "reviewMigrationPlan": true,
+          "roleARN": "{{role_arn}}",
+          "source": {
+            "glueTable": {
+              "catalogId": "{{account}}",
+              "databaseName": "{{database}}",
+              "tableName": "numbers"
+            }
+          },
+          "sourceType": "glueTable",
+          "state": "pendingReview",
+          "stateUpdatedAt": "<shaped-not-asserted>",
+          "tableARN": "{{tb_arn}}/table/5a62a4fc-c462-4e3d-9753-6028ccf8228d",
+          "tableBucketARN": "{{tb_arn}}",
+          "type": "start"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.migrationOutput.objectCompatibilityReport.checksumCRC64NVME",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.migrationOutput.tableCompatibilityReport.checksumCRC64NVME",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.stateUpdatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tableARN",
+            "policy": "shape:regex:^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9_-]{3,63}/table/[a-zA-Z0-9_-]{1,255}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.state",
+        "until": [
+          "pendingReview"
+        ],
+        "fail_on": [
+          "failed",
+          "cancelled",
+          "succeeded"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "ListTableMigrations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/list-table-migrations?tableBucketARN={{$urlencode:tb_arn}}&namespace={{namespace}}&name={{dest_table}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "migrations": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "hasValidPlan": true,
+              "migrationId": "{{migration_id}}",
+              "name": "{{dest_table}}",
+              "namespace": "{{namespace}}",
+              "state": "pendingReview",
+              "stateUpdatedAt": "<shaped-not-asserted>",
+              "tableARN": "{{table_arn}}",
+              "tableBucketARN": "{{tb_arn}}",
+              "type": "start"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.migrations[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.migrations[0].stateUpdatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "UpdateTableMigration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/update-table-migration?migrationId={{migration_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "requestedState": "cancelled"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "migrationId": "{{migration_id}}",
+          "state": "cancelling",
+          "tableARN": "{{table_arn}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.state",
+            "policy": "shape:regex:^(cancelling|cancelled)$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableMigration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table-migration?migrationId={{migration_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "dataMigration": {
+            "maintenanceSettings": {
+              "icebergCompaction": {
+                "strategy": "binpack",
+                "targetFileSizeMB": 512
+              },
+              "icebergSnapshotManagement": {
+                "maxSnapshotAgeHours": 120,
+                "minSnapshotsToKeep": 3
+              }
+            },
+            "migrationPolicies": {
+              "incompatibleValuesPolicy": "fail",
+              "unmatchedSourceFieldsPolicy": "fail"
+            }
+          },
+          "hasValidPlan": true,
+          "migrationId": "{{migration_id}}",
+          "migrationOutput": {
+            "bucket": "arn:aws:s3:::{{bucket}}",
+            "objectCompatibilityReport": {
+              "checksumCRC64NVME": "<shaped-not-asserted>",
+              "key": "reports/{{migration_id}}/object-compatibility-report/v1/manifest.json",
+              "prefix": "reports/"
+            },
+            "objectMigrationReport": {
+              "prefix": "reports/"
+            },
+            "tableCompatibilityReport": {
+              "checksumCRC64NVME": "<shaped-not-asserted>",
+              "key": "reports/{{migration_id}}/table-compatibility-report/v1/report.csv",
+              "prefix": "reports/"
+            }
+          },
+          "migrationStats": {
+            "objectsFailedMigration": 0,
+            "objectsMigrated": 0,
+            "objectsPendingMigration": 1
+          },
+          "name": "{{dest_table}}",
+          "namespace": "{{namespace}}",
+          "planningStats": {
+            "objectsPlanned": 1,
+            "objectsScanned": 1,
+            "partitionCount": 0
+          },
+          "reviewMigrationPlan": true,
+          "roleARN": "{{role_arn}}",
+          "source": {
+            "glueTable": {
+              "catalogId": "{{account}}",
+              "databaseName": "{{database}}",
+              "tableName": "numbers"
+            }
+          },
+          "sourceType": "glueTable",
+          "state": "cancelled",
+          "stateUpdatedAt": "<shaped-not-asserted>",
+          "tableARN": "{{table_arn}}",
+          "tableBucketARN": "{{tb_arn}}",
+          "type": "start"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.migrationOutput.objectCompatibilityReport.checksumCRC64NVME",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.migrationOutput.tableCompatibilityReport.checksumCRC64NVME",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.stateUpdatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.state",
+        "until": [
+          "cancelled"
+        ],
+        "fail_on": [
+          "failed",
+          "succeeded"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "UpdateTableMigration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/update-table-migration?migrationId={{migration_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "requestedState": "queued"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The migration is not in a state that allows the requested update."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableMigration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table-migration?tableARN={{$urlencode:table_arn}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "dataMigration": {
+            "maintenanceSettings": {
+              "icebergCompaction": {
+                "strategy": "binpack",
+                "targetFileSizeMB": 512
+              },
+              "icebergSnapshotManagement": {
+                "maxSnapshotAgeHours": 120,
+                "minSnapshotsToKeep": 3
+              }
+            },
+            "migrationPolicies": {
+              "incompatibleValuesPolicy": "fail",
+              "unmatchedSourceFieldsPolicy": "fail"
+            }
+          },
+          "hasValidPlan": true,
+          "migrationId": "{{migration_id}}",
+          "migrationOutput": {
+            "bucket": "arn:aws:s3:::{{bucket}}",
+            "objectCompatibilityReport": {
+              "checksumCRC64NVME": "<shaped-not-asserted>",
+              "key": "reports/{{migration_id}}/object-compatibility-report/v1/manifest.json",
+              "prefix": "reports/"
+            },
+            "objectMigrationReport": {
+              "prefix": "reports/"
+            },
+            "tableCompatibilityReport": {
+              "checksumCRC64NVME": "<shaped-not-asserted>",
+              "key": "reports/{{migration_id}}/table-compatibility-report/v1/report.csv",
+              "prefix": "reports/"
+            }
+          },
+          "migrationStats": {
+            "objectsFailedMigration": 0,
+            "objectsMigrated": 0,
+            "objectsPendingMigration": 1
+          },
+          "name": "{{dest_table}}",
+          "namespace": "{{namespace}}",
+          "planningStats": {
+            "objectsPlanned": 1,
+            "objectsScanned": 1,
+            "partitionCount": 0
+          },
+          "reviewMigrationPlan": true,
+          "roleARN": "{{role_arn}}",
+          "source": {
+            "glueTable": {
+              "catalogId": "{{account}}",
+              "databaseName": "{{database}}",
+              "tableName": "numbers"
+            }
+          },
+          "sourceType": "glueTable",
+          "state": "cancelled",
+          "stateUpdatedAt": "<shaped-not-asserted>",
+          "tableARN": "{{table_arn}}",
+          "tableBucketARN": "{{tb_arn}}",
+          "type": "start"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.migrationOutput.objectCompatibilityReport.checksumCRC64NVME",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.migrationOutput.tableCompatibilityReport.checksumCRC64NVME",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.stateUpdatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "ListTableMigrations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/list-table-migrations?tableARN={{$urlencode:table_arn}}&state=cancelled",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "migrations": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "hasValidPlan": true,
+              "migrationId": "{{migration_id}}",
+              "name": "{{dest_table}}",
+              "namespace": "{{namespace}}",
+              "state": "cancelled",
+              "stateUpdatedAt": "<shaped-not-asserted>",
+              "tableARN": "{{table_arn}}",
+              "tableBucketARN": "{{tb_arn}}",
+              "type": "start"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.migrations[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.migrations[0].stateUpdatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/{{$urlencode:tb_arn}}/{{namespace}}/{{dest_table}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table?tableBucketARN={{$urlencode:tb_arn}}&namespace={{namespace}}&name={{dest_table}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified table does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/namespaces/{{$urlencode:tb_arn}}/{{namespace}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/buckets/{{$urlencode:tb_arn}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{database}}",
+          "Name": "numbers"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{database}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/rows/part-00000.parquet",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{table_report_key}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "expect_status": 204
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{object_report_key}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "expect_status": 204
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/reports/{{migration_id}}/object-compatibility-report/v1/objects/part-00000.csv",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=reports%2F",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 28,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{stray_report_key}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 29,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 30,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "migration-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 31,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

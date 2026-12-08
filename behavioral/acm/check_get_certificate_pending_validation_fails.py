@@ -36,7 +36,7 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
     # A random ".com" name, not an RFC 2606 reserved one: ACM drives a reserved-domain request to
     # FAILED within seconds, while this one stays PENDING_VALIDATION for its 72-hour window.
     domain = domain or ctx.unique_name("sim2real-behav-req-").rstrip("-") + ".com"
-    resp = _retry_throttle(lambda: acm.request_certificate(DomainName=domain, **kwargs))
+    resp = _retry_throttle(lambda: acm.request_certificate(DomainName=domain, ValidationMethod="DNS", **kwargs))
     arn = resp["CertificateArn"]
     ctx.on_cleanup(
         lambda: _retry_throttle(

@@ -1,0 +1,470 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-upload-part-checksum-algorithm-and-request-payer-outside-their-enums",
+  "scenario": "upload-part-checksum-algorithm-and-request-payer-outside-their-enums",
+  "task": "A part is uploaded naming a checksum algorithm outside the listed algorithms beside a valid CRC32 value and the upload is listed, then the part is uploaded with a listed algorithm; another part carries a request-payer value outside its single listed value, and the stored parts are listed.",
+  "metadata": {
+    "source": "aws",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-upal-",
+      "suffix_length": 8
+    },
+    {
+      "name": "upload_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.InitiateMultipartUploadResult.UploadId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "HeadBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-region": "{{region}}",
+          "x-amz-access-point-alias": "false",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CreateMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}/ledger/staged.bin?uploads",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "InitiateMultipartUploadResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "ledger/staged.bin",
+            "UploadId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.InitiateMultipartUploadResult.UploadId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/ledger/staged.bin?partNumber=1&uploadId={{upload_id}}",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "MD4",
+          "x-amz-checksum-crc32": "n+SVSw=="
+        },
+        "body": "ledger slice one of a staged upload"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "Value for x-amz-sdk-checksum-algorithm header is invalid.",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/ledger/staged.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "ledger/staged.bin",
+            "UploadId": "{{upload_id}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "0",
+            "NextPartNumberMarker": "0",
+            "MaxParts": "1000",
+            "IsTruncated": "false"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Initiator.ID",
+            "policy": "shape:regex:^(arn:aws[a-z-]*:(iam|sts)::\\d{12}:.+|[0-9a-f]{64})$"
+          },
+          {
+            "path": "$.ListPartsResult.Initiator.DisplayName",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListPartsResult.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/ledger/staged.bin?partNumber=1&uploadId={{upload_id}}",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "CRC32",
+          "x-amz-checksum-crc32": "n+SVSw=="
+        },
+        "body": "ledger slice one of a staged upload"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "n+SVSw==",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-type",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/ledger/staged.bin?partNumber=2&uploadId={{upload_id}}",
+        "headers": {
+          "x-amz-request-payer": "requestor"
+        },
+        "body": "ledger slice two of a staged upload"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "EPFscA==",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-type",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/ledger/staged.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "ledger/staged.bin",
+            "UploadId": "{{upload_id}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "0",
+            "NextPartNumberMarker": "2",
+            "MaxParts": "1000",
+            "IsTruncated": "false",
+            "Part": [
+              {
+                "PartNumber": "1",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "\"d3a8ca89cba8f313188729f610ce6e40\"",
+                "Size": "35"
+              },
+              {
+                "PartNumber": "2",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "\"13c5d5bfaa36d76a45a0d4ab34b61788\"",
+                "Size": "35"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Initiator.ID",
+            "policy": "shape:regex:^(arn:aws[a-z-]*:(iam|sts)::\\d{12}:.+|[0-9a-f]{64})$"
+          },
+          {
+            "path": "$.ListPartsResult.Initiator.DisplayName",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListPartsResult.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListPartsResult.Part[0].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListPartsResult.Part[1].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "AbortMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/ledger/staged.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ]
+}

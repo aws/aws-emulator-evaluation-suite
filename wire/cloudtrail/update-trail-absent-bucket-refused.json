@@ -1,0 +1,500 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudtrail-update-trail-absent-bucket-refused",
+  "scenario": "update-trail-absent-bucket-refused",
+  "task": "UpdateTrail naming an S3 bucket that does not exist is refused with S3BucketDoesNotExist and the trail keeps its original bucket; an update naming the trail's own existing bucket with a key prefix succeeds and a later GetTrail returns it.",
+  "metadata": {
+    "source": "aws",
+    "service": "cloudtrail",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudtrail"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cloudtrail-logs-",
+      "suffix_length": 8
+    },
+    {
+      "name": "trail_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cloudtrail-trail-",
+      "suffix_length": 8
+    },
+    {
+      "name": "trail_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.TrailARN"
+      }
+    },
+    {
+      "name": "absent_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cloudtrail-absent-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TrailReadsBucketAcl",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "cloudtrail.amazonaws.com"
+              },
+              "Action": "s3:GetBucketAcl",
+              "Resource": "arn:aws:s3:::{{bucket_name}}",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceArn": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{trail_name}}",
+                  "aws:SourceAccount": "{{account}}"
+                }
+              }
+            },
+            {
+              "Sid": "TrailWritesLogObjects",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "cloudtrail.amazonaws.com"
+              },
+              "Action": "s3:PutObject",
+              "Resource": [
+                "arn:aws:s3:::{{bucket_name}}/AWSLogs/{{account}}/*",
+                "arn:aws:s3:::{{bucket_name}}/*/AWSLogs/{{account}}/*"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceArn": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{trail_name}}",
+                  "aws:SourceAccount": "{{account}}",
+                  "s3:x-amz-acl": "bucket-owner-full-control"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "CreateTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.CreateTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_name}}",
+          "S3BucketName": "{{bucket_name}}",
+          "IsMultiRegionTrail": false
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "IncludeGlobalServiceEvents": true,
+          "IsMultiRegionTrail": false,
+          "IsOrganizationTrail": false,
+          "LogFileValidationEnabled": false,
+          "Name": "{{trail_name}}",
+          "RecursiveLogging": true,
+          "S3BucketName": "{{bucket_name}}",
+          "TrailARN": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{trail_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "UpdateTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.UpdateTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_name}}",
+          "S3BucketName": "{{absent_bucket}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "S3BucketDoesNotExistException",
+          "Message": "S3 bucket {{absent_bucket}} does not exist!"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "GetTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.GetTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Trail": {
+            "HasCustomEventSelectors": false,
+            "HasInsightSelectors": false,
+            "HomeRegion": "{{region}}",
+            "IncludeGlobalServiceEvents": true,
+            "IsMultiRegionTrail": false,
+            "IsOrganizationTrail": false,
+            "LogFileValidationEnabled": false,
+            "Name": "{{trail_name}}",
+            "RecursiveLogging": true,
+            "S3BucketName": "{{bucket_name}}",
+            "TrailARN": "{{trail_arn}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "UpdateTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.UpdateTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_name}}",
+          "S3BucketName": "{{bucket_name}}",
+          "S3KeyPrefix": "delivery"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "IncludeGlobalServiceEvents": true,
+          "IsMultiRegionTrail": false,
+          "IsOrganizationTrail": false,
+          "LogFileValidationEnabled": false,
+          "Name": "{{trail_name}}",
+          "RecursiveLogging": true,
+          "S3BucketName": "{{bucket_name}}",
+          "S3KeyPrefix": "delivery",
+          "TrailARN": "{{trail_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "GetTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.GetTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Trail": {
+            "HasCustomEventSelectors": false,
+            "HasInsightSelectors": false,
+            "HomeRegion": "{{region}}",
+            "IncludeGlobalServiceEvents": true,
+            "IsMultiRegionTrail": false,
+            "IsOrganizationTrail": false,
+            "LogFileValidationEnabled": false,
+            "Name": "{{trail_name}}",
+            "RecursiveLogging": true,
+            "S3BucketName": "{{bucket_name}}",
+            "S3KeyPrefix": "delivery",
+            "TrailARN": "{{trail_arn}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "cloudtrail",
+      "operation": "StopLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.StopLogging",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "cloudtrail",
+      "operation": "DeleteTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.DeleteTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{trail_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/AWSLogs/{{account}}/CloudTrail/",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/delivery/AWSLogs/{{account}}/CloudTrail/",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

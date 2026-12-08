@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any
 
+import requests
+
 from behavioral_harness import tags
 
 CHECK = "apigw-dynamodb-missing-execution-role-permission-negative"
@@ -20,7 +22,7 @@ _REQUEST_TEMPLATE_PUT = """{
 }"""
 
 
-@tags("axis:rejection", "cap:c2", "cap:c7", "concern:data-plane", "concern:e2e", "concern:negative-classes", "dp:api", "plane:data")
+@tags("axis:rejection", "cap:c2", "cap:c7", "concern:data-plane", "concern:e2e", "concern:negative-classes", "dp:api", "dp:endpoint", "plane:data")
 def run(ctx) -> None:
     """An integration role lacking dynamodb:PutItem is rejected with AccessDenied and writes nothing;
     the same integration wired to a role that HAS the permission succeeds."""
@@ -59,16 +61,19 @@ def run(ctx) -> None:
     neg_body = json.dumps({"id": neg_id, "value": "should-not-persist"})
     neg_result = _poll_until(
         lambda: _invoke(ctx, api_id, resource_noperm, "POST", neg_body),
-        lambda r: r["status"] != 500,
-        timeout_s=60.0,
+        # A just-created role first reads as an invalid security token, then as the denial itself.
+        lambda r: r["status"] == 400 and _error_type(r["body"]) != "com.amazon.coral.service#UnrecognizedClientException",
+        timeout_s=120.0,
         interval_s=3.0,
     )
     assert neg_result["status"] == 400, neg_result["body"]
-    combined = (neg_result["body"] or "") + (neg_result.get("log") or "")
-    assert "AccessDenied" in combined, combined
+    denied_type = _error_type(neg_result["body"])
+    assert denied_type == "com.amazon.coral.service#AccessDeniedException", (
+        f"TestInvokeMethod must pass DynamoDB's access denial through, got {neg_result['body']!r}"
+    )
 
     ddb = ctx.client("dynamodb")
-    got = ddb.get_item(TableName=table["name"], Key={"id": {"S": neg_id}})
+    got = ddb.get_item(TableName=table["name"], Key={"id": {"S": neg_id}}, ConsistentRead=True)
     assert "Item" not in got, "item was written despite the integration role lacking permission"
 
     # Positive control: identical integration/table, only the IAM permission differs.
@@ -81,8 +86,19 @@ def run(ctx) -> None:
         interval_s=3.0,
     )
     assert pos_result["status"] == 200, pos_result["body"]
-    got_pos = ddb.get_item(TableName=table["name"], Key={"id": {"S": pos_id}})
+    got_pos = ddb.get_item(TableName=table["name"], Key={"id": {"S": pos_id}}, ConsistentRead=True)
     assert got_pos["Item"]["value"]["S"] == "should-persist", got_pos
+
+    stage_url = _deploy_stage(ctx, api_id)
+    stage_id = ctx.unique_name("sim2real-stage-neg-item-")
+    status, text = _stage_post(ctx, f"{stage_url}/noperm",
+                               json.dumps({"id": stage_id, "value": "should-not-persist"}), want=400)
+    refused_type = _error_type(text)
+    assert refused_type == "com.amazon.coral.service#AccessDeniedException", (
+        f"the deployed stage must pass DynamoDB's access denial through as 400, got {status} {text!r}"
+    )
+    got_stage = ddb.get_item(TableName=table["name"], Key={"id": {"S": stage_id}}, ConsistentRead=True)
+    assert "Item" not in got_stage, "the stage call wrote an item despite the role lacking permission"
 
 
 def _uname(ctx: Any, kind: str) -> str:
@@ -208,6 +224,40 @@ def _poll_until(probe, predicate, timeout_s: float = 60.0, interval_s: float = 3
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s; last={last!r}")
+
+
+def _error_type(body: str) -> str | None:
+    """The ``__type`` of a DynamoDB error body, or None for a body that is not one."""
+    try:
+        return json.loads(body).get("__type")
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _deploy_stage(ctx, api_id: str) -> str:
+    """Deploy the API to a stage and return its invoke URL."""
+    apigw = ctx.client("apigateway")
+    apigw.create_deployment(restApiId=api_id, stageName="live")
+    ctx.on_cleanup(lambda: apigw.delete_stage(restApiId=api_id, stageName="live"))
+    return ctx.api_url(api_id, "live")
+
+
+def _stage_post(ctx, url: str, body: str, want: int, timeout_s: float = 120.0) -> tuple[int, str]:
+    """POST body to the deployed stage until it answers ``want``; a new stage answers 403 or 404 first."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while True:
+        try:
+            resp = requests.post(url, data=body, headers={"Content-Type": "application/json"},
+                                 timeout=20, verify=ctx.http_verify)
+            last = (resp.status_code, resp.text)
+        except requests.ConnectionError as exc:
+            last = (None, repr(exc))
+        if last[0] == want:
+            return last
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"POST {url} never answered {want} within {timeout_s}s; last={last!r}")
+        time.sleep(2.0)
 
 
 if __name__ == "__main__":

@@ -41,14 +41,12 @@ def _unique_domain(ctx, prefix="chk"):
     parent = f"sim2realprobe{uuid.uuid4().hex[:10]}"
     return f"{label}.{parent}.com"
 
-def _request_pending(ctx, acm, prefix="req", validation_method=None, **kwargs):
+def _request_pending(ctx, acm, prefix="req", **kwargs):
     """RequestCertificate under a random parent label so it stays PENDING_VALIDATION. Returns (arn, domain)."""
     domain = _unique_domain(ctx, prefix)
-    params = {"DomainName": domain}
-    if validation_method:
-        params["ValidationMethod"] = validation_method
-    params.update(kwargs)
-    resp = _retry_throttle(lambda: acm.request_certificate(**params))
+    resp = _retry_throttle(
+        lambda: acm.request_certificate(DomainName=domain, ValidationMethod="DNS", **kwargs)
+    )
     arn = resp["CertificateArn"]
     ctx.on_cleanup(
         lambda: _retry_throttle(

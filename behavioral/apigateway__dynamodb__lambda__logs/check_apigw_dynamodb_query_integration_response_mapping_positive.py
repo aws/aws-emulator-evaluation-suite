@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any
 
+import requests
+
 from behavioral_harness import tags
 
 CHECK = "apigw-dynamodb-query-integration-response-mapping-positive"
@@ -13,6 +15,7 @@ SERVICES = ["apigateway", "dynamodb", "lambda", "logs"]
 
 _REQUEST_TEMPLATE_QUERY = """{
   "TableName": "__TABLE__",
+  "ConsistentRead": true,
   "KeyConditionExpression": "pk = :pk",
   "ExpressionAttributeValues": {
     ":pk": {"S": "$input.path('$.pk')"}
@@ -29,7 +32,7 @@ _RESPONSE_TEMPLATE_QUERY = """#set($items = $input.path('$.Items'))
 }"""
 
 
-@tags("axis:happy-path", "cap:c2", "cap:c3", "concern:data-plane", "concern:e2e", "concern:representation", "dp:api", "plane:data")
+@tags("axis:happy-path", "cap:c2", "cap:c3", "concern:data-plane", "concern:e2e", "concern:representation", "dp:api", "dp:endpoint", "plane:data")
 def run(ctx) -> None:
     """Query results via a direct DynamoDB AWS-integration are reshaped by the response mapping template."""
     table = _create_table(
@@ -53,8 +56,10 @@ def run(ctx) -> None:
     body = json.dumps({"pk": pk})
     result = _poll_until(
         lambda: _invoke(ctx, api_id, resource_id, "POST", body),
-        lambda r: r["status"] == 200,
-        timeout_s=60.0,
+        # The one default integration response maps any DynamoDB answer to 200; a just-created
+        # role's refusal only shows in the body.
+        lambda r: r["status"] == 200 and _error_type(r["body"]) is None,
+        timeout_s=120.0,
         interval_s=3.0,
     )
     assert result["status"] == 200, result["body"]
@@ -67,6 +72,13 @@ def run(ctx) -> None:
     )
     assert all(r["pk"] == pk for r in results), (
         f"response mapping's pk field did not match the queried partition key {pk!r}: {results!r}"
+    )
+
+    stage_url = _deploy_stage(ctx, api_id)
+    served = _stage_post(ctx, f"{stage_url}/items", body, want=200)
+    assert json.loads(served[1]) == payload, (
+        f"the deployed stage must return the same mapped Query result as TestInvokeMethod "
+        f"{payload!r}, got {served!r}"
     )
 
 
@@ -185,6 +197,40 @@ def _poll_until(probe, predicate, timeout_s: float = 60.0, interval_s: float = 3
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s; last={last!r}")
+
+
+def _error_type(body: str) -> str | None:
+    """The ``__type`` of a DynamoDB error body, or None for a body that is not one."""
+    try:
+        return json.loads(body).get("__type")
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _deploy_stage(ctx, api_id: str) -> str:
+    """Deploy the API to a stage and return its invoke URL."""
+    apigw = ctx.client("apigateway")
+    apigw.create_deployment(restApiId=api_id, stageName="live")
+    ctx.on_cleanup(lambda: apigw.delete_stage(restApiId=api_id, stageName="live"))
+    return ctx.api_url(api_id, "live")
+
+
+def _stage_post(ctx, url: str, body: str, want: int, timeout_s: float = 120.0) -> tuple[int, str]:
+    """POST body to the deployed stage until it answers ``want``; a new stage answers 403 or 404 first."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while True:
+        try:
+            resp = requests.post(url, data=body, headers={"Content-Type": "application/json"},
+                                 timeout=20, verify=ctx.http_verify)
+            last = (resp.status_code, resp.text)
+        except requests.ConnectionError as exc:
+            last = (None, repr(exc))
+        if last[0] == want:
+            return last
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"POST {url} never answered {want} within {timeout_s}s; last={last!r}")
+        time.sleep(2.0)
 
 
 if __name__ == "__main__":

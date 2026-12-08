@@ -1,0 +1,795 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lex-models-v2-test-set-describe-and-delete",
+  "scenario": "test-set-describe-and-delete",
+  "task": "A text test set imported from a CSV in the caller's own bucket is described as Ready with its name, description, modality, role, storage location and turn count; deleting it answers 204, after which it is no longer described and a second delete is refused.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "lex-models-v2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lexmodelsv2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lextestset-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lextestset-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "test_set_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lextestset-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "import_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.importId"
+      }
+    },
+    {
+      "name": "test_set_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.importedResourceId"
+      }
+    },
+    {
+      "name": "probe_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "teardown",
+        "step": 13,
+        "path": "$.ListBucketResult.Contents.Key"
+      },
+      "optional": true
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/input/rooms.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "Line #,Conversation #,Source,Input,Expected Output Intent\n1,N/A,User,reserve a meeting room for noon,BookRoom\n2,N/A,User,cancel my room booking,CancelRoom\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "HS4CRg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "Path": "/sim2real/",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"lexv2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "test-set-storage",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\"], \"Resource\": \"arn:aws:s3:::{{bucket}}/*\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::{{bucket}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "lexv2-models",
+      "operation": "CreateUploadUrl",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createuploadurl",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "importId": "<shaped-not-asserted>",
+          "uploadUrl": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.importId",
+            "policy": "shape:regex:^[0-9a-zA-Z]{10}$"
+          },
+          {
+            "path": "$.uploadUrl",
+            "policy": "shape:regex:^https://.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lexv2-models",
+      "operation": "StartImport",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/imports",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "importId": "{{import_id}}",
+          "mergeStrategy": "FailOnConflict",
+          "resourceSpecification": {
+            "testSetImportResourceSpecification": {
+              "testSetName": "{{test_set_name}}",
+              "description": "Room booking utterances",
+              "roleArn": "{{role_arn}}",
+              "modality": "Text",
+              "storageLocation": {
+                "s3BucketName": "{{bucket}}",
+                "s3Path": "store"
+              },
+              "importInputLocation": {
+                "s3BucketName": "{{bucket}}",
+                "s3Path": "input/rooms.csv"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "creationDateTime": "<shaped-not-asserted>",
+          "importId": "{{import_id}}",
+          "importStatus": "InProgress",
+          "mergeStrategy": "FailOnConflict",
+          "resourceSpecification": {
+            "botImportSpecification": null,
+            "botLocaleImportSpecification": null,
+            "customVocabularyImportSpecification": null,
+            "testSetImportResourceSpecification": {
+              "description": "Room booking utterances",
+              "importInputLocation": {
+                "s3BucketName": "{{bucket}}",
+                "s3Path": "input/rooms.csv"
+              },
+              "modality": "Text",
+              "roleArn": "{{role_arn}}",
+              "storageLocation": {
+                "kmsKeyArn": null,
+                "s3BucketName": "{{bucket}}",
+                "s3Path": "store"
+              },
+              "testSetName": "{{test_set_name}}",
+              "testSetTags": null
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.creationDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "delay_before": 10,
+      "expect_status": 202
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lexv2-models",
+      "operation": "DescribeImport",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/imports/{{import_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationDateTime": "<shaped-not-asserted>",
+          "failureReasons": null,
+          "importId": "{{import_id}}",
+          "importStatus": "Completed",
+          "importedResourceId": "<shaped-not-asserted>",
+          "importedResourceName": "{{test_set_name}}",
+          "lastUpdatedDateTime": "<shaped-not-asserted>",
+          "mergeStrategy": "FailOnConflict",
+          "resourceSpecification": {
+            "botImportSpecification": null,
+            "botLocaleImportSpecification": null,
+            "customVocabularyImportSpecification": null,
+            "testSetImportResourceSpecification": {
+              "description": "Room booking utterances",
+              "importInputLocation": {
+                "s3BucketName": "{{bucket}}",
+                "s3Path": "input/rooms.csv"
+              },
+              "modality": "Text",
+              "roleArn": "{{role_arn}}",
+              "storageLocation": {
+                "kmsKeyArn": null,
+                "s3BucketName": "{{bucket}}",
+                "s3Path": "store"
+              },
+              "testSetName": "{{test_set_name}}",
+              "testSetTags": null
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.creationDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.importedResourceId",
+            "policy": "shape:regex:^[0-9a-zA-Z]{10}$"
+          },
+          {
+            "path": "$.lastUpdatedDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.importStatus",
+        "until": [
+          "Completed"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 60,
+        "delay": 4
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "lexv2-models",
+      "operation": "DescribeTestSet",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/testsets/{{test_set_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationDateTime": "<shaped-not-asserted>",
+          "description": "Room booking utterances",
+          "lastUpdatedDateTime": "<shaped-not-asserted>",
+          "modality": "Text",
+          "numTurns": 2,
+          "roleArn": "{{role_arn}}",
+          "status": "Ready",
+          "storageLocation": {
+            "kmsKeyArn": null,
+            "s3BucketName": "{{bucket}}",
+            "s3Path": "store"
+          },
+          "testSetId": "{{test_set_id}}",
+          "testSetName": "{{test_set_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.creationDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.lastUpdatedDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "Ready"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "lexv2-models",
+      "operation": "DeleteTestSet",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/testsets/{{test_set_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "lexv2-models",
+      "operation": "DescribeTestSet",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/testsets/{{test_set_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Failed to retrieve resource since it does not exist"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "lexv2-models",
+      "operation": "DeleteTestSet",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/testsets/{{test_set_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 412,
+        "body": {
+          "message": "Failed to retrieve resource since it does not exist"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^PreconditionFailedException(:.*)?$"
+          }
+        ]
+      },
+      "expect_status": 412
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "lexv2-models",
+      "operation": "DeleteImport",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/imports/{{import_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 202,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=store/lex_testworkbench/test_set/dummy",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/input/rooms.csv",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/store/lex_testworkbench/test_set/{{test_set_id}}/{{import_id}}/input/TestSet.csv",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/store/lex_testworkbench/test_set/{{test_set_id}}/{{import_id}}/test_set_chunks/chunk_0000.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{probe_key}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "test-set-storage"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

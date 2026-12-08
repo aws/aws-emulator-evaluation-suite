@@ -1,0 +1,709 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "mgn-network-migration-job-listings-of-staged-execution",
+  "scenario": "network-migration-job-listings-of-staged-execution",
+  "task": "A new network migration definition holds one staged execution; for that execution the analysis, analysis-result and code-generation job listings each answer an empty list, the analysis-result listing accepts a page size of 1000 and refuses 1001, the code-generation listing reports an execution id the definition never issued as not found, and the definition lists under its own id until it is deleted, after which the same filtered listing is empty.",
+  "metadata": {
+    "source": "aws",
+    "service": "mgn",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.mgn"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control",
+    "requires:mgn-initialized"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "store_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-mgn-jobs-",
+      "suffix_length": 8
+    },
+    {
+      "name": "nmd_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-mgn-jobs-nmd-",
+      "suffix_length": 8
+    },
+    {
+      "name": "idempotency_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "a3c1e7d2-5b40-4f6e-9d21-",
+      "suffix_length": 12
+    },
+    {
+      "name": "definition_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.networkMigrationDefinitionID"
+      }
+    },
+    {
+      "name": "execution_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.items[0].networkMigrationExecutionID"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{store_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{store_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{store_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{store_bucket}}/source/network.json",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "o6a/Qw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "mgn",
+      "operation": "CreateNetworkMigrationDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/CreateNetworkMigrationDefinition",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "clientToken": "{{idempotency_token}}",
+          "name": "{{nmd_name}}",
+          "sourceConfigurations": [
+            {
+              "sourceEnvironment": "LOGICAL_MODEL",
+              "sourceS3Configuration": {
+                "s3Bucket": "{{store_bucket}}",
+                "s3BucketOwner": "{{account}}",
+                "s3Key": "source/network.json"
+              }
+            }
+          ],
+          "targetS3Configuration": {
+            "s3Bucket": "{{store_bucket}}",
+            "s3BucketOwner": "{{account}}"
+          },
+          "targetNetwork": {
+            "topology": "ISOLATED_VPC",
+            "inboundCidr": "10.88.0.0/24",
+            "outboundCidr": "10.88.1.0/24",
+            "inspectionCidr": "10.88.2.0/24"
+          },
+          "tags": {
+            "sim2real": "{{nmd_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationExecutions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "networkMigrationDefinitionID": "{{definition_id}}",
+              "networkMigrationExecutionID": "<shaped-not-asserted>",
+              "status": "PENDING",
+              "stage": "MAPPING",
+              "activity": "MAPPING",
+              "createdAt": "<shaped-not-asserted>",
+              "updatedAt": "<shaped-not-asserted>"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.items[0].networkMigrationExecutionID",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.items[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.items[0].updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.items[0]",
+        "until_present": true,
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationAnalyses",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationAnalyses",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}",
+          "networkMigrationExecutionID": "{{execution_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationAnalysisResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationAnalysisResults",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}",
+          "networkMigrationExecutionID": "{{execution_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationAnalysisResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationAnalysisResults",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}",
+          "networkMigrationExecutionID": "{{execution_id}}",
+          "maxResults": 1000
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationAnalysisResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationAnalysisResults",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}",
+          "networkMigrationExecutionID": "{{execution_id}}",
+          "maxResults": 1001
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Invalid request body"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationCodeGenerations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationCodeGenerations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}",
+          "networkMigrationExecutionID": "{{execution_id}}",
+          "maxResults": 1000
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationCodeGenerations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationCodeGenerations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}",
+          "networkMigrationExecutionID": "00000000-0000-4000-8000-000000000000"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "NetworkMigrationExecution with Id: '00000000-0000-4000-8000-000000000000' was not found",
+          "resourceId": "00000000-0000-4000-8000-000000000000",
+          "resourceType": "NetworkMigrationExecution",
+          "__type": "com.amazon.mgn#ResourceNotFoundException"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationDefinitions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationDefinitions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "networkMigrationDefinitionIDs": [
+              "{{definition_id}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "networkMigrationDefinitionID": "{{definition_id}}",
+              "name": "{{nmd_name}}",
+              "sourceEnvironment": "LOGICAL_MODEL",
+              "arn": "arn:aws:mgn:{{region}}:{{account}}:network-migration-definition/{{definition_id}}",
+              "tags": {
+                "sim2real": "{{nmd_name}}"
+              },
+              "scopeTags": null,
+              "definitionType": "MIGRATION"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "DeleteNetworkMigrationDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/DeleteNetworkMigrationDefinition",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListNetworkMigrationDefinitions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListNetworkMigrationDefinitions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "networkMigrationDefinitionIDs": [
+              "{{definition_id}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.items",
+        "until_count": 0,
+        "max_attempts": 20,
+        "delay": 2
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "mgn",
+      "operation": "DeleteNetworkMigrationDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/DeleteNetworkMigrationDefinition",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "networkMigrationDefinitionID": "{{definition_id}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{store_bucket}}/source/network.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{store_bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

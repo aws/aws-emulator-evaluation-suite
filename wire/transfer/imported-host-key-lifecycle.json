@@ -1,0 +1,619 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "transfer-imported-host-key-lifecycle",
+  "scenario": "imported-host-key-lifecycle",
+  "task": "An RSA private key imported onto an SFTP server becomes one of its host keys: the server reports its SHA256 fingerprint, key type and description, ListHostKeys returns exactly that key beside the key the service generated when the server was created (whose fingerprint is the one DescribeServer reported before the import), and after DeleteHostKey the imported key is gone from reads and only the generated key is listed.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "transfer",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.transfer"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "key_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-hostkey-",
+      "suffix_length": 8
+    },
+    {
+      "name": "server_tag",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-hksrv-",
+      "suffix_length": 8
+    },
+    {
+      "name": "host_private_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateKeyPairResponse.keyMaterial"
+      }
+    },
+    {
+      "name": "server_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.ServerId"
+      }
+    },
+    {
+      "name": "generated_fingerprint",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.Server.HostKeyFingerprint"
+      }
+    },
+    {
+      "name": "host_key_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.HostKeyId"
+      }
+    },
+    {
+      "name": "imported_fingerprint",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.HostKey.HostKeyFingerprint"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateKeyPair",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateKeyPair",
+          "Version": "2016-11-15",
+          "KeyName": "{{key_name}}",
+          "KeyType": "rsa",
+          "KeyFormat": "pem"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "transfer",
+      "operation": "CreateServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.CreateServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointType": "PUBLIC",
+          "IdentityProviderType": "SERVICE_MANAGED",
+          "Protocols": [
+            "SFTP"
+          ],
+          "Tags": [
+            {
+              "Key": "Name",
+              "Value": "{{server_tag}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "transfer",
+      "operation": "DescribeServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Server.State",
+        "until": [
+          "ONLINE"
+        ],
+        "fail_on": [
+          "START_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "ImportHostKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.ImportHostKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}",
+          "HostKeyBody": "{{host_private_key}}",
+          "Description": "imported rsa host key"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "HostKeyId": "<shaped-not-asserted>",
+          "ServerId": "{{server_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.HostKeyId",
+            "policy": "shape:regex:^hostkey-[0-9a-f]{17}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "DescribeHostKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeHostKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}",
+          "HostKeyId": "{{host_key_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "HostKey": {
+            "Arn": "arn:aws:transfer:{{region}}:{{account}}:host-key/{{server_id}}/{{host_key_id}}",
+            "DateImported": "<shaped-not-asserted>",
+            "Description": "imported rsa host key",
+            "HostKeyFingerprint": "<shaped-not-asserted>",
+            "HostKeyId": "{{host_key_id}}",
+            "StorageType": "SERVICE_MANAGED",
+            "Tags": [],
+            "Type": "ssh-rsa"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.HostKey.DateImported",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.HostKey.HostKeyFingerprint",
+            "policy": "shape:regex:^SHA256:[A-Za-z0-9+/]{43}=$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "ListHostKeys",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.ListHostKeys",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "HostKeys": [
+            {
+              "Arn": "<shaped-not-asserted>",
+              "DateImported": "<shaped-not-asserted>",
+              "Fingerprint": "{{generated_fingerprint}}",
+              "HostKeyId": "<shaped-not-asserted>",
+              "StorageType": "SERVICE_MANAGED",
+              "Type": "ssh-rsa"
+            },
+            {
+              "Arn": "arn:aws:transfer:{{region}}:{{account}}:host-key/{{server_id}}/{{host_key_id}}",
+              "DateImported": "<shaped-not-asserted>",
+              "Description": "imported rsa host key",
+              "Fingerprint": "{{imported_fingerprint}}",
+              "HostKeyId": "{{host_key_id}}",
+              "StorageType": "SERVICE_MANAGED",
+              "Type": "ssh-rsa"
+            }
+          ],
+          "ServerId": "{{server_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.HostKeys",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$.HostKeys[0].Arn",
+            "policy": "shape:regex:^arn:aws:transfer:{{region}}:{{account}}:host-key/{{server_id}}/hostkey-[0-9a-f]{17}$"
+          },
+          {
+            "path": "$.HostKeys[0].DateImported",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.HostKeys[0].HostKeyId",
+            "policy": "shape:regex:^hostkey-[0-9a-f]{17}$"
+          },
+          {
+            "path": "$.HostKeys[1].DateImported",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "DeleteHostKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DeleteHostKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}",
+          "HostKeyId": "{{host_key_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "DescribeHostKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeHostKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}",
+          "HostKeyId": "{{host_key_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "Unknown host key",
+          "Resource": "{{host_key_id}}",
+          "ResourceType": "HostKey"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "transfer",
+      "operation": "ListHostKeys",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.ListHostKeys",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "HostKeys": [
+            {
+              "Arn": "<shaped-not-asserted>",
+              "DateImported": "<shaped-not-asserted>",
+              "Fingerprint": "{{generated_fingerprint}}",
+              "HostKeyId": "<shaped-not-asserted>",
+              "StorageType": "SERVICE_MANAGED",
+              "Type": "ssh-rsa"
+            }
+          ],
+          "ServerId": "{{server_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.HostKeys",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$.HostKeys[0].Arn",
+            "policy": "shape:regex:^arn:aws:transfer:{{region}}:{{account}}:host-key/{{server_id}}/hostkey-[0-9a-f]{17}$"
+          },
+          {
+            "path": "$.HostKeys[0].DateImported",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.HostKeys[0].HostKeyId",
+            "policy": "shape:regex:^hostkey-[0-9a-f]{17}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "transfer",
+      "operation": "DeleteServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DeleteServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "transfer",
+      "operation": "DescribeServer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TransferService.DescribeServer",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServerId": "{{server_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteKeyPair",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteKeyPair",
+          "Version": "2016-11-15",
+          "KeyName": "{{key_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

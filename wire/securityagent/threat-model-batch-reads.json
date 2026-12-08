@@ -1,0 +1,335 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "securityagent-threat-model-batch-reads",
+  "scenario": "threat-model-batch-reads",
+  "task": "A threat model needs at least one input, so CreateThreatModel with no scope document, source code or repository is refused with a ValidationException naming the three; in an agent space that holds nothing, BatchGetThreatModels and BatchGetFindings answer 200 with an empty result list and the requested id under notFound.",
+  "metadata": {
+    "source": "aws",
+    "service": "securityagent",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.securityagent"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sa-tm-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "space_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sa-tm-",
+      "suffix_length": 8
+    },
+    {
+      "name": "model_title",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sa-tm-title-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "agent_space_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.agentSpaceId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"securityagent.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "threat-model-batch-reads"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "securityagent",
+      "operation": "CreateAgentSpace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateAgentSpace",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{space_name}}",
+          "description": "holds no threat model",
+          "awsResources": {
+            "iamRoles": [
+              "{{role_arn}}"
+            ]
+          },
+          "tags": {
+            "sim2real": "threat-model-batch-reads"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "CreateThreatModel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateThreatModel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{agent_space_id}}",
+          "title": "{{model_title}}",
+          "description": "checkout API, its queue and its worker",
+          "serviceRole": "{{role_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "At least one of scopeDocs, assets.sourceCode, or assets.integratedRepositories must be provided"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 20,
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "BatchGetThreatModels",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/BatchGetThreatModels",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{agent_space_id}}",
+          "threatModelIds": [
+            "tm-00000000-0000-4000-8000-000000000000"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threatModels": [],
+          "notFound": [
+            "tm-00000000-0000-4000-8000-000000000000"
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "BatchGetFindings",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/BatchGetFindings",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{agent_space_id}}",
+          "findingIds": [
+            "f-00000000-0000-4000-8000-000000000000"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "findings": [],
+          "notFound": [
+            "f-00000000-0000-4000-8000-000000000000"
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "securityagent",
+      "operation": "DeleteAgentSpace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteAgentSpace",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{agent_space_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

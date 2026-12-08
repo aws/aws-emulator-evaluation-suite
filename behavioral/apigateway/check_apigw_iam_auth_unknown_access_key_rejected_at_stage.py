@@ -55,8 +55,8 @@ def run(ctx) -> None:
         f"x-amzn-ErrorType must be UnrecognizedClientException; got "
         f"{headers.get('x-amzn-errortype')!r} body {text!r}"
     )
-    assert _json(text) != json.loads(MOCK_BODY), (
-        f"the rejected request must NOT reach the integration; it was served {text!r}"
+    assert _json(text) == {"message": "The security token included in the request is invalid."}, (
+        f"the refusal body must be the invalid-token message and not the integration's; got {text!r}"
     )
 
     # The control still works afterwards: the rejection did not disable the method.
@@ -96,7 +96,7 @@ def _delete_rest_api(ag, api_id, *, budget_s=150.0):
     from botocore.exceptions import ClientError
 
     deadline = time.monotonic() + budget_s
-    delay = 5.0
+    delay = 2.0
     while True:
         try:
             ag.delete_rest_api(restApiId=api_id)

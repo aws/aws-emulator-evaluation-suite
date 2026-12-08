@@ -1,0 +1,611 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sagemaker-project-s3-template-lifecycle",
+  "scenario": "project-s3-template-lifecycle",
+  "task": "A project created from a CloudFormation template in S3 reaches CreateCompleted, refuses a second create under its name, and after delete reads and lists as DeleteCompleted.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sagemaker",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sagemaker"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-prj-tpl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "project_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-prj-",
+      "suffix_length": 8
+    },
+    {
+      "name": "project_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.ProjectId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/project/stack.yaml",
+        "headers": {
+          "Content-Type": "application/x-yaml"
+        },
+        "body": "AWSTemplateFormatVersion: \"2010-09-09\"\nDescription: Single handle stack for a project\nParameters:\n  SageMakerProjectName:\n    Type: String\n    Default: none\n  SageMakerProjectId:\n    Type: String\n    Default: none\nResources:\n  Handle:\n    Type: AWS::CloudFormation::WaitConditionHandle\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "SL1eJQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateProject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateProject",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProjectName": "{{project_name}}",
+          "ProjectDescription": "Project provisioned from a template in S3",
+          "TemplateProviders": [
+            {
+              "CfnTemplateProvider": {
+                "TemplateName": "handle-stack",
+                "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/project/stack.yaml"
+              }
+            }
+          ],
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "project-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProjectArn": "arn:aws:sagemaker:{{region}}:{{account}}:project/{{project_name}}",
+          "ProjectId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.ProjectId",
+            "policy": "shape:regex:^(?=.{1,20}$)[a-zA-Z0-9](-*[a-zA-Z0-9])*$"
+          },
+          {
+            "path": "$.ProjectArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:sagemaker:{{region}}:{{account}}:project/{{project_name}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeProject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeProject",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProjectName": "{{project_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "ProjectArn": "arn:aws:sagemaker:{{region}}:{{account}}:project/{{project_name}}",
+          "ProjectDescription": "Project provisioned from a template in S3",
+          "ProjectId": "{{project_id}}",
+          "ProjectName": "{{project_name}}",
+          "ProjectStatus": "CreateCompleted",
+          "ProjectType": "CLASSIC",
+          "TemplateProviderDetails": [
+            {
+              "CfnTemplateProviderDetail": {
+                "StackDetail": {
+                  "Id": "<shaped-not-asserted>",
+                  "Name": "SP-{{account}}-{{project_id}}-handle-stack",
+                  "StatusMessage": "CreateCompleted"
+                },
+                "TemplateName": "handle-stack",
+                "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/project/stack.yaml"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.CreatedBy",
+          "$.LastModifiedBy"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProjectArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:sagemaker:{{region}}:{{account}}:project/{{project_name}}$"
+          },
+          {
+            "path": "$.TemplateProviderDetails[0].CfnTemplateProviderDetail.StackDetail.Id",
+            "policy": "shape:regex:^arn:aws[a-z-]*:cloudformation:{{region}}:{{account}}:stack/SP-{{account}}-{{project_id}}-handle-stack/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ProjectStatus",
+        "until": [
+          "CreateCompleted"
+        ],
+        "fail_on": [
+          "CreateFailed"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListProjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListProjects",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{project_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProjectSummaryList": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "ProjectArn": "arn:aws:sagemaker:{{region}}:{{account}}:project/{{project_name}}",
+              "ProjectDescription": "Project provisioned from a template in S3",
+              "ProjectId": "{{project_id}}",
+              "ProjectName": "{{project_name}}",
+              "ProjectStatus": "CreateCompleted",
+              "ProjectType": "CLASSIC"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.ProjectSummaryList[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProjectSummaryList[0].ProjectArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:sagemaker:{{region}}:{{account}}:project/{{project_name}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateProject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateProject",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProjectName": "{{project_name}}",
+          "ProjectDescription": "Second project under a taken name",
+          "TemplateProviders": [
+            {
+              "CfnTemplateProvider": {
+                "TemplateName": "handle-stack",
+                "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/project/stack.yaml"
+              }
+            }
+          ],
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "project-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "Project already exists: arn:aws:sagemaker:{{region}}:{{account}}:project/{{project_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DeleteProject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteProject",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProjectName": "{{project_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeProject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeProject",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProjectName": "{{project_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "ProjectArn": "arn:aws:sagemaker:{{region}}:{{account}}:project/{{project_name}}",
+          "ProjectDescription": "Project provisioned from a template in S3",
+          "ProjectId": "{{project_id}}",
+          "ProjectName": "{{project_name}}",
+          "ProjectStatus": "DeleteCompleted",
+          "ProjectType": "CLASSIC",
+          "TemplateProviderDetails": [
+            {
+              "CfnTemplateProviderDetail": {
+                "StackDetail": {
+                  "Id": "<shaped-not-asserted>",
+                  "Name": "SP-{{account}}-{{project_id}}-handle-stack",
+                  "StatusMessage": "DeleteCompleted"
+                },
+                "TemplateName": "handle-stack",
+                "TemplateURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/project/stack.yaml"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$.CreatedBy",
+          "$.LastModifiedBy"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProjectArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:sagemaker:{{region}}:{{account}}:project/{{project_name}}$"
+          },
+          {
+            "path": "$.TemplateProviderDetails[0].CfnTemplateProviderDetail.StackDetail.Id",
+            "policy": "shape:regex:^arn:aws[a-z-]*:cloudformation:{{region}}:{{account}}:stack/SP-{{account}}-{{project_id}}-handle-stack/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ProjectStatus",
+        "until": [
+          "DeleteCompleted"
+        ],
+        "fail_on": [
+          "DeleteFailed"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListProjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListProjects",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{project_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProjectSummaryList": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "ProjectArn": "arn:aws:sagemaker:{{region}}:{{account}}:project/{{project_name}}",
+              "ProjectDescription": "Project provisioned from a template in S3",
+              "ProjectId": "{{project_id}}",
+              "ProjectName": "{{project_name}}",
+              "ProjectStatus": "DeleteCompleted",
+              "ProjectType": "CLASSIC"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.ProjectSummaryList[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProjectSummaryList[0].ProjectArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:sagemaker:{{region}}:{{account}}:project/{{project_name}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/project/stack.yaml",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

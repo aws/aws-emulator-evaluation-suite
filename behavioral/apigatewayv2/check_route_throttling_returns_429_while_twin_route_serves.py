@@ -117,14 +117,17 @@ def run(ctx) -> None:
             f"{text[:200]!r}"
         )
     # A new AutoDeploy stage reaches every gateway node asynchronously: one 200 does not mean
-    # every node serves the route yet. Wait until a run of requests to both routes all serve.
+    # every node serves the route yet. Wait until a run of requests to both routes all reach it;
+    # the limited route may already shed part of that run, which also proves it is routed.
+    routed = {"GET /twin": {(200, marker)},
+              "GET /limited": {(200, marker), (429, '{"message":"Too Many Requests"}')}}
     _poll_until(
         lambda: [
             (label, status, text[:60])
             for _ in range(5)
             for url, label in ((twin_url, "GET /twin"), (limited_url, "GET /limited"))
             for status, _, text in [_http("GET", url)]
-            if not (status == 200 and text == marker)
+            if (status, text) not in routed[label]
         ],
         lambda misses: not misses,
         timeout_s=150.0,
@@ -134,7 +137,14 @@ def run(ctx) -> None:
 
     # Interleaved so both routes see the same rate in the same instant. Throttles are best-effort
     # targets, not guaranteed ceilings, so only ">= 1 throttled" is asserted, not a count.
-    limited, twin = _interleaved_burst(limited_url, twin_url, _BURST)
+    # A node that has not learned a route yet answers 404; repeat the burst until none does.
+    limited, twin = _poll_until(
+        lambda: _interleaved_burst(limited_url, twin_url, _BURST),
+        lambda r: all(s != 404 for s, _ in r[0] + r[1]),
+        timeout_s=120.0,
+        interval_s=2.0,
+        description="a burst that every gateway node routes",
+    )
     limited_429 = [s for s, _ in limited if s == 429]
     twin_429 = [s for s, _ in twin if s == 429]
     assert len(limited_429) >= 1, (
@@ -146,9 +156,13 @@ def run(ctx) -> None:
         f"integration) must shed nothing in the same instant, got "
         f"{len(twin_429)} 429s out of {_BURST}: {[s for s, _ in twin]}"
     )
+    assert all((s, b) == (200, marker) for s, b in twin), (
+        f"every twin-route request of the burst must be a 200 carrying the backend marker, got "
+        f"{[(s, b[:60]) for s, b in twin if (s, b) != (200, marker)]!r}"
+    )
     throttled_bodies = [body for s, body in limited if s == 429]
-    assert all("too many requests" in b.lower() for b in throttled_bodies), (
-        f"expected every throttled response to carry the 'Too Many Requests' envelope, got "
+    assert all(b == '{"message":"Too Many Requests"}' for b in throttled_bodies), (
+        f"expected every throttled response body to be {{\"message\":\"Too Many Requests\"}}, got "
         f"{throttled_bodies[:3]!r}"
     )
     assert all(marker not in b for b in throttled_bodies), (
@@ -156,9 +170,16 @@ def run(ctx) -> None:
         f"body must not contain the backend marker {marker!r}; got {throttled_bodies[:3]!r}"
     )
     served = [(s, b) for s, b in limited if s != 429]
-    assert served, (
-        f"the throttled route must still serve part of the burst — a route that answers 429 to "
-        f"EVERY request is not throttling, it is broken; got {[s for s, _ in limited]}"
+    # A route that answers 429 forever is broken, not throttled: once its bucket refills it serves.
+    status, _, text = _poll_http(
+        limited_url,
+        accept=lambda s: s == 200,
+        interval_s=2.0,
+        description="GET /limited serving again once its throttle bucket refills",
+    )
+    assert (status, text) == (200, marker), (
+        f"the throttled route must serve its backend again after the burst, got {status}: "
+        f"{text[:200]!r}"
     )
     assert all(s == 200 and b == marker for s, b in served), (
         f"every non-throttled request on the limited route must be a normal 200 from the backend, "

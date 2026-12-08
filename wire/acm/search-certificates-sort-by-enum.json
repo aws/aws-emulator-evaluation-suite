@@ -1,0 +1,366 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "acm-search-certificates-sort-by-enum",
+  "scenario": "search-certificates-sort-by-enum",
+  "task": "SearchCertificates filtered to a freshly requested certificate and sorted by COMMON_NAME finds it, and refuses with a ValidationException a SortBy outside its documented sort keys and the lowercase spelling of a valid one; the certificate is then deleted and no longer found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "acm",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.acm"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "resource_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-acm-",
+      "suffix_length": 12
+    },
+    {
+      "name": "cert_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_acm_",
+      "suffix_length": 16
+    },
+    {
+      "name": "cert_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.CertificateArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "phase": "task",
+      "service": "acm",
+      "operation": "RequestCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.RequestCertificate",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DomainName": "{{resource_name}}.example.com",
+          "ValidationMethod": "DNS",
+          "IdempotencyToken": "{{cert_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CertificateArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.CertificateArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/[0-9a-f-]{36}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 1
+    },
+    {
+      "phase": "task",
+      "service": "acm",
+      "operation": "SearchCertificates",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.SearchCertificates",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FilterStatement": {
+            "Filter": {
+              "CertificateArn": "{{cert_arn}}"
+            }
+          },
+          "SortBy": "COMMON_NAME",
+          "SortOrder": "ASCENDING"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Results": [
+            {
+              "CertificateArn": "{{cert_arn}}",
+              "CertificateMetadata": {
+                "AcmCertificateMetadata": {
+                  "CertificateKeyPairOrigin": "AWS_MANAGED",
+                  "CreatedAt": "<shaped-not-asserted>",
+                  "ExportOption": "DISABLED",
+                  "Exported": false,
+                  "InUse": false,
+                  "RenewalEligibility": "INELIGIBLE",
+                  "Status": "PENDING_VALIDATION",
+                  "Type": "AMAZON_ISSUED",
+                  "ValidationMethod": "DNS"
+                }
+              },
+              "X509Attributes": {
+                "ExtendedKeyUsages": [],
+                "KeyAlgorithm": "RSA_2048",
+                "KeyUsages": [],
+                "Subject": {
+                  "CommonName": "{{resource_name}}.example.com"
+                },
+                "SubjectAlternativeNames": [
+                  {
+                    "DnsName": "{{resource_name}}.example.com"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Results[0].CertificateMetadata.AcmCertificateMetadata.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Results[0].CertificateArn",
+        "until": [
+          "{{cert_arn}}"
+        ],
+        "max_attempts": 30,
+        "delay": 4,
+        "allow_non_read": true
+      },
+      "index": 2
+    },
+    {
+      "phase": "task",
+      "service": "acm",
+      "operation": "SearchCertificates",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.SearchCertificates",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SortBy": "DOMAIN_NAME",
+          "SortOrder": "ASCENDING"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value of the input at 'sortBy' failed to satisfy constraint: Member must satisfy enum value set: [EXPORT_OPTION, CERTIFICATE_KEY_PAIR_ORIGIN, RENEWAL_ELIGIBILITY, VALIDATION_METHOD, ISSUED_AT, CREATED_AT, NOT_BEFORE, IN_USE, IMPORTED_AT, KEY_ALGORITHM, NOT_AFTER, ACME_ACCOUNT_ID, STATUS, EXPORTED, REVOKED_AT, CERTIFICATE_ARN, MANAGED_BY, ACME_ENDPOINT_ARN, RENEWAL_STATUS, TYPE, COMMON_NAME]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 3,
+      "expect_status": 400
+    },
+    {
+      "phase": "task",
+      "service": "acm",
+      "operation": "SearchCertificates",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.SearchCertificates",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SortBy": "common_name",
+          "SortOrder": "ASCENDING"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value of the input at 'sortBy' failed to satisfy constraint: Member must satisfy enum value set: [EXPORT_OPTION, CERTIFICATE_KEY_PAIR_ORIGIN, RENEWAL_ELIGIBILITY, VALIDATION_METHOD, ISSUED_AT, CREATED_AT, NOT_BEFORE, IN_USE, IMPORTED_AT, KEY_ALGORITHM, NOT_AFTER, ACME_ACCOUNT_ID, STATUS, EXPORTED, REVOKED_AT, CERTIFICATE_ARN, MANAGED_BY, ACME_ENDPOINT_ARN, RENEWAL_STATUS, TYPE, COMMON_NAME]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 4,
+      "expect_status": 400
+    },
+    {
+      "phase": "task",
+      "service": "acm",
+      "operation": "DeleteCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.DeleteCertificate",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateArn": "{{cert_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 5
+    },
+    {
+      "phase": "task",
+      "service": "acm",
+      "operation": "DescribeCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.DescribeCertificate",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateArn": "{{cert_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Could not find certificate {{cert_arn}}."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 6,
+      "expect_status": 400
+    }
+  ]
+}

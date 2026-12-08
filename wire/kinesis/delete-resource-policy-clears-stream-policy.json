@@ -1,0 +1,387 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesis-delete-resource-policy-clears-stream-policy",
+  "scenario": "delete-resource-policy-clears-stream-policy",
+  "task": "A stream policy granting its own account DescribeStreamSummary is attached and read back; DeleteResourcePolicy removes it, a later read no longer returns it, and a second delete on the stream with no policy is answered.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "kinesis",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesis"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kinesis-rpol-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.StreamDescriptionSummary.StreamARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "ShardCount": 1,
+          "StreamModeDetails": {
+            "StreamMode": "PROVISIONED"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamDescriptionSummary": {
+            "ChannelCount": 0,
+            "ConsumerCount": 0,
+            "EncryptionType": "NONE",
+            "EnhancedMonitoring": [
+              {
+                "ShardLevelMetrics": []
+              }
+            ],
+            "MaxRecordSizeInKiB": 1024,
+            "OpenShardCount": 1,
+            "QueueCount": 0,
+            "RetentionPeriodHours": 24,
+            "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}",
+            "StreamCreationTimestamp": "<shaped-not-asserted>",
+            "StreamModeDetails": {
+              "StreamMode": "PROVISIONED"
+            },
+            "StreamName": "{{stream_name}}",
+            "StreamStatus": "ACTIVE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamDescriptionSummary.StreamARN",
+            "policy": "shape:regex:^arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.StreamCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "PutResourcePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.PutResourcePolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "{{stream_arn}}",
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"OwnAccountDescribe\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"kinesis:DescribeStreamSummary\",\"Resource\":\"{{stream_arn}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "GetResourcePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.GetResourcePolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"OwnAccountDescribe\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"kinesis:DescribeStreamSummary\",\"Resource\":\"{{stream_arn}}\"}]}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DeleteResourcePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteResourcePolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "GetResourcePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.GetResourcePolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Policy": "{}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DeleteResourcePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteResourcePolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "No resource policy found for resource ARN {{stream_arn}}."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

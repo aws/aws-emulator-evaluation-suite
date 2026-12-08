@@ -17,7 +17,7 @@ def run(ctx) -> None:
     an enabled twin rule on a second finding of the same wiring applies the same action within the
     same window, so the absence is a withheld action, not a missing delivery path."""
     sh = ctx.client("securityhub")
-    _ensure_hub_enabled(sh)
+    _ensure_hub_enabled(ctx, sh)
     account_id = _account_id(ctx)
     product_arn = _default_product_arn(ctx, account_id)
     disabled_title = ctx.unique_name("sim2real-autodis-title-")
@@ -51,8 +51,9 @@ def run(ctx) -> None:
     control_finding_id = ctx.unique_name("sim2real-autodis-control-finding-")
     disabled_identifier = {"Id": disabled_finding_id, "ProductArn": product_arn}
     control_identifier = {"Id": control_finding_id, "ProductArn": product_arn}
-    import_resp = sh.batch_import_findings(
-        Findings=[
+    import_resp = _import_with_retry(
+        sh,
+        [
             _make_finding(account_id, product_arn, disabled_finding_id, disabled_title),
             _make_finding(account_id, product_arn, control_finding_id, control_title),
         ]
@@ -106,7 +107,9 @@ def run(ctx) -> None:
     )
 
 
-def _ensure_hub_enabled(sh):
+def _ensure_hub_enabled(ctx, sh):
+    """Enable Security Hub for this check. When this call is what turned the hub on, cleanup
+    turns it back off, so the account's hub subscription ends in the state it started in."""
     from botocore.exceptions import ClientError
 
     try:
@@ -114,6 +117,8 @@ def _ensure_hub_enabled(sh):
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ResourceConflictException":
             raise
+        return
+    ctx.on_cleanup(lambda: _disable_hub(sh))
 
 
 def _account_id(ctx):
@@ -147,6 +152,36 @@ def _make_finding(account_id, product_arn, finding_id, title, severity_label="LO
     }
     finding.update(overrides)
     return finding
+
+
+def _import_with_retry(sh, findings, *, timeout_s=60.0, interval_s=5.0):
+    """BatchImportFindings against the default product ARN answers AccessDeniedException, or fails
+    each finding as InvalidAccess (account not subscribed), for a short while after
+    enable_security_hub activates the hub; retry until that clears."""
+    from botocore.exceptions import ClientError
+
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            resp = sh.batch_import_findings(Findings=findings)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "AccessDeniedException" or time.monotonic() >= deadline:
+                raise
+        else:
+            failed = resp.get("FailedFindings") or []
+            if not failed or time.monotonic() >= deadline or any(
+                f.get("ErrorCode") != "InvalidAccess" for f in failed
+            ):
+                return resp
+        time.sleep(interval_s)
+
+
+def _disable_hub(sh):
+    """Turn the hub off, then let its teardown settle: a hub enabled again within a second or two
+    of a disable can answer its first imports as unsubscribed, or drop them."""
+    sh.disable_security_hub()
+    # fixed-wait: DisableSecurityHub reports no completion; this settles the teardown, not a graded time
+    time.sleep(10)
 
 
 if __name__ == "__main__":

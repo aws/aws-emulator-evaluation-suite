@@ -1,0 +1,819 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-spark-session-start-inspect-terminate",
+  "scenario": "spark-session-start-inspect-terminate",
+  "task": "A session started in an Apache Spark workgroup reaches IDLE, reads back its workgroup, description, engine version and execution role, is listed among the workgroup's active sessions and serves a dashboard URL; once terminated it reads TERMINATED, leaves the active listing, and a second terminate still succeeds. A dashboard request for a session id that was never issued is refused.",
+  "metadata": {
+    "source": "aws",
+    "service": "athena",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.athena"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "workgroup",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-spark-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-sparkrole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "unissued_session",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "s-",
+      "suffix_length": 16
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "session_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.SessionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"athena.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}",
+          "Description": "Spark session execution role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "spark-session-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"athena:GetWorkGroup\", \"athena:GetSession\", \"athena:GetSessionStatus\", \"athena:ListSessions\", \"athena:TerminateSession\", \"athena:GetResourceDashboard\", \"athena:GetSessionEndpoint\"], \"Resource\": [\"arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}\", \"arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:CreateLogStream\", \"logs:PutLogEvents\", \"logs:DescribeLogStreams\"], \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:log-group:/aws-athena*\"}, {\"Effect\": \"Allow\", \"Action\": \"cloudwatch:PutMetricData\", \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"cloudwatch:namespace\": \"AmazonAthenaForApacheSpark\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.CreateWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{workgroup}}",
+          "Configuration": {
+            "ExecutionRole": "{{role_arn}}",
+            "EngineVersion": {
+              "SelectedEngineVersion": "Apache Spark version 3.5"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 20
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup}}",
+          "Description": "interactive analysis session",
+          "EngineConfiguration": {},
+          "SessionIdleTimeoutInMinutes": 10,
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SessionARN": "arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/session/<shaped-not-asserted>",
+          "SessionId": "<shaped-not-asserted>",
+          "State": "CREATING"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.SessionId",
+            "policy": "shape:regex:^s-[a-z0-9]{16}$"
+          },
+          {
+            "path": "$.SessionARN",
+            "policy": "shape:regex:^arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/session/s-[a-z0-9]{16}$"
+          },
+          {
+            "path": "$.State",
+            "policy": "shape:regex:^(CREATING|CREATED|IDLE)$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Description": "interactive analysis session",
+          "EngineConfiguration": {},
+          "EngineVersion": "Apache Spark version 3.5",
+          "MonitoringConfiguration": {
+            "ManagedLoggingConfiguration": {
+              "Enabled": true
+            }
+          },
+          "SessionARN": "arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/session/{{session_id}}",
+          "SessionConfiguration": {
+            "ExecutionRole": "{{role_arn}}",
+            "SessionIdleTimeoutInMinutes": 10
+          },
+          "SessionId": "{{session_id}}",
+          "Statistics": {},
+          "Status": {
+            "StartDateTime": "<shaped-not-asserted>",
+            "State": "IDLE",
+            "StateChangeReason": "Session is in idle state"
+          },
+          "WorkGroup": "{{workgroup}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Status.StartDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status.State",
+        "until": [
+          "IDLE"
+        ],
+        "fail_on": [
+          "FAILED",
+          "DEGRADED",
+          "TERMINATED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListSessions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListSessions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Sessions": [
+            {
+              "Description": "interactive analysis session",
+              "EngineVersion": {
+                "Category": "Spark",
+                "EffectiveEngineVersion": "Apache Spark version 3.5",
+                "SelectedEngineVersion": "Apache Spark version 3.5"
+              },
+              "SessionId": "{{session_id}}",
+              "Status": {
+                "StartDateTime": "<shaped-not-asserted>",
+                "State": "IDLE",
+                "StateChangeReason": "Session is in idle state"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Sessions[0].Status.StartDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetResourceDashboard",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetResourceDashboard",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/session/{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Url": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Url",
+            "policy": "shape:regex:^https://{{session_id}}\\.dashboard\\.athena\\.{{region}}\\.{{$domain}}/\\?authToken=[A-Za-z0-9._-]+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Url",
+        "until_present": true,
+        "max_attempts": 12,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetResourceDashboard",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetResourceDashboard",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResourceARN": "arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/session/{{unissued_session}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "ResourceARN is not found"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "athena",
+      "operation": "TerminateSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.TerminateSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "State": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.State",
+            "policy": "shape:regex:^(TERMINATING|TERMINATED)$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Description": "interactive analysis session",
+          "EngineConfiguration": {},
+          "EngineVersion": "Apache Spark version 3.5",
+          "MonitoringConfiguration": {
+            "ManagedLoggingConfiguration": {
+              "Enabled": true
+            }
+          },
+          "SessionARN": "arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup}}/session/{{session_id}}",
+          "SessionConfiguration": {
+            "ExecutionRole": "{{role_arn}}",
+            "SessionIdleTimeoutInMinutes": 10
+          },
+          "SessionId": "{{session_id}}",
+          "Statistics": {},
+          "Status": {
+            "EndDateTime": "<shaped-not-asserted>",
+            "StartDateTime": "<shaped-not-asserted>",
+            "State": "TERMINATED",
+            "StateChangeReason": "Termination requested by user"
+          },
+          "WorkGroup": "{{workgroup}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Status.StartDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Status.EndDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status.State",
+        "until": [
+          "TERMINATED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListSessions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListSessions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Sessions": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListSessions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListSessions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup}}",
+          "StateFilter": "TERMINATED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Sessions": [
+            {
+              "Description": "interactive analysis session",
+              "EngineVersion": {
+                "Category": "Spark",
+                "EffectiveEngineVersion": "Apache Spark version 3.5",
+                "SelectedEngineVersion": "Apache Spark version 3.5"
+              },
+              "SessionId": "{{session_id}}",
+              "Status": {
+                "EndDateTime": "<shaped-not-asserted>",
+                "StartDateTime": "<shaped-not-asserted>",
+                "State": "TERMINATED",
+                "StateChangeReason": "Termination requested by user"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Sessions[0].Status.StartDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Sessions[0].Status.EndDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "athena",
+      "operation": "TerminateSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.TerminateSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "State": "TERMINATED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "TerminateSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.TerminateSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "skip_if_unminted": true
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "spark-session-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -1,0 +1,751 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "connect-prompt-lifecycle",
+  "scenario": "prompt-lifecycle",
+  "task": "On its own instance, create a prompt from an audio file in its own bucket, read it back by id and in the instance's prompt list, refuse a second prompt under the same name and an unknown prompt id, then delete it and prove the id is gone from reads, deletes and the list.",
+  "metadata": {
+    "source": "aws",
+    "service": "connect",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.connect"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "instance_alias",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-connect-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-connect-prompt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "prompt_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-prompt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "instance_token",
+      "kind": "input",
+      "pinned": "{{$generated_uuid}}"
+    },
+    {
+      "name": "delete_token",
+      "kind": "input",
+      "pinned": "{{$generated_uuid}}"
+    },
+    {
+      "name": "missing_prompt",
+      "kind": "input",
+      "pinned": "00000000-0000-4000-8000-000000000000"
+    },
+    {
+      "name": "instance_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.Id"
+      }
+    },
+    {
+      "name": "instance_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.Arn"
+      }
+    },
+    {
+      "name": "prompt_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.PromptId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "CreateInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/instance",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ClientToken": "{{instance_token}}",
+          "IdentityManagementType": "CONNECT_MANAGED",
+          "InstanceAlias": "{{instance_alias}}",
+          "InboundCallsEnabled": false,
+          "OutboundCallsEnabled": false,
+          "Tags": {
+            "sim2real": "prompt-lifecycle"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "Id": "<shaped-not-asserted>",
+          "Arn": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Arn",
+            "policy": "shape:regex:^arn:aws:connect:{{region}}:{{account}}:instance/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Instance.InstanceStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATION_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?policy",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"PromptRead\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"connect.amazonaws.com\"},\"Action\":[\"s3:ListBucket\",\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::{{bucket}}\",\"arn:aws:s3:::{{bucket}}/*\"],\"Condition\":{\"StringEquals\":{\"aws:SourceAccount\":\"{{account}}\",\"aws:SourceArn\":\"{{instance_arn}}\"}}}]}"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/greeting.wav",
+        "headers": {
+          "Content-Type": "audio/wav"
+        },
+        "body": "RIFF$\u0010\u0000\u0000WAVEfmt \u0010\u0000\u0000\u0000\u0001\u0000\u0001\u0000@\u001f\u0000\u0000@\u001f\u0000\u0000\u0001\u0000\b\u0000data\u0000\u0010\u0000\u0000"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "YpL5Dg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreatePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/prompts/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{prompt_name}}",
+          "Description": "Greeting played before queueing",
+          "S3Uri": "s3://{{bucket}}/greeting.wav",
+          "Tags": {
+            "sim2real": "prompt-lifecycle"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PromptARN": "<shaped-not-asserted>",
+          "PromptId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.PromptARN",
+            "policy": "shape:regex:^{{instance_arn}}/prompt/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.PromptId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prompts/{{instance_id}}/{{prompt_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Prompt": {
+            "Description": "Greeting played before queueing",
+            "LastModifiedRegion": "{{region}}",
+            "LastModifiedTime": "<shaped-not-asserted>",
+            "Name": "{{prompt_name}}",
+            "PromptARN": "{{instance_arn}}/prompt/{{prompt_id}}",
+            "PromptId": "{{prompt_id}}",
+            "Tags": {
+              "sim2real": "prompt-lifecycle"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Prompt.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListPrompts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prompts-summary/{{instance_id}}?maxResults=1000"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "PromptSummaryList": [
+            {
+              "Arn": "{{instance_arn}}/prompt/{{prompt_id}}",
+              "Id": "{{prompt_id}}",
+              "LastModifiedRegion": "{{region}}",
+              "LastModifiedTime": "<shaped-not-asserted>",
+              "Name": "{{prompt_name}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.PromptSummaryList",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$.PromptSummaryList[0].LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreatePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/prompts/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{prompt_name}}",
+          "Description": "Second prompt under a taken name",
+          "S3Uri": "s3://{{bucket}}/greeting.wav"
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "Message": "A prompt with name: {{prompt_name}} already exists in Amazon Connect"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^DuplicateResourceException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prompts/{{instance_id}}/{{missing_prompt}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Resource not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DeletePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/prompts/{{instance_id}}/{{prompt_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prompts/{{instance_id}}/{{prompt_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Prompt not found: {{prompt_id}}"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DeletePrompt",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/prompts/{{instance_id}}/{{prompt_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Prompt not found: {{prompt_id}}"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListPrompts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prompts-summary/{{instance_id}}?maxResults=1000"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.PromptSummaryList",
+            "policy": "shape:array-excludes:[{\"Id\":\"{{prompt_id}}\"}]"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DeleteInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/instance/{{instance_id}}?clientToken={{delete_token}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "only_if_minted": [
+        "instance_id"
+      ]
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "only_if_minted": [
+        "instance_id"
+      ],
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/greeting.wav"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/connect/{{instance_alias}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    }
+  ]
+}

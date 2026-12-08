@@ -22,7 +22,7 @@ def run(ctx) -> None:
         clientToken=ctx.unique_name("tok-"),
     )
     gateway_id = resp["gatewayId"]
-    ctx.on_cleanup(lambda: rtb.delete_requester_gateway(gatewayId=gateway_id))
+    ctx.on_cleanup(_gateway_teardown(rtb, "requester", gateway_id, network["hold"]))
     assert resp["status"] in ("PENDING_CREATION", "ACTIVE"), (
         f"create_requester_gateway returned status {resp['status']!r}, "
         "expected PENDING_CREATION or ACTIVE"
@@ -58,12 +58,13 @@ def run(ctx) -> None:
 # ===== helpers (self-contained) =====
 def _create_network(ctx):
     ec2 = ctx.client("ec2")
+    hold = {"gateways": set()}  # gateways placed in this network
     name = ctx.unique_name("sim2real-rtbfabric-")
     vpc_id = ec2.create_vpc(
         CidrBlock="10.99.0.0/16",
         TagSpecifications=[{"ResourceType": "vpc", "Tags": [{"Key": "Name", "Value": name}]}],
     )["Vpc"]["VpcId"]
-    ctx.on_cleanup(lambda: _delete_net(ec2, "delete_vpc", VpcId=vpc_id))
+    ctx.on_cleanup(lambda: _delete_net(ec2, hold, "delete_vpc", VpcId=vpc_id))
     _poll_until(
         lambda: ec2.describe_vpcs(VpcIds=[vpc_id])["Vpcs"][0]["State"],
         lambda s: s == "available",
@@ -77,15 +78,15 @@ def _create_network(ctx):
         AvailabilityZone=az,
         TagSpecifications=[{"ResourceType": "subnet", "Tags": [{"Key": "Name", "Value": name}]}],
     )["Subnet"]["SubnetId"]
-    ctx.on_cleanup(lambda: _delete_net(ec2, "delete_subnet", SubnetId=subnet_id))
+    ctx.on_cleanup(lambda: _delete_net(ec2, hold, "delete_subnet", SubnetId=subnet_id))
     sg_id = ec2.create_security_group(
         VpcId=vpc_id,
         GroupName=name,
         Description="sim2real rtbfabric behavioral test sg",
         TagSpecifications=[{"ResourceType": "security-group", "Tags": [{"Key": "Name", "Value": name}]}],
     )["GroupId"]
-    ctx.on_cleanup(lambda: _delete_net(ec2, "delete_security_group", GroupId=sg_id))
-    return {"vpc_id": vpc_id, "subnet_id": subnet_id, "sg_id": sg_id}
+    ctx.on_cleanup(lambda: _delete_net(ec2, hold, "delete_security_group", GroupId=sg_id))
+    return {"vpc_id": vpc_id, "subnet_id": subnet_id, "sg_id": sg_id, "hold": hold}
 
 
 def _poll_until(probe, predicate, timeout_s=60.0, interval_s=2.0):
@@ -107,13 +108,18 @@ def _poll_until(probe, predicate, timeout_s=60.0, interval_s=2.0):
 # DependencyViolation inside the same window, and raise a final failure naming the ENIs still
 # attached; every other error propagates. Teardown-only: nothing run() executes calls this, so it
 # cannot change the verdict. The window is shared by all of one check's network deletes and fits
-# the suite's 900 s cleanup budget.
+# the suite's cleanup budget.
 _NET_TEARDOWN_S = 630.0
 _NET_ENI_FILTER = {"VpcId": "vpc-id", "SubnetId": "subnet-id", "GroupId": "group-id"}
 _NET_DEADLINES: dict = {}
 
 
-def _delete_net(client, op, **ident):
+def _delete_net(client, hold, op, **ident):
+    if hold["gateways"]:
+        raise AssertionError(
+            f"{op}({ident}) not run: gateway(s) {sorted(hold['gateways'])} in this network "
+            "are not deleted"
+        )
     import time as _time
 
     from botocore.exceptions import ClientError as _ClientError
@@ -154,6 +160,106 @@ def _net_enis(client, flt):
     except _ClientError:
         return []  # a diagnostic only: the delete itself still reports its own failure
     return [f"{e['NetworkInterfaceId']}:{e.get('InterfaceType') or e.get('Description', '')[:40]}" for e in enis]
+
+
+# A gateway in the check's network holds that network: deleting its VPC, subnet or security group
+# while the gateway is still creating breaks the gateway's provisioning. Its teardown waits for the
+# gateway to leave every PENDING_* state, deletes it and waits until it reads DELETED or not found;
+# only then does it release the network. A teardown that cannot get there raises, and every
+# network delete of the check then refuses, so the network stays in place. Teardown-only. The
+# window is shared by all of one check's link, routing-rule and gateway teardowns (a link or rule
+# delete is retried while it is refused as still settling) and, with the network window, fits the
+# suite's cleanup budget.
+_GATEWAY_TEARDOWN_S = 1800.0
+_RTB_DEADLINES: dict = {}
+
+
+def _rtb_deadline(rtb):
+    """The end of the window this check's link, rule and gateway teardowns share."""
+    import time as _time
+
+    held = _RTB_DEADLINES.get(id(rtb))
+    if held is None or held[0] is not rtb:
+        held = _RTB_DEADLINES[id(rtb)] = (rtb, _time.monotonic() + _GATEWAY_TEARDOWN_S)
+    return held[1]
+
+
+def _rtb_settling(err):
+    """A refused delete that clears once the resource, or what still depends on it, settles."""
+    message = err.get("Message", "")
+    return err["Code"] == "ConflictException" or (
+        err["Code"] == "ValidationException"
+        and ("current state" in message or "at least one link" in message)
+    )
+
+
+def _rtb_teardown(rtb, delete, read):
+    """A link or routing-rule delete, retried while it is refused as still settling; ``read``
+    returns its status, and one that reads DELETED or not found is done."""
+    import time as _time
+
+    from botocore.exceptions import ClientError as _ClientError
+
+    def undo():
+        deadline, delay = _rtb_deadline(rtb), 2.0
+        while True:
+            try:
+                if read() == "DELETED":
+                    return
+                delete()
+                return
+            except _ClientError as exc:
+                err = exc.response["Error"]
+                if err["Code"] == "ResourceNotFoundException":
+                    return
+                if not _rtb_settling(err) or _time.monotonic() >= deadline:
+                    raise
+            _time.sleep(delay)
+            delay = min(delay * 2, 15.0)
+
+    return undo
+
+
+def _gateway_teardown(rtb, side, gateway_id, hold):
+    """The teardown of one ``side`` ("requester" or "responder") gateway, holding ``hold``."""
+    import time as _time
+
+    from botocore.exceptions import ClientError as _ClientError
+
+    read = getattr(rtb, f"get_{side}_gateway")
+    delete = getattr(rtb, f"delete_{side}_gateway")
+    hold["gateways"].add(gateway_id)
+
+    def status():
+        try:
+            return read(gatewayId=gateway_id)["status"]
+        except _ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                return "DELETED"
+            raise
+
+    def undo():
+        deadline = _rtb_deadline(rtb)
+        state, delay = status(), 2.0
+        while state != "DELETED":
+            if not state.startswith("PENDING_"):
+                try:
+                    delete(gatewayId=gateway_id)
+                except _ClientError as exc:
+                    err = exc.response["Error"]
+                    if err["Code"] != "ResourceNotFoundException" and not _rtb_settling(err):
+                        raise
+            if _time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"{side} gateway {gateway_id} still {state} after {_GATEWAY_TEARDOWN_S:.0f}s; "
+                    "its VPC, subnet and security group are kept"
+                )
+            _time.sleep(delay)
+            delay = min(delay * 2, 15.0)
+            state = status()
+        hold["gateways"].discard(gateway_id)
+
+    return undo
 
 
 if __name__ == "__main__":

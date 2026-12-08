@@ -184,8 +184,7 @@ def _refusal(fn):
     raise AssertionError(f"expected the call to be refused, but it succeeded: {result!r}")
 
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control",
-      "requires:quicksight-subscription")
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control")
 def run(ctx) -> None:
     """Reusing a snapshot job id on one dashboard is refused 409 ResourceExistsException: the first job
     keeps its own destination and nothing is delivered, while a fresh id with that request stores the
@@ -195,6 +194,7 @@ def run(ctx) -> None:
     """
     qs, s3 = ctx.client("quicksight"), ctx.client("s3")
     acct = ctx.account
+    _ensure_quicksight_subscribed(ctx, qs, acct)
     dashboard_id, bucket = _build_dashboard(ctx, qs, s3)
     users = {"AnonymousUsers": [{}]}
     first_config = {"FileGroups": [{"Files": [{
@@ -253,6 +253,109 @@ def run(ctx) -> None:
         f"the fresh-id job should deliver exactly one PDF under {_PREFIX!r}; found {delivered!r}")
     magic = s3.get_object(Bucket=bucket, Key=pdfs[0], Range="bytes=0-4")["Body"].read()
     assert magic == b"%PDF-", f"the fresh-id job delivered an object that is not a PDF: {magic!r}"
+
+
+def _ensure_quicksight_subscribed(ctx, qs, account_id) -> None:
+    """Subscribe the account to QuickSight when it has none, cancelling that subscription after."""
+    # A subscription the account already has is used as is and never cancelled. One this check
+    # creates (ENTERPRISE, IAM_ONLY) gets a teardown right after its create; LIFO order runs it
+    # after every other teardown, since cancelling deletes all of the account's QuickSight assets.
+    # A cancelled subscription's name stays taken for minutes, so each run subscribes under a name
+    # of its own, and a create refused because the name is not available is retried with backoff.
+    import time
+
+    from botocore.exceptions import ClientError
+
+    status = _quicksight_subscription_status(qs, account_id)
+    if status in ("ACCOUNT_CREATED", "ENABLED"):
+        return
+    if status == "UNSUBSCRIBE_IN_PROGRESS":
+        _wait_quicksight_subscription(ctx, qs, account_id, (None, "UNSUBSCRIBED"), 600.0)
+
+    name = ctx.unique_name(f"sim2real-behav-qs-{account_id}-")
+    left = ctx.time_left()
+    deadline = time.monotonic() + (600.0 if left is None else max(0.0, min(600.0, left / 3)))
+    delay = 2.0
+    while True:
+        try:
+            qs.create_account_subscription(
+                AwsAccountId=account_id,
+                AccountName=name,
+                NotificationEmail="sim2real-probe@example.com",
+                AuthenticationMethod="IAM_ONLY",
+                Edition="ENTERPRISE",
+            )
+            break
+        except ClientError as e:
+            err = e.response["Error"]
+            if err["Code"] != "ResourceExistsException":
+                raise
+            if "name is not available" not in (err.get("Message") or ""):
+                # Another subscription exists now; it is not this check's to cancel.
+                _wait_quicksight_subscription(
+                    ctx, qs, account_id, ("ACCOUNT_CREATED", "ENABLED"), 300.0
+                )
+                return
+            if time.monotonic() + delay > deadline:
+                raise AssertionError(f"quicksight account name {name!r} stayed unavailable: {err}")
+            time.sleep(delay)
+            delay = min(delay * 2, 30.0)
+    ctx.on_cleanup(lambda: _cancel_quicksight_subscription(ctx, qs, account_id))
+
+    status = _wait_quicksight_subscription(
+        ctx, qs, account_id, ("ACCOUNT_CREATED", "ENABLED", "ACCOUNT_CREATION_FAILED"), 300.0
+    )
+    if status == "ACCOUNT_CREATION_FAILED":
+        raise AssertionError("quicksight account subscription failed: ACCOUNT_CREATION_FAILED")
+
+
+def _quicksight_subscription_status(qs, account_id):
+    """The account's QuickSight subscription status, or None when it has never subscribed."""
+    from botocore.exceptions import ClientError
+
+    try:
+        info = qs.describe_account_subscription(AwsAccountId=account_id)["AccountInfo"]
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
+        return None
+    return info.get("AccountSubscriptionStatus")
+
+
+def _wait_quicksight_subscription(ctx, qs, account_id, done, timeout_s):
+    """Poll until the subscription status is one of ``done``, bounded by the run's budget."""
+    # In a teardown ctx.time_left() counts down the teardown's own budget, which the runner starts
+    # when teardowns begin, so the cancellation's wait is not cut short by the check body's time.
+    import time
+
+    left = ctx.time_left()
+    deadline = time.monotonic() + (timeout_s if left is None else min(timeout_s, left))
+    status = _quicksight_subscription_status(qs, account_id)
+    while status not in done:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"quicksight account subscription still {status}")
+        time.sleep(2)
+        status = _quicksight_subscription_status(qs, account_id)
+    return status
+
+
+def _cancel_quicksight_subscription(ctx, qs, account_id) -> None:
+    """Cancel the subscription this check created and wait until the account is UNSUBSCRIBED."""
+    # The delete is refused while termination protection is on, so it is turned off first.
+    gone = (None, "UNSUBSCRIBED")
+    live = ("ACCOUNT_CREATED", "ENABLED")
+    settled = (*gone, *live, "ACCOUNT_CREATION_FAILED", "UNSUBSCRIBE_IN_PROGRESS")
+    status = _wait_quicksight_subscription(ctx, qs, account_id, settled, 300.0)
+    if status in gone:
+        return
+    if status in live:
+        qs.update_account_settings(
+            AwsAccountId=account_id, DefaultNamespace="default", TerminationProtectionEnabled=False
+        )
+    if status != "UNSUBSCRIBE_IN_PROGRESS":
+        # A subscription whose creation failed is deleted too, so no record of it stays behind.
+        qs.delete_account_subscription(AwsAccountId=account_id)
+    _wait_quicksight_subscription(ctx, qs, account_id, gone, 600.0)
 
 
 if __name__ == "__main__":

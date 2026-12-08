@@ -1,0 +1,649 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "logs-destinations-paged-by-prefix",
+  "scenario": "destinations-paged-by-prefix",
+  "task": "Two subscription destinations sharing a name prefix and a third outside it, all on one Kinesis stream through a role CloudWatch Logs may assume, are listed by that prefix one per page: the first page holds exactly one of the two prefixed destinations with a continuation token, and the token returns the other with no further token, each prefixed destination exactly once and the third on neither page.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "logs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudwatchlogs"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "dest_prefix",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dspg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dspg-stream-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dspg-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "destination_a",
+      "kind": "input",
+      "pinned": "{{dest_prefix}}-a"
+    },
+    {
+      "name": "destination_b",
+      "kind": "input",
+      "pinned": "{{dest_prefix}}-b"
+    },
+    {
+      "name": "destination_outside",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dspo-",
+      "suffix_length": 8
+    },
+    {
+      "name": "page_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 8,
+        "path": "$.nextToken"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "ShardCount": 1,
+          "StreamModeDetails": {
+            "StreamMode": "PROVISIONED"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"logs.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "put-to-stream",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"kinesis:PutRecord\", \"kinesis:PutRecords\"], \"Resource\": \"arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 2
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "PutDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{destination_a}}",
+          "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "PutDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{destination_b}}",
+          "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "PutDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{destination_outside}}",
+          "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "logs",
+      "operation": "DescribeDestinations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DescribeDestinations",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DestinationNamePrefix": "{{dest_prefix}}",
+          "limit": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "destinations": [
+            {
+              "arn": "arn:aws:logs:{{region}}:{{account}}:destination:{{destination_a}}",
+              "creationTime": "<shaped-not-asserted>",
+              "destinationName": "{{destination_a}}",
+              "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+              "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}"
+            }
+          ],
+          "nextToken": "{{destination_a}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.nextToken",
+            "policy": "shape:regex:^.{1,}$"
+          },
+          {
+            "path": "$.destinations[0].creationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.destinations[0].destinationName",
+            "policy": "shape:regex:^({{destination_a}}|{{destination_b}})$"
+          },
+          {
+            "path": "$.destinations[0].arn",
+            "policy": "shape:regex:^arn:aws:logs:{{region}}:{{account}}:destination:({{destination_a}}|{{destination_b}})$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "logs",
+      "operation": "DescribeDestinations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DescribeDestinations",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DestinationNamePrefix": "{{dest_prefix}}",
+          "limit": 1,
+          "nextToken": "{{page_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "destinations": [
+            {
+              "arn": "arn:aws:logs:{{region}}:{{account}}:destination:{{destination_a}}",
+              "creationTime": "<shaped-not-asserted>",
+              "destinationName": "{{destination_a}}",
+              "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+              "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}"
+            },
+            {
+              "arn": "arn:aws:logs:{{region}}:{{account}}:destination:{{destination_b}}",
+              "creationTime": "<shaped-not-asserted>",
+              "destinationName": "{{destination_b}}",
+              "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+              "targetArn": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.nextToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.destinations",
+            "policy": "shape:pages-exact:8"
+          },
+          {
+            "path": "$.destinations[0].creationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.destinations[1].creationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{destination_a}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{destination_b}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "destinationName": "{{destination_outside}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "put-to-stream"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    }
+  ]
+}

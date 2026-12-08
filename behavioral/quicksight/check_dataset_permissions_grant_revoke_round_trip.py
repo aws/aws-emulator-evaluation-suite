@@ -23,7 +23,7 @@ def run(ctx) -> None:
     appearing to."""
     qs = ctx.client("quicksight")
     account_id = ctx.client("sts").get_caller_identity()["Account"]
-    _ensure_quicksight_subscribed(qs, account_id)
+    _ensure_quicksight_subscribed(ctx, qs, account_id)
     role_arn = _ensure_quicksight_service_role(ctx)
     namespace = "default"
     group_name = ctx.unique_name("s2r-perm-grp-")
@@ -36,27 +36,25 @@ def run(ctx) -> None:
     )
     group_arn = group["Arn"]
 
-    src = _call_with_role_propagation_retry(
-        lambda: qs.create_data_source(
-            AwsAccountId=account_id,
-            DataSourceId=datasource_id,
-            Name=datasource_id,
-            Type="ATHENA",
-            DataSourceParameters={"AthenaParameters": {"WorkGroup": "primary", "RoleArn": role_arn}},
-            Tags=[{"Key": "sim2real", "Value": CHECK}],
+    def create_source():
+        return _call_with_role_propagation_retry(
+            lambda: qs.create_data_source(
+                AwsAccountId=account_id,
+                DataSourceId=datasource_id,
+                Name=datasource_id,
+                Type="ATHENA",
+                DataSourceParameters={
+                    "AthenaParameters": {"WorkGroup": "primary", "RoleArn": role_arn}
+                },
+                Tags=[{"Key": "sim2real", "Value": CHECK}],
+            )
         )
-    )
+
+    src = create_source()
     ctx.on_cleanup(
         lambda: qs.delete_data_source(AwsAccountId=account_id, DataSourceId=datasource_id)
     )
-    src_state = _poll_until(
-        lambda: qs.describe_data_source(AwsAccountId=account_id, DataSourceId=datasource_id)[
-            "DataSource"
-        ],
-        lambda d: d["Status"] != "CREATION_IN_PROGRESS",
-        timeout_s=120.0,
-        interval_s=5.0,
-    )
+    src_state = _data_source_until_role_ready(ctx, qs, account_id, datasource_id, create_source)
     assert src_state["Status"] == "CREATION_SUCCESSFUL", src_state
 
     qs.create_data_set(
@@ -106,45 +104,107 @@ def run(ctx) -> None:
     assert not any(p["Principal"] == group_arn for p in after_revoke), after_revoke
 
 
-def _ensure_quicksight_subscribed(qs, account_id) -> None:
-    """QuickSight requires a one-time account subscription before any resource
-    operation succeeds. Idempotently create it (ENTERPRISE / IAM_ONLY) and wait
-    for ACCOUNT_CREATED if the account hasn't been subscribed yet."""
+def _ensure_quicksight_subscribed(ctx, qs, account_id) -> None:
+    """Subscribe the account to QuickSight when it has none, cancelling that subscription after."""
+    # A subscription the account already has is used as is and never cancelled. One this check
+    # creates (ENTERPRISE, IAM_ONLY) gets a teardown right after its create; LIFO order runs it
+    # after every other teardown, since cancelling deletes all of the account's QuickSight assets.
+    # A cancelled subscription's name stays taken for minutes, so each run subscribes under a name
+    # of its own, and a create refused because the name is not available is retried with backoff.
     import time
 
     from botocore.exceptions import ClientError
 
+    status = _quicksight_subscription_status(qs, account_id)
+    if status in ("ACCOUNT_CREATED", "ENABLED"):
+        return
+    if status == "UNSUBSCRIBE_IN_PROGRESS":
+        _wait_quicksight_subscription(ctx, qs, account_id, (None, "UNSUBSCRIBED"), 600.0)
+
+    name = ctx.unique_name(f"sim2real-behav-qs-{account_id}-")
+    left = ctx.time_left()
+    deadline = time.monotonic() + (600.0 if left is None else max(0.0, min(600.0, left / 3)))
+    delay = 2.0
+    while True:
+        try:
+            qs.create_account_subscription(
+                AwsAccountId=account_id,
+                AccountName=name,
+                NotificationEmail="sim2real-probe@example.com",
+                AuthenticationMethod="IAM_ONLY",
+                Edition="ENTERPRISE",
+            )
+            break
+        except ClientError as e:
+            err = e.response["Error"]
+            if err["Code"] != "ResourceExistsException":
+                raise
+            if "name is not available" not in (err.get("Message") or ""):
+                # Another subscription exists now; it is not this check's to cancel.
+                _wait_quicksight_subscription(
+                    ctx, qs, account_id, ("ACCOUNT_CREATED", "ENABLED"), 300.0
+                )
+                return
+            if time.monotonic() + delay > deadline:
+                raise AssertionError(f"quicksight account name {name!r} stayed unavailable: {err}")
+            time.sleep(delay)
+            delay = min(delay * 2, 30.0)
+    ctx.on_cleanup(lambda: _cancel_quicksight_subscription(ctx, qs, account_id))
+
+    status = _wait_quicksight_subscription(
+        ctx, qs, account_id, ("ACCOUNT_CREATED", "ENABLED", "ACCOUNT_CREATION_FAILED"), 300.0
+    )
+    if status == "ACCOUNT_CREATION_FAILED":
+        raise AssertionError("quicksight account subscription failed: ACCOUNT_CREATION_FAILED")
+
+
+def _quicksight_subscription_status(qs, account_id):
+    """The account's QuickSight subscription status, or None when it has never subscribed."""
+    from botocore.exceptions import ClientError
+
     try:
         info = qs.describe_account_subscription(AwsAccountId=account_id)["AccountInfo"]
-        if info.get("AccountSubscriptionStatus") in ("ACCOUNT_CREATED", "ENABLED"):
-            return
     except ClientError as e:
         if e.response["Error"]["Code"] != "ResourceNotFoundException":
             raise
+        return None
+    return info.get("AccountSubscriptionStatus")
 
-    try:
-        qs.create_account_subscription(
-            AwsAccountId=account_id,
-            AccountName=f"sim2real-behav-qs-{account_id}",
-            NotificationEmail="sim2real-probe@example.com",
-            AuthenticationMethod="IAM_ONLY",
-            Edition="ENTERPRISE",
-        )
-    except ClientError as e:
-        if e.response["Error"]["Code"] not in ("ResourceExistsException",):
-            raise
 
-    deadline = time.monotonic() + 300.0
-    last = None
-    while time.monotonic() < deadline:
-        info = qs.describe_account_subscription(AwsAccountId=account_id)["AccountInfo"]
-        last = info.get("AccountSubscriptionStatus")
-        if last in ("ACCOUNT_CREATED", "ENABLED"):
-            return
-        if last == "ACCOUNT_CREATION_FAILED":
-            raise AssertionError(f"quicksight account subscription failed: {info}")
+def _wait_quicksight_subscription(ctx, qs, account_id, done, timeout_s):
+    """Poll until the subscription status is one of ``done``, bounded by the run's budget."""
+    # In a teardown ctx.time_left() counts down the teardown's own budget, which the runner starts
+    # when teardowns begin, so the cancellation's wait is not cut short by the check body's time.
+    import time
+
+    left = ctx.time_left()
+    deadline = time.monotonic() + (timeout_s if left is None else min(timeout_s, left))
+    status = _quicksight_subscription_status(qs, account_id)
+    while status not in done:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"quicksight account subscription still {status}")
         time.sleep(2)
-    raise AssertionError(f"quicksight account subscription never became ready: {last}")
+        status = _quicksight_subscription_status(qs, account_id)
+    return status
+
+
+def _cancel_quicksight_subscription(ctx, qs, account_id) -> None:
+    """Cancel the subscription this check created and wait until the account is UNSUBSCRIBED."""
+    # The delete is refused while termination protection is on, so it is turned off first.
+    gone = (None, "UNSUBSCRIBED")
+    live = ("ACCOUNT_CREATED", "ENABLED")
+    settled = (*gone, *live, "ACCOUNT_CREATION_FAILED", "UNSUBSCRIBE_IN_PROGRESS")
+    status = _wait_quicksight_subscription(ctx, qs, account_id, settled, 300.0)
+    if status in gone:
+        return
+    if status in live:
+        qs.update_account_settings(
+            AwsAccountId=account_id, DefaultNamespace="default", TerminationProtectionEnabled=False
+        )
+    if status != "UNSUBSCRIBE_IN_PROGRESS":
+        # A subscription whose creation failed is deleted too, so no record of it stays behind.
+        qs.delete_account_subscription(AwsAccountId=account_id)
+    _wait_quicksight_subscription(ctx, qs, account_id, gone, 600.0)
 
 
 def _ensure_quicksight_service_role(ctx) -> str:
@@ -219,6 +279,38 @@ def _poll_until(probe, predicate, *, timeout_s: float, interval_s: float):
         _time.sleep(interval_s)
     raise AssertionError(f"timed out after {timeout_s}s waiting for condition; last={last}")
 
+
+
+def _data_source_until_role_ready(ctx, qs, account_id, datasource_id, create_source):
+    """The data source once it leaves CREATION_IN_PROGRESS, re-made while its role is unassumable."""
+    # A just-created execution role is not assumable by QuickSight at once: the source then fails
+    # ACCESS_DENIED ("Failed to assume your role"), and the failed source is deleted and created
+    # again, bounded by the run's budget.
+    import time
+
+    left = ctx.time_left()
+    deadline = time.monotonic() + (300.0 if left is None else max(60.0, min(300.0, left / 3)))
+    delay = 2.0
+    while True:
+        state = _poll_until(
+            lambda: qs.describe_data_source(AwsAccountId=account_id, DataSourceId=datasource_id)[
+                "DataSource"
+            ],
+            lambda d: d["Status"] != "CREATION_IN_PROGRESS",
+            timeout_s=120.0,
+            interval_s=2.0,
+        )
+        error = state.get("ErrorInfo") or {}
+        if (
+            state["Status"] != "CREATION_FAILED"
+            or error.get("Type") != "ACCESS_DENIED"
+            or time.monotonic() + delay >= deadline
+        ):
+            return state
+        qs.delete_data_source(AwsAccountId=account_id, DataSourceId=datasource_id)
+        time.sleep(delay)
+        delay = min(delay * 2, 30.0)
+        create_source()
 
 if __name__ == "__main__":
     from fidelity_tests_runner import main

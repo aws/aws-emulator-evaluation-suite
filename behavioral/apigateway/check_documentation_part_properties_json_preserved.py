@@ -1,7 +1,10 @@
 """documentation-part-properties-json-preserved."""
 from __future__ import annotations
 
+import time
 import json
+
+from botocore.exceptions import ClientError
 
 from behavioral_harness import tags
 
@@ -20,7 +23,7 @@ def run(ctx) -> None:
         tags={"sim2real-check": CHECK},
     )
     rest_api_id = api["id"]
-    ctx.on_cleanup(lambda: apigw.delete_rest_api(restApiId=rest_api_id))
+    ctx.on_cleanup(lambda: _drop_rest_api(apigw, rest_api_id))
 
     properties_obj = {
         "description": "A widget resource",
@@ -48,6 +51,23 @@ def run(ctx) -> None:
     assert returned_props == properties_obj, (
         f"documentation part properties changed: {returned_props!r} != {properties_obj!r}"
     )
+    assert fetched["properties"] == properties_json, (
+        f"the stored properties text must be byte-identical, got {fetched['properties']!r}"
+    )
+    listed = [p["id"] for p in apigw.get_documentation_parts(restApiId=rest_api_id)["items"]]
+    assert listed == [part_id], f"GetDocumentationParts must list exactly the one part, got {listed!r}"
+
+
+def _drop_rest_api(client, api_id: str) -> None:
+    """DeleteRestApi, retried a bounded number of times while the per-account delete quota throttles."""
+    for attempt in range(8):
+        try:
+            client.delete_rest_api(restApiId=api_id)
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "TooManyRequestsException" or attempt == 7:
+                raise
+            time.sleep(min(20.0, 2.0 * (attempt + 1)))
 
 
 if __name__ == "__main__":

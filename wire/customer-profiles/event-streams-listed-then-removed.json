@@ -1,0 +1,500 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-event-streams-listed-then-removed",
+  "scenario": "event-streams-listed-then-removed",
+  "task": "A domain exports to one Kinesis stream it owns; ListEventStreams returns that event stream with its profile ARN, RUNNING state and HEALTHY destination, DeleteEventStream removes it, the listing is then empty, reading the removed stream is refused as not found, and listing the event streams of a domain that was never created is refused as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpes-",
+      "suffix_length": 10
+    },
+    {
+      "name": "absent_domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpes-absent-",
+      "suffix_length": 10
+    },
+    {
+      "name": "kinesis_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpes-ks-",
+      "suffix_length": 10
+    },
+    {
+      "name": "export_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-export-",
+      "suffix_length": 8
+    },
+    {
+      "name": "kinesis_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.StreamDescriptionSummary.StreamARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Kinesis_20131202.CreateStream"
+        },
+        "body": {
+          "StreamName": "{{kinesis_name}}",
+          "ShardCount": 1,
+          "StreamModeDetails": {
+            "StreamMode": "PROVISIONED"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary"
+        },
+        "body": {
+          "StreamName": "{{kinesis_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "StreamDescriptionSummary": {
+            "ChannelCount": 0,
+            "ConsumerCount": 0,
+            "EncryptionType": "NONE",
+            "EnhancedMonitoring": [
+              {
+                "ShardLevelMetrics": []
+              }
+            ],
+            "MaxRecordSizeInKiB": 1024,
+            "OpenShardCount": 1,
+            "QueueCount": 0,
+            "RetentionPeriodHours": 24,
+            "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{kinesis_name}}",
+            "StreamCreationTimestamp": "<shaped-not-asserted>",
+            "StreamModeDetails": {
+              "StreamMode": "PROVISIONED"
+            },
+            "StreamName": "{{kinesis_name}}",
+            "StreamStatus": "ACTIVE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.StreamDescriptionSummary.StreamARN",
+            "policy": "shape:regex:^arn:aws:kinesis:{{region}}:{{account}}:stream/{{kinesis_name}}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamDescriptionSummary.StreamCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 7,
+          "Tags": {
+            "sim2real": "event-stream-list-delete"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateEventStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/event-streams/{{export_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Uri": "{{kinesis_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "ListEventStreams",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/event-streams"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "DestinationSummary": {
+                "Status": "HEALTHY",
+                "UnhealthySince": null,
+                "Uri": "{{kinesis_arn}}"
+              },
+              "DomainName": "{{domain_name}}",
+              "EventStreamArn": "arn:aws:profile:{{region}}:{{account}}:domains/{{domain_name}}/event-streams/{{export_name}}",
+              "EventStreamName": "{{export_name}}",
+              "State": "RUNNING",
+              "StoppedSince": null,
+              "Tags": {}
+            }
+          ],
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "DeleteEventStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}/event-streams/{{export_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "ListEventStreams",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/event-streams"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [],
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetEventStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/event-streams/{{export_name}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "The EventStream with name {{export_name}} not found for domain {{domain_name}}"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "ListEventStreams",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{absent_domain_name}}/event-streams"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Domain with name {{absent_domain_name}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteEventStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}/event-streams/{{export_name}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream"
+        },
+        "body": {
+          "StreamName": "{{kinesis_name}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 """create-members-lifecycle-created-then-deleted-returns-empty."""
 from __future__ import annotations
 
+import time
+
 import hashlib
 
 from behavioral_harness import tags
@@ -16,7 +18,7 @@ def run(ctx) -> None:
     """CreateMembers records MemberStatus=Created; after DeleteMembers, GetMembers for it comes back
     empty (neither a Member nor an UnprocessedAccount) rather than resurrecting the deleted record."""
     sh = ctx.client("securityhub")
-    _ensure_hub_enabled(sh)
+    _ensure_hub_enabled(ctx, sh)
     fake_account_id = _fake_account_id(ctx)
 
     resp = sh.create_members(
@@ -54,7 +56,9 @@ def run(ctx) -> None:
     assert got_after["UnprocessedAccounts"] == [], got_after
 
 
-def _ensure_hub_enabled(sh):
+def _ensure_hub_enabled(ctx, sh):
+    """Enable Security Hub for this check. When this call is what turned the hub on, cleanup
+    turns it back off, so the account's hub subscription ends in the state it started in."""
     from botocore.exceptions import ClientError
 
     try:
@@ -62,6 +66,8 @@ def _ensure_hub_enabled(sh):
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ResourceConflictException":
             raise
+        return
+    ctx.on_cleanup(lambda: _disable_hub(sh))
 
 
 def _fake_account_id(ctx):
@@ -78,6 +84,14 @@ def _error_code(fn):
         return None
     except ClientError as exc:
         return exc.response["Error"]["Code"]
+
+
+def _disable_hub(sh):
+    """Turn the hub off, then let its teardown settle: a hub enabled again within a second or two
+    of a disable can answer its first imports as unsubscribed, or drop them."""
+    sh.disable_security_hub()
+    # fixed-wait: DisableSecurityHub reports no completion; this settles the teardown, not a graded time
+    time.sleep(10)
 
 
 if __name__ == "__main__":

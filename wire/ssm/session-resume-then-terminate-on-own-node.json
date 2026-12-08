@@ -1,0 +1,1292 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ssm-session-resume-then-terminate-on-own-node",
+  "scenario": "session-resume-then-terminate-on-own-node",
+  "task": "On a managed node that registered with Systems Manager, StartSession returns a session id, a data-channel stream URL and a token; ResumeSession on that session returns the same session id with a data-channel stream URL for that session and a token; TerminateSession echoes the id and the session then reads Terminated in the session history, after which ResumeSession is refused. A StartSession on an instance id that never registered is refused as not connected.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "ssm",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.ssm"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:representation",
+    "plane:data",
+    "dp:api",
+    "depends:aws-managed-policy:AmazonSSMManagedInstanceCore"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "node_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ssm-node-",
+      "suffix_length": 8
+    },
+    {
+      "name": "node_profile",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ssm-prof-",
+      "suffix_length": 8
+    },
+    {
+      "name": "node_sg",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ssm-sg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_instance",
+      "kind": "input",
+      "pinned": "i-0f1e2d3c4b5a69788"
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.CreateVpcResponse.vpc.vpcId"
+      }
+    },
+    {
+      "name": "subnet_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.CreateSubnetResponse.subnet.subnetId"
+      }
+    },
+    {
+      "name": "igw_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.CreateInternetGatewayResponse.internetGateway.internetGatewayId"
+      }
+    },
+    {
+      "name": "rtb_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 9,
+        "path": "$.DescribeRouteTablesResponse.routeTableSet.item.routeTableId"
+      }
+    },
+    {
+      "name": "sg_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 11,
+        "path": "$.CreateSecurityGroupResponse.groupId"
+      }
+    },
+    {
+      "name": "instance_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 12,
+        "path": "$.RunInstancesResponse.instancesSet.item.instanceId"
+      }
+    },
+    {
+      "name": "session_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 15,
+        "path": "$.SessionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{node_role}}",
+          "Path": "/sim2real/",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ec2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real managed node role for session calls"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "AttachRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AttachRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{node_role}}",
+          "PolicyArn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateInstanceProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateInstanceProfile",
+          "Version": "2010-05-08",
+          "InstanceProfileName": "{{node_profile}}",
+          "Path": "/sim2real/"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "AddRoleToInstanceProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AddRoleToInstanceProfile",
+          "Version": "2010-05-08",
+          "InstanceProfileName": "{{node_profile}}",
+          "RoleName": "{{node_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateVpc",
+          "Version": "2016-11-15",
+          "CidrBlock": "10.73.0.0/16",
+          "TagSpecification.1.ResourceType": "vpc",
+          "TagSpecification.1.Tag.1.Key": "sim2real",
+          "TagSpecification.1.Tag.1.Value": "ssm-session-resume-terminate"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateVpcResponse": {
+            "vpc": {
+              "vpcId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateVpcResponse.vpc.vpcId",
+            "policy": "shape:regex:^vpc-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSubnet",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "CidrBlock": "10.73.8.0/24",
+          "AvailabilityZone": "{{az}}",
+          "TagSpecification.1.ResourceType": "subnet",
+          "TagSpecification.1.Tag.1.Key": "sim2real",
+          "TagSpecification.1.Tag.1.Value": "ssm-session-resume-terminate"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateSubnetResponse": {
+            "subnet": {
+              "subnetId": "<shaped-not-asserted>",
+              "vpcId": "{{vpc_id}}"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateSubnetResponse.subnet.subnetId",
+            "policy": "shape:regex:^subnet-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateInternetGateway",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateInternetGateway",
+          "Version": "2016-11-15",
+          "TagSpecification.1.ResourceType": "internet-gateway",
+          "TagSpecification.1.Tag.1.Key": "sim2real",
+          "TagSpecification.1.Tag.1.Value": "ssm-session-resume-terminate"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateInternetGatewayResponse": {
+            "internetGateway": {
+              "internetGatewayId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateInternetGatewayResponse.internetGateway.internetGatewayId",
+            "policy": "shape:regex:^igw-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "AttachInternetGateway",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AttachInternetGateway",
+          "Version": "2016-11-15",
+          "InternetGatewayId": "{{igw_id}}",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "DescribeRouteTables",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeRouteTables",
+          "Version": "2016-11-15",
+          "Filter.1.Name": "vpc-id",
+          "Filter.1.Value.1": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeRouteTablesResponse": {
+            "routeTableSet": {
+              "item": {
+                "routeTableId": "<shaped-not-asserted>",
+                "vpcId": "{{vpc_id}}"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeRouteTablesResponse.routeTableSet.item.routeTableId",
+            "policy": "shape:regex:^rtb-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 10,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateRoute",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRoute",
+          "Version": "2016-11-15",
+          "RouteTableId": "{{rtb_id}}",
+          "DestinationCidrBlock": "0.0.0.0/0",
+          "GatewayId": "{{igw_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSecurityGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSecurityGroup",
+          "Version": "2016-11-15",
+          "GroupName": "{{node_sg}}",
+          "GroupDescription": "sim2real managed node, no inbound rule",
+          "VpcId": "{{vpc_id}}",
+          "TagSpecification.1.ResourceType": "security-group",
+          "TagSpecification.1.Tag.1.Key": "sim2real",
+          "TagSpecification.1.Tag.1.Value": "ssm-session-resume-terminate"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateSecurityGroupResponse": {
+            "groupId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateSecurityGroupResponse.groupId",
+            "policy": "shape:regex:^sg-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 12,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "RunInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "RunInstances",
+          "Version": "2016-11-15",
+          "ImageId": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+          "InstanceType": "t3.micro",
+          "MinCount": "1",
+          "MaxCount": "1",
+          "IamInstanceProfile.Name": "{{node_profile}}",
+          "NetworkInterface.1.DeviceIndex": "0",
+          "NetworkInterface.1.SubnetId": "{{subnet_id}}",
+          "NetworkInterface.1.AssociatePublicIpAddress": "true",
+          "NetworkInterface.1.SecurityGroupId.1": "{{sg_id}}",
+          "MetadataOptions.HttpTokens": "required",
+          "InstanceInitiatedShutdownBehavior": "terminate",
+          "TagSpecification.1.ResourceType": "instance",
+          "TagSpecification.1.Tag.1.Key": "sim2real",
+          "TagSpecification.1.Tag.1.Value": "ssm-session-resume-terminate",
+          "TagSpecification.2.ResourceType": "volume",
+          "TagSpecification.2.Tag.1.Key": "sim2real",
+          "TagSpecification.2.Tag.1.Value": "ssm-session-resume-terminate"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RunInstancesResponse": {
+            "instancesSet": {
+              "item": {
+                "instanceId": "<shaped-not-asserted>",
+                "subnetId": "{{subnet_id}}",
+                "vpcId": "{{vpc_id}}"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.RunInstancesResponse.instancesSet.item.instanceId",
+            "policy": "shape:regex:^i-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "delay_before": 15,
+      "grade_body": true
+    },
+    {
+      "index": 13,
+      "phase": "setup",
+      "service": "ssm",
+      "operation": "DescribeInstanceInformation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DescribeInstanceInformation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Filters": [
+            {
+              "Key": "InstanceIds",
+              "Values": [
+                "{{instance_id}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.InstanceInformationList[0].PingStatus",
+        "until": [
+          "Online"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "StartSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.StartSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Target": "{{absent_instance}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "TargetNotConnected",
+          "Message": "{{absent_instance}} is not connected."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "StartSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.StartSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Target": "{{instance_id}}",
+          "Reason": "sim2real session resume and terminate"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SessionId": "<shaped-not-asserted>",
+          "StreamUrl": "<shaped-not-asserted>",
+          "TokenValue": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.SessionId",
+            "policy": "shape:regex:^[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.TokenValue",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamUrl",
+            "policy": "shape:regex:^wss://ssmmessages\\.{{region}}\\.{{$domain}}/v1/data-channel/[\\w+=,.@-]+\\?role=publish_subscribe&cell-number=[A-Za-z0-9+/=]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "ResumeSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.ResumeSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SessionId": "{{session_id}}",
+          "StreamUrl": "<shaped-not-asserted>",
+          "TokenValue": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.TokenValue",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.StreamUrl",
+            "policy": "shape:regex:^wss://ssmmessages\\.{{region}}\\.{{$domain}}/v1/data-channel/{{session_id}}\\?role=publish_subscribe&cell-number=[A-Za-z0-9+/=]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "TerminateSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.TerminateSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SessionId": "{{session_id}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "DescribeSessions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DescribeSessions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "State": "History",
+          "Filters": [
+            {
+              "key": "SessionId",
+              "value": "{{session_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Sessions": [
+            {
+              "AccessType": "Standard",
+              "EndDate": "<shaped-not-asserted>",
+              "OutputUrl": {},
+              "Owner": "<shaped-not-asserted>",
+              "Reason": "sim2real session resume and terminate",
+              "SessionId": "{{session_id}}",
+              "StartDate": "<shaped-not-asserted>",
+              "Status": "Terminated",
+              "Target": "{{instance_id}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Sessions[0].StartDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Sessions[0].EndDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Sessions[0].Owner",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:[\\w+=,.@/-]+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Sessions[0].Status",
+        "until": [
+          "Terminated"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "ResumeSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.ResumeSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "Session is not in a valid state"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "ssm",
+      "operation": "TerminateSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.TerminateSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "skip_if_unminted": true,
+      "expect_status": 400
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "TerminateInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "TerminateInstances",
+          "Version": "2016-11-15",
+          "InstanceId.1": "{{instance_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DescribeInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeInstances",
+          "Version": "2016-11-15",
+          "InstanceId.1": "{{instance_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "poll": {
+        "path": "$.DescribeInstancesResponse.reservationSet.item.instancesSet.item.instanceState.name",
+        "until": [
+          "terminated"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSecurityGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSecurityGroup",
+          "Version": "2016-11-15",
+          "GroupId": "{{sg_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DetachInternetGateway",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DetachInternetGateway",
+          "Version": "2016-11-15",
+          "InternetGatewayId": "{{igw_id}}",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteInternetGateway",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteInternetGateway",
+          "Version": "2016-11-15",
+          "InternetGatewayId": "{{igw_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSubnet",
+          "Version": "2016-11-15",
+          "SubnetId": "{{subnet_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteVpc",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 28,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "RemoveRoleFromInstanceProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "RemoveRoleFromInstanceProfile",
+          "Version": "2010-05-08",
+          "InstanceProfileName": "{{node_profile}}",
+          "RoleName": "{{node_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 29,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteInstanceProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteInstanceProfile",
+          "Version": "2010-05-08",
+          "InstanceProfileName": "{{node_profile}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 30,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DetachRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DetachRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{node_role}}",
+          "PolicyArn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 31,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{node_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

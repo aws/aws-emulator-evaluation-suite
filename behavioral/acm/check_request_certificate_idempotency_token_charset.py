@@ -52,7 +52,7 @@ def run(ctx) -> None:
     good_domain = _unique_domain(ctx, "idemok")
     good_token = uuid.uuid4().hex[:24]
     good_arn = _retry_throttle(
-        lambda: acm.request_certificate(DomainName=good_domain, IdempotencyToken=good_token)
+        lambda: acm.request_certificate(DomainName=good_domain, ValidationMethod="DNS", IdempotencyToken=good_token)
     )["CertificateArn"]
     ctx.on_cleanup(
         lambda: _retry_throttle(
@@ -67,6 +67,7 @@ def run(ctx) -> None:
     try:
         acm.request_certificate(
             DomainName=bad_domain,
+            ValidationMethod="DNS",
             IdempotencyToken="bad-token-with-hyphens",
         )
         raise AssertionError(

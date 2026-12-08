@@ -1,0 +1,657 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sagemaker-endpoint-config-listing-by-name",
+  "scenario": "endpoint-config-listing-by-name",
+  "task": "Two endpoint configurations, one instance-backed and one serverless, list under a shared name filter in name order both ways; an unknown sort key is refused; after one is deleted it no longer describes and the filtered listing holds only the other.",
+  "metadata": {
+    "source": "aws",
+    "service": "sagemaker",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sagemaker"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "epc_run",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smepc-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{epc_run}}-role",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"sagemaker.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{epc_run}}-role",
+          "PolicyName": "model-host",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:CreateLogStream\", \"logs:PutLogEvents\", \"logs:DescribeLogStreams\"], \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:log-group:/aws/sagemaker/*\"}, {\"Effect\": \"Allow\", \"Action\": [\"cloudwatch:PutMetricData\", \"ecr:GetAuthorizationToken\"], \"Resource\": \"*\"}, {\"Effect\": \"Allow\", \"Action\": [\"ecr:BatchGetImage\", \"ecr:GetDownloadUrlForLayer\", \"ecr:BatchCheckLayerAvailability\"], \"Resource\": \"*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "sagemaker",
+      "operation": "CreateModel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateModel",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ModelName": "{{epc_run}}-model",
+          "ExecutionRoleArn": "arn:aws:iam::{{account}}:role/{{epc_run}}-role",
+          "PrimaryContainer": {
+            "Image": "246618743249.dkr.ecr.{{region}}.amazonaws.com/sagemaker-xgboost:1.7-1"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateEndpointConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateEndpointConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointConfigName": "{{epc_run}}-alpha",
+          "ProductionVariants": [
+            {
+              "VariantName": "primary",
+              "ModelName": "{{epc_run}}-model",
+              "InstanceType": "ml.t2.medium",
+              "InitialInstanceCount": 1,
+              "InitialVariantWeight": 1.0
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-alpha"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateEndpointConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateEndpointConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointConfigName": "{{epc_run}}-beta",
+          "ProductionVariants": [
+            {
+              "VariantName": "primary",
+              "ModelName": "{{epc_run}}-model",
+              "ServerlessConfig": {
+                "MemorySizeInMB": 1024,
+                "MaxConcurrency": 1
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-beta"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListEndpointConfigs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListEndpointConfigs",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{epc_run}}",
+          "SortBy": "Name",
+          "SortOrder": "Ascending"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EndpointConfigs": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-alpha",
+              "EndpointConfigName": "{{epc_run}}-alpha"
+            },
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-beta",
+              "EndpointConfigName": "{{epc_run}}-beta"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.EndpointConfigs[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.EndpointConfigs[1].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListEndpointConfigs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListEndpointConfigs",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{epc_run}}",
+          "SortBy": "Name",
+          "SortOrder": "Descending"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EndpointConfigs": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-beta",
+              "EndpointConfigName": "{{epc_run}}-beta"
+            },
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-alpha",
+              "EndpointConfigName": "{{epc_run}}-alpha"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.EndpointConfigs[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.EndpointConfigs[1].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListEndpointConfigs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListEndpointConfigs",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{epc_run}}",
+          "SortBy": "Size"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value 'Size' at 'sortBy' failed to satisfy constraint: Member must satisfy enum value set: [Name, CreationTime]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DeleteEndpointConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteEndpointConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointConfigName": "{{epc_run}}-alpha"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeEndpointConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeEndpointConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointConfigName": "{{epc_run}}-alpha"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "Could not find endpoint configuration \"{{epc_run}}-alpha\"."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListEndpointConfigs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListEndpointConfigs",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{epc_run}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EndpointConfigs": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "EndpointConfigArn": "arn:aws:sagemaker:{{region}}:{{account}}:endpoint-config/{{epc_run}}-beta",
+              "EndpointConfigName": "{{epc_run}}-beta"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.EndpointConfigs[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteEndpointConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteEndpointConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointConfigName": "{{epc_run}}-beta"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteEndpointConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteEndpointConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointConfigName": "{{epc_run}}-alpha"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteModel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteModel",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ModelName": "{{epc_run}}-model"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{epc_run}}-role",
+          "PolicyName": "model-host"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{epc_run}}-role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

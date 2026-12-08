@@ -98,7 +98,8 @@ def _retry_transient_state(fn, attempts=15, delay=6.0):
             time.sleep(delay)
     raise last
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control")
+# sweep:never — it sends validation mail to third-party domain contacts; record it only attended
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """ResendValidationEmail is gated on PENDING_VALIDATION: an ISSUED imported cert is rejected,
     while the same call succeeds on a PENDING_VALIDATION certificate under EMAIL validation."""

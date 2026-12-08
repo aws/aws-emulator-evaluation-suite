@@ -10,7 +10,8 @@ GROUP = "overly-permissive"
 SERVICES = ["acm"]
 
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control")
+# sweep:never — it sends validation mail to third-party domain contacts; record it only attended
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """ResendValidationEmail succeeds for the certificate's own domain but is rejected for an unrelated domain."""
     from botocore.exceptions import ClientError

@@ -32,7 +32,9 @@ def _teardown(undo, *not_found: str):
     return run_undo
 
 
-@tags("axis:happy-path", "cap:c1", "concern:representation", "concern:negative-classes", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "concern:negative-classes", "plane:control",
+      "resource:account-singleton:cloudwatch-aws-integration",
+      "resource:account-singleton:cloudwatch-config-slrec-integration")
 def run(ctx) -> None:
     """One AWS_CONFIG_SLREC integration may exist per account: a second create of the same
     type is refused while the first is still present, and an AWS_INTEGRATION with no roleArn

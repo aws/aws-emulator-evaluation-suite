@@ -1,0 +1,709 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "update-calculated-attribute-definition-applies-conditions-and-display-name",
+  "scenario": "update-calculated-attribute-definition",
+  "task": "Update a calculated attribute definition's display name, description and conditions and read the new values back with its expression and statistic unchanged, then send conditions alone and see the conditions replaced whole (the omitted threshold cleared) while the display name and description are kept, refuse a display name outside its pattern, and refuse an update of a definition the domain never held.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpupd-",
+      "suffix_length": 8
+    },
+    {
+      "name": "otype",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_purch_",
+      "suffix_length": 8
+    },
+    {
+      "name": "attr",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-spend-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_attr",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-nospend-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 7,
+          "Tags": {
+            "sim2real": "update-calculated-attribute-definition"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "PutProfileObjectType",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain}}/object-types/{{otype}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "purchase records keyed to a customer reference",
+          "AllowProfileCreation": true,
+          "Fields": {
+            "ref": {
+              "Source": "_source.ref",
+              "Target": "_profile.AccountNumber",
+              "ContentType": "STRING"
+            },
+            "purchase": {
+              "Source": "_source.purchase",
+              "Target": "_profile.Attributes.purchase",
+              "ContentType": "STRING"
+            },
+            "spend": {
+              "Source": "_source.spend",
+              "Target": "_profile.Attributes.spend",
+              "ContentType": "NUMBER"
+            }
+          },
+          "Keys": {
+            "refKey": [
+              {
+                "StandardIdentifiers": [
+                  "PROFILE"
+                ],
+                "FieldNames": [
+                  "ref"
+                ]
+              }
+            ],
+            "purchaseKey": [
+              {
+                "StandardIdentifiers": [
+                  "UNIQUE"
+                ],
+                "FieldNames": [
+                  "purchase"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DisplayName": "total spend",
+          "Description": "sum of spend over thirty days",
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "spend"
+              }
+            ],
+            "Expression": "{{{otype}}.spend}"
+          },
+          "Statistic": "SUM",
+          "Conditions": {
+            "Range": {
+              "Value": 30,
+              "Unit": "DAYS"
+            },
+            "ObjectCount": 10
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "UpdateCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DisplayName": "spend last ninety days",
+          "Description": "sum of spend over ninety days, capped at fifty purchases",
+          "Conditions": {
+            "Range": {
+              "Value": 90,
+              "Unit": "DAYS"
+            },
+            "ObjectCount": 50,
+            "Threshold": {
+              "Value": "100",
+              "Operator": "GREATER_THAN"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "spend"
+              }
+            ],
+            "Expression": "{{{otype}}.spend}"
+          },
+          "CalculatedAttributeName": "{{attr}}",
+          "Conditions": {
+            "ObjectCount": 50,
+            "Range": {
+              "Unit": "DAYS",
+              "Value": 90
+            },
+            "Threshold": {
+              "Operator": "GREATER_THAN",
+              "Value": "100"
+            }
+          },
+          "CreatedAt": "<shaped-not-asserted>",
+          "Description": "sum of spend over ninety days, capped at fifty purchases",
+          "DisplayName": "spend last ninety days",
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Readiness": {
+            "Message": "Calculated Attribute is ready to use.",
+            "ProgressPercentage": 100
+          },
+          "Statistic": "SUM",
+          "Status": "COMPLETED",
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "spend"
+              }
+            ],
+            "Expression": "{{{otype}}.spend}"
+          },
+          "CalculatedAttributeName": "{{attr}}",
+          "Conditions": {
+            "ObjectCount": 50,
+            "Range": {
+              "Unit": "DAYS",
+              "Value": 90
+            },
+            "Threshold": {
+              "Operator": "GREATER_THAN",
+              "Value": "100"
+            }
+          },
+          "CreatedAt": "<shaped-not-asserted>",
+          "Description": "sum of spend over ninety days, capped at fifty purchases",
+          "DisplayName": "spend last ninety days",
+          "Filter": {
+            "Groups": null,
+            "Include": null
+          },
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Readiness": {
+            "Message": "Calculated Attribute is ready to use.",
+            "ProgressPercentage": 100
+          },
+          "Statistic": "SUM",
+          "Status": "COMPLETED",
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "UpdateCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Conditions": {
+            "Range": {
+              "Value": 60,
+              "Unit": "DAYS"
+            },
+            "ObjectCount": 100
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "spend"
+              }
+            ],
+            "Expression": "{{{otype}}.spend}"
+          },
+          "CalculatedAttributeName": "{{attr}}",
+          "Conditions": {
+            "ObjectCount": 100,
+            "Range": {
+              "Unit": "DAYS",
+              "Value": 60
+            },
+            "Threshold": null
+          },
+          "CreatedAt": "<shaped-not-asserted>",
+          "Description": "sum of spend over ninety days, capped at fifty purchases",
+          "DisplayName": "spend last ninety days",
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Readiness": {
+            "Message": "Calculated Attribute is ready to use.",
+            "ProgressPercentage": 100
+          },
+          "Statistic": "SUM",
+          "Status": "COMPLETED",
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "spend"
+              }
+            ],
+            "Expression": "{{{otype}}.spend}"
+          },
+          "CalculatedAttributeName": "{{attr}}",
+          "Conditions": {
+            "ObjectCount": 100,
+            "Range": {
+              "Unit": "DAYS",
+              "Value": 60
+            },
+            "Threshold": null
+          },
+          "CreatedAt": "<shaped-not-asserted>",
+          "Description": "sum of spend over ninety days, capped at fifty purchases",
+          "DisplayName": "spend last ninety days",
+          "Filter": {
+            "Groups": null,
+            "Include": null
+          },
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Readiness": {
+            "Message": "Calculated Attribute is ready to use.",
+            "ProgressPercentage": 100
+          },
+          "Statistic": "SUM",
+          "Status": "COMPLETED",
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "UpdateCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DisplayName": "9 lives"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "1 validation error detected: Value '9 lives' at 'displayName' failed to satisfy constraint: Member must satisfy regular expression pattern: ^[a-zA-Z_][a-zA-Z_0-9-\\s]*$"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "spend"
+              }
+            ],
+            "Expression": "{{{otype}}.spend}"
+          },
+          "CalculatedAttributeName": "{{attr}}",
+          "Conditions": {
+            "ObjectCount": 100,
+            "Range": {
+              "Unit": "DAYS",
+              "Value": 60
+            },
+            "Threshold": null
+          },
+          "CreatedAt": "<shaped-not-asserted>",
+          "Description": "sum of spend over ninety days, capped at fifty purchases",
+          "DisplayName": "spend last ninety days",
+          "Filter": {
+            "Groups": null,
+            "Include": null
+          },
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "Readiness": {
+            "Message": "Calculated Attribute is ready to use.",
+            "ProgressPercentage": 100
+          },
+          "Statistic": "SUM",
+          "Status": "COMPLETED",
+          "Tags": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "UpdateCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain}}/calculated-attributes/{{absent_attr}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DisplayName": "never created"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Calculated attribute definition with name {{absent_attr}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain}}/calculated-attributes/{{attr}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

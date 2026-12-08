@@ -28,13 +28,8 @@ def run(ctx) -> None:
     account_id = identity["Account"]
     caller_arn = identity["Arn"]
 
-    was_enabled = _resource_status(inspector2, account_id) == "ENABLED"
-
-    def _restore_enablement():
-        if not was_enabled:
-            inspector2.disable(resourceTypes=[_ENABLE_RESOURCE_TYPE])
-
-    ctx.on_cleanup(_restore_enablement)
+    disabled_before = _disabled_types(inspector2, account_id)
+    ctx.on_cleanup(lambda: _disable_again(inspector2, account_id, disabled_before))
 
     code, msg = _retry_get_encryption_key(inspector2)
     assert code == "ResourceNotFoundException", f"expected ResourceNotFoundException, got {code!r}"
@@ -49,13 +44,6 @@ def run(ctx) -> None:
     ctx.on_cleanup(lambda: inspector2.reset_encryption_key(scanType=_SCAN_TYPE, resourceType=_RESOURCE_TYPE))
     got = inspector2.get_encryption_key(scanType=_SCAN_TYPE, resourceType=_RESOURCE_TYPE)
     assert got["kmsKeyId"] == key_arn, f"expected {key_arn}, got {got['kmsKeyId']}"
-
-
-def _resource_status(inspector2, account_id: str) -> str:
-    resp = inspector2.batch_get_account_status(accountIds=[account_id])
-    accounts = resp["accounts"]
-    assert len(accounts) == 1, f"expected exactly one account in response, got {len(accounts)}"
-    return accounts[0]["resourceState"]["lambdaCode"]["status"]
 
 
 def _retry_get_encryption_key(inspector2, *, timeout_s: float = 240, interval_s: float = 5):
@@ -172,10 +160,56 @@ def _create_kms_key(ctx, kms, account_id: str, region: str, caller_arn: str) -> 
     return key["Arn"]
 
 
+#: The ``Enable``/``Disable`` resource types by their ``batch_get_account_status`` resourceState key.
+_STATE_KEYS = {
+    "EC2": "ec2",
+    "ECR": "ecr",
+    "LAMBDA": "lambda",
+    "LAMBDA_CODE": "lambdaCode",
+    "CODE_REPOSITORY": "codeRepository",
+}
+
+
+def _account_status(inspector2, account_id: str) -> dict:
+    resp = inspector2.batch_get_account_status(accountIds=[account_id])
+    accounts = resp["accounts"]
+    assert len(accounts) == 1, f"expected exactly one account in response, got {len(accounts)}"
+    return accounts[0]
+
+
+def _resource_state(inspector2, account_id: str) -> dict:
+    return _account_status(inspector2, account_id)["resourceState"]
+
+
+def _disabled_types(inspector2, account_id: str) -> list[str]:
+    """The resource types the account has DISABLED, read before the check enables any."""
+    state = _resource_state(inspector2, account_id)
+    return [t for t, k in _STATE_KEYS.items() if (state.get(k) or {}).get("status") == "DISABLED"]
+
+
+def _disable_again(inspector2, account_id: str, types: list[str], *, timeout_s: float = 240, interval_s: float = 5):
+    """Disable every type in ``types`` that is no longer DISABLED and wait until it is, and until
+    the account itself has left DISABLING: enabling LAMBDA_CODE also enables LAMBDA, so both
+    return to the state the account started in, and an Enable sent while DISABLING does not take."""
+    from botocore.exceptions import ClientError
+
+    deadline = time.monotonic() + timeout_s
+    while True:
+        account = _account_status(inspector2, account_id)
+        state = account["resourceState"]
+        left = {t: state[_STATE_KEYS[t]]["status"] for t in types if state[_STATE_KEYS[t]]["status"] != "DISABLED"}
+        if not left and account["state"]["status"] != "DISABLING":
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(f"resource types still not DISABLED after {timeout_s}s: {left}")
+        if pending := [t for t, s in left.items() if s != "DISABLING"]:
+            try:
+                inspector2.disable(resourceTypes=pending)
+            except ClientError as e:
+                if e.response["Error"]["Code"] not in ("ValidationException", "ConflictException"):
+                    raise
+        time.sleep(interval_s)
+
 if __name__ == "__main__":
     from fidelity_tests_runner import main
     main(run)
-
-
-
-

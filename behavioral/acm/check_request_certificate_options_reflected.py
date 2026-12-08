@@ -33,7 +33,7 @@ def _retry_throttle(fn, attempts=7, base_delay=4.0):
 def _request_cert(ctx, acm, domain=None, **kwargs):
     """Request a new AMAZON_ISSUED certificate. Returns (arn, domain)."""
     domain = domain or ctx.unique_name("sim2real-behav-req-").rstrip("-") + ".example.com"
-    resp = _retry_throttle(lambda: acm.request_certificate(DomainName=domain, **kwargs))
+    resp = _retry_throttle(lambda: acm.request_certificate(DomainName=domain, ValidationMethod="DNS", **kwargs))
     arn = resp["CertificateArn"]
     ctx.on_cleanup(
         lambda: _retry_throttle(
@@ -49,11 +49,9 @@ def run(ctx) -> None:
     rather than a fixed default (CT logging preference plumbing)."""
     acm = ctx.client("acm")
     arn_disabled, _domain = _request_cert(ctx, acm,
-        ValidationMethod="DNS",
         Options={"CertificateTransparencyLoggingPreference": "DISABLED"},
     )
     arn_enabled, _domain2 = _request_cert(ctx, acm,
-        ValidationMethod="DNS",
         Options={"CertificateTransparencyLoggingPreference": "ENABLED"},
     )
 

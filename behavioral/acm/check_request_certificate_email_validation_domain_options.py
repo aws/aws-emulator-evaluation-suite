@@ -10,7 +10,8 @@ GROUP = "lifecycle"
 SERVICES = ["acm"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
+# sweep:never — requests email validation, which mails third-party domain contacts
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """EMAIL-validated requests get the five standard role-account addresses for the domain."""
     acm = ctx.client("acm")

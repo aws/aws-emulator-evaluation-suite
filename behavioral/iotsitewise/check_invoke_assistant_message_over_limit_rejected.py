@@ -22,7 +22,8 @@ def _refusal(fn) -> tuple[int, str, str]:
     raise AssertionError(f"expected a refusal, but the call succeeded: {result!r}")
 
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "dp:api", "plane:data")
+# sweep:never — InvokeAssistant bills a paid IoT SiteWise Assistant fee in the account; record it only attended
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "dp:api", "plane:data", "sweep:never")
 def run(ctx) -> None:
     """A message of exactly 10000 characters opens a stream that answers, while 10001 characters
     is refused before any stream opens, with InvalidRequestException naming the length bound.

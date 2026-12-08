@@ -1,0 +1,873 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "processing-job-script-output-and-delete",
+  "scenario": "processing-job-script-output-and-delete",
+  "task": "Run a processing job whose script sums a number list from its own bucket and scales it by an environment value, read the uploaded result, refuse a second job under the same name, then delete the job record and see it gone.",
+  "metadata": {
+    "source": "aws",
+    "service": "sagemaker",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sagemaker"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "sm_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sagemaker-",
+      "suffix_length": 8
+    },
+    {
+      "name": "job_log_stream",
+      "kind": "minted",
+      "origin": {
+        "phase": "teardown",
+        "step": 13,
+        "path": "$.logStreams[0].logStreamName"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{sm_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{sm_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{sm_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{sm_name}}/input/numbers.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "4 8 15 16 23 42\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "Z9l/Jw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"sagemaker.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "processing-job-script-output-and-delete"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role",
+          "PolicyName": "job-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{sm_name}}\", \"arn:aws:s3:::{{sm_name}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:CreateLogStream\", \"logs:PutLogEvents\", \"logs:DescribeLogStreams\"], \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:log-group:/aws/sagemaker/*\"}, {\"Effect\": \"Allow\", \"Action\": [\"cloudwatch:PutMetricData\", \"ecr:GetAuthorizationToken\", \"ecr:BatchCheckLayerAvailability\", \"ecr:GetDownloadUrlForLayer\", \"ecr:BatchGetImage\"], \"Resource\": \"*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateProcessingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateProcessingJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProcessingJobName": "{{sm_name}}",
+          "ProcessingInputs": [
+            {
+              "InputName": "numbers",
+              "S3Input": {
+                "S3Uri": "s3://{{sm_name}}/input/numbers.txt",
+                "LocalPath": "/opt/ml/processing/input",
+                "S3DataType": "S3Prefix",
+                "S3InputMode": "File",
+                "S3DataDistributionType": "FullyReplicated"
+              }
+            }
+          ],
+          "ProcessingOutputConfig": {
+            "Outputs": [
+              {
+                "OutputName": "total",
+                "S3Output": {
+                  "S3Uri": "s3://{{sm_name}}/output",
+                  "LocalPath": "/opt/ml/processing/output",
+                  "S3UploadMode": "EndOfJob"
+                }
+              }
+            ]
+          },
+          "ProcessingResources": {
+            "ClusterConfig": {
+              "InstanceCount": 1,
+              "InstanceType": "ml.m5.large",
+              "VolumeSizeInGB": 5
+            }
+          },
+          "StoppingCondition": {
+            "MaxRuntimeInSeconds": 600
+          },
+          "AppSpecification": {
+            "ImageUri": "246618743249.dkr.ecr.{{region}}.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3",
+            "ContainerEntrypoint": [
+              "python3",
+              "-u",
+              "-c",
+              "import os, pathlib as p; n = sum(map(int, p.Path('/opt/ml/processing/input/numbers.txt').read_text().split())); t = str(n * int(os.environ['SCALE'])); p.Path('/opt/ml/processing/output/total.txt').write_text(t); print('total', t)"
+            ]
+          },
+          "Environment": {
+            "SCALE": "3"
+          },
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{sm_name}}-role",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "processing-job-script-output-and-delete"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProcessingJobArn": "arn:aws:sagemaker:{{region}}:{{account}}:processing-job/{{sm_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 20
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeProcessingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeProcessingJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProcessingJobName": "{{sm_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AppSpecification": {
+            "ContainerEntrypoint": [
+              "python3",
+              "-u",
+              "-c",
+              "import os, pathlib as p; n = sum(map(int, p.Path('/opt/ml/processing/input/numbers.txt').read_text().split())); t = str(n * int(os.environ['SCALE'])); p.Path('/opt/ml/processing/output/total.txt').write_text(t); print('total', t)"
+            ],
+            "ImageUri": "246618743249.dkr.ecr.{{region}}.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3"
+          },
+          "CreationTime": "<shaped-not-asserted>",
+          "Environment": {
+            "SCALE": "3"
+          },
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "ProcessingEndTime": "<shaped-not-asserted>",
+          "ProcessingInputs": [
+            {
+              "AppManaged": false,
+              "InputName": "numbers",
+              "S3Input": {
+                "LocalPath": "/opt/ml/processing/input",
+                "S3DataDistributionType": "FullyReplicated",
+                "S3DataType": "S3Prefix",
+                "S3InputMode": "File",
+                "S3Uri": "s3://{{sm_name}}/input/numbers.txt"
+              }
+            }
+          ],
+          "ProcessingJobArn": "arn:aws:sagemaker:{{region}}:{{account}}:processing-job/{{sm_name}}",
+          "ProcessingJobName": "{{sm_name}}",
+          "ProcessingJobStatus": "Completed",
+          "ProcessingOutputConfig": {
+            "Outputs": [
+              {
+                "AppManaged": false,
+                "OutputName": "total",
+                "S3Output": {
+                  "LocalPath": "/opt/ml/processing/output",
+                  "S3UploadMode": "EndOfJob",
+                  "S3Uri": "s3://{{sm_name}}/output"
+                }
+              }
+            ]
+          },
+          "ProcessingResources": {
+            "ClusterConfig": {
+              "InstanceCount": 1,
+              "InstanceType": "ml.m5.large",
+              "VolumeSizeInGB": 5
+            }
+          },
+          "ProcessingStartTime": "<shaped-not-asserted>",
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{sm_name}}-role",
+          "StoppingCondition": {
+            "MaxRuntimeInSeconds": 600
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProcessingEndTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProcessingStartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ProcessingJobStatus",
+        "until": [
+          "Completed"
+        ],
+        "fail_on": [
+          "Failed",
+          "Stopped"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{sm_name}}/output/total.txt",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": 324,
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32c": "i94ZVA==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "application/octet-stream",
+          "x-amz-server-side-encryption": "aws:kms",
+          "x-amz-server-side-encryption-aws-kms-key-id": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-server-side-encryption-aws-kms-key-id",
+            "policy": "shape:regex:^arn:aws[a-z-]*:kms:{{region}}:{{account}}:key/[0-9a-f-]{36}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListProcessingJobs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListProcessingJobs",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "NameContains": "{{sm_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProcessingJobSummaries": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "LastModifiedTime": "<shaped-not-asserted>",
+              "ProcessingEndTime": "<shaped-not-asserted>",
+              "ProcessingJobArn": "arn:aws:sagemaker:{{region}}:{{account}}:processing-job/{{sm_name}}",
+              "ProcessingJobName": "{{sm_name}}",
+              "ProcessingJobStatus": "Completed"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ProcessingJobSummaries[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProcessingJobSummaries[0].LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProcessingJobSummaries[0].ProcessingEndTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateProcessingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateProcessingJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProcessingJobName": "{{sm_name}}",
+          "ProcessingInputs": [
+            {
+              "InputName": "numbers",
+              "S3Input": {
+                "S3Uri": "s3://{{sm_name}}/input/numbers.txt",
+                "LocalPath": "/opt/ml/processing/input",
+                "S3DataType": "S3Prefix",
+                "S3InputMode": "File",
+                "S3DataDistributionType": "FullyReplicated"
+              }
+            }
+          ],
+          "ProcessingOutputConfig": {
+            "Outputs": [
+              {
+                "OutputName": "total",
+                "S3Output": {
+                  "S3Uri": "s3://{{sm_name}}/output",
+                  "LocalPath": "/opt/ml/processing/output",
+                  "S3UploadMode": "EndOfJob"
+                }
+              }
+            ]
+          },
+          "ProcessingResources": {
+            "ClusterConfig": {
+              "InstanceCount": 1,
+              "InstanceType": "ml.m5.large",
+              "VolumeSizeInGB": 5
+            }
+          },
+          "StoppingCondition": {
+            "MaxRuntimeInSeconds": 600
+          },
+          "AppSpecification": {
+            "ImageUri": "246618743249.dkr.ecr.{{region}}.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3",
+            "ContainerEntrypoint": [
+              "python3",
+              "-u",
+              "-c",
+              "import os, pathlib as p; n = sum(map(int, p.Path('/opt/ml/processing/input/numbers.txt').read_text().split())); t = str(n * int(os.environ['SCALE'])); p.Path('/opt/ml/processing/output/total.txt').write_text(t); print('total', t)"
+            ]
+          },
+          "Environment": {
+            "SCALE": "3"
+          },
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{sm_name}}-role",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "processing-job-script-output-and-delete"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceInUse",
+          "Message": "Job name must be unique within an AWS account and region, and a job with this name already exists (arn:aws:sagemaker:{{region}}:{{account}}:processing-job/{{sm_name}})"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DeleteProcessingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteProcessingJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProcessingJobName": "{{sm_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeProcessingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeProcessingJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProcessingJobName": "{{sm_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "Could not find requested job with name: {{sm_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteTrialComponent",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteTrialComponent",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TrialComponentName": "{{sm_name}}-aws-processing-job"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DescribeLogStreams",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DescribeLogStreams",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/sagemaker/ProcessingJobs",
+          "logStreamNamePrefix": "{{sm_name}}/"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.logStreams[0].logStreamName",
+        "until_present": true,
+        "max_attempts": 24,
+        "delay": 5
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/sagemaker/ProcessingJobs",
+          "logStreamName": "{{job_log_stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{sm_name}}/output/total.txt",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{sm_name}}/input/numbers.txt",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{sm_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role",
+          "PolicyName": "job-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

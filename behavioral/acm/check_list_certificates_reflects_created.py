@@ -96,7 +96,7 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
     """Request a new AMAZON_ISSUED certificate. Returns (arn, domain)."""
     domain = domain or ctx.unique_name("sim2real-behav-req-").rstrip("-") + ".example.com"
     resp = _retry_throttle(lambda: acm.request_certificate(
-        DomainName=domain, Tags=[{"Key": "sim2real", "Value": CHECK}], **kwargs
+        DomainName=domain, ValidationMethod="DNS", Tags=[{"Key": "sim2real", "Value": CHECK}], **kwargs
     ))
     arn = resp["CertificateArn"]
     ctx.on_cleanup(

@@ -96,10 +96,12 @@ def _import_cert(ctx, acm, domain=None, **kwargs):
 
 def _request_cert(ctx, acm, domain=None, **kwargs):
     """Request a new AMAZON_ISSUED certificate. Returns (arn, domain)."""
-    domain = domain or ctx.unique_name("sim2real-behav-req-").rstrip("-") + ".example.com"
+    # A random ".com" name, not an RFC 2606 reserved one: ACM drives a reserved-domain DNS request
+    # to a terminal state, while this one stays PENDING_VALIDATION for its 72-hour window.
+    domain = domain or ctx.unique_name("sim2real-behav-req-").rstrip("-") + ".com"
     resp = _retry_throttle(
         lambda: acm.request_certificate(
-            DomainName=domain, Tags=[{"Key": "sim2real", "Value": CHECK}], **kwargs
+            DomainName=domain, ValidationMethod="DNS", Tags=[{"Key": "sim2real", "Value": CHECK}], **kwargs
         )
     )
     arn = resp["CertificateArn"]

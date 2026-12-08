@@ -1,0 +1,615 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "mlflow-app-presigned-url-lifecycle",
+  "scenario": "mlflow-app-presigned-url-lifecycle",
+  "task": "Create a serverless MLflow app over a bucket of its own, wait until it is created, issue a sign-in URL for it, refuse a URL lifetime below the floor, then delete the app and see it gone.",
+  "metadata": {
+    "source": "aws",
+    "service": "sagemaker",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sagemaker"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "sm_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sagemaker-",
+      "suffix_length": 8
+    },
+    {
+      "name": "app_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{sm_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{sm_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{sm_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"sagemaker.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "mlflow-app-presigned-url-lifecycle"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role",
+          "PolicyName": "job-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\", \"s3:ListBucket\", \"s3:GetBucketLocation\"], \"Resource\": [\"arn:aws:s3:::{{sm_name}}\", \"arn:aws:s3:::{{sm_name}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateMlflowApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateMlflowApp",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{sm_name}}",
+          "ArtifactStoreUri": "s3://{{sm_name}}/artifacts",
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{sm_name}}-role",
+          "AccountDefaultStatus": "DISABLED",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "mlflow-app-presigned-url-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Arn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:sagemaker:{{region}}:{{account}}:mlflow-app/app-[A-Z0-9]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeMlflowApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeMlflowApp",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{app_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Arn": "{{app_arn}}",
+          "ArtifactStoreUri": "s3://{{sm_name}}/artifacts",
+          "CreatedBy": {
+            "IamIdentity": {
+              "Arn": "<shaped-not-asserted>"
+            }
+          },
+          "CreationTime": "<shaped-not-asserted>",
+          "LastModifiedBy": {
+            "IamIdentity": {
+              "Arn": "<shaped-not-asserted>"
+            }
+          },
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "MlflowVersion": "<shaped-not-asserted>",
+          "ModelRegistrationMode": "AutoModelRegistrationDisabled",
+          "Name": "{{sm_name}}",
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{sm_name}}-role",
+          "Status": "Created",
+          "Url": "<shaped-not-asserted>",
+          "WeeklyMaintenanceWindowStart": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedBy.IamIdentity.Arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.LastModifiedBy.IamIdentity.Arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.Url",
+            "policy": "shape:regex:^https://app-[A-Z0-9]{12}\\.mlflow\\.sagemaker\\.{{region}}\\.{{$domain}}$"
+          },
+          {
+            "path": "$.WeeklyMaintenanceWindowStart",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun):([01]\\d|2[0-3]):([0-5]\\d)$"
+          },
+          {
+            "path": "$.MlflowVersion",
+            "policy": "shape:regex:^[0-9]+\\.[0-9]+\\.[0-9]+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "Created"
+        ],
+        "fail_on": [
+          "CreateFailed"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreatePresignedMlflowAppUrl",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreatePresignedMlflowAppUrl",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{app_arn}}",
+          "ExpiresInSeconds": 300,
+          "SessionExpirationDurationInSeconds": 1800
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AuthorizedUrl": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AuthorizedUrl",
+            "policy": "shape:regex:^https://app\\-[A-Z0-9]{12}\\.mlflow\\.sagemaker\\.{{region}}\\.{{$domain}}/auth\\?authToken=.+?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreatePresignedMlflowAppUrl",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreatePresignedMlflowAppUrl",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{app_arn}}",
+          "ExpiresInSeconds": 4
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value '4' at 'expiresInSeconds' failed to satisfy constraint: Member must have value greater than or equal to 5"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DeleteMlflowApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteMlflowApp",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{app_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Arn": "{{app_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeMlflowApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeMlflowApp",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{app_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Arn": "{{app_arn}}",
+          "ArtifactStoreUri": "s3://{{sm_name}}/artifacts",
+          "CreatedBy": {
+            "IamIdentity": {
+              "Arn": "<shaped-not-asserted>"
+            }
+          },
+          "CreationTime": "<shaped-not-asserted>",
+          "LastModifiedBy": {
+            "IamIdentity": {
+              "Arn": "<shaped-not-asserted>"
+            }
+          },
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "MlflowVersion": "<shaped-not-asserted>",
+          "ModelRegistrationMode": "AutoModelRegistrationDisabled",
+          "Name": "{{sm_name}}",
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{sm_name}}-role",
+          "Status": "Deleted",
+          "Url": "<shaped-not-asserted>",
+          "WeeklyMaintenanceWindowStart": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedBy.IamIdentity.Arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.LastModifiedBy.IamIdentity.Arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::{{account}}:.+$"
+          },
+          {
+            "path": "$.Url",
+            "policy": "shape:regex:^https://app-[A-Z0-9]{12}\\.mlflow\\.sagemaker\\.{{region}}\\.{{$domain}}$"
+          },
+          {
+            "path": "$.WeeklyMaintenanceWindowStart",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun):([01]\\d|2[0-3]):([0-5]\\d)$"
+          },
+          {
+            "path": "$.MlflowVersion",
+            "policy": "shape:regex:^[0-9]+\\.[0-9]+\\.[0-9]+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "Deleted"
+        ],
+        "fail_on": [
+          "DeleteFailed"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteMlflowApp",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteMlflowApp",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{app_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{sm_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role",
+          "PolicyName": "job-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{sm_name}}-role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

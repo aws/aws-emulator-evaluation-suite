@@ -1,0 +1,837 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "omics-run-cancel-then-delete-removes-run",
+  "scenario": "run-cancel-then-delete-removes-run",
+  "task": "A WDL workflow with no task becomes ACTIVE; a run of it started with DYNAMIC storage is accepted as PENDING, CancelRun answers 202 with no body, GetRun then settles in CANCELLED and ListRuns by the run's name lists it CANCELLED. DeleteRun on the cancelled run answers 202 with no body, after which GetRun and a second DeleteRun refuse the id with ResourceNotFoundException.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "omics",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.omics"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-runout-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-runrole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "workflow_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-wf-",
+      "suffix_length": 8
+    },
+    {
+      "name": "run_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-run-",
+      "suffix_length": 8
+    },
+    {
+      "name": "workflow_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.id"
+      }
+    },
+    {
+      "name": "run_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.id"
+      }
+    },
+    {
+      "name": "workflow_uuid",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.uuid"
+      }
+    },
+    {
+      "name": "run_uuid",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.uuid"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"omics.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "run-processing",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"omics:AuthorizeRunProcessing\"], \"Resource\": [\"arn:aws:omics:{{region}}:{{account}}:run/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\"], \"Resource\": [\"arn:aws:s3:::{{bucket}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{bucket}}\"]}, {\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogStream\", \"logs:PutLogEvents\"], \"Resource\": [\"arn:aws:logs:{{region}}:{{account}}:log-group:/aws/omics/WorkflowLog:log-stream:*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:DescribeLogStreams\"], \"Resource\": [\"arn:aws:logs:{{region}}:{{account}}:log-group:/aws/omics/WorkflowLog\", \"arn:aws:logs:{{region}}:{{account}}:log-group:/aws/omics/WorkflowLog:*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "omics",
+      "operation": "CreateWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/workflow",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{workflow_name}}",
+          "engine": "WDL",
+          "definitionZip": "UEsDBBQAAAAIAAAAIVxGkWPLVAAAAFwAAAAIAAAAbWFpbi53ZGwdysEJgDAMBdB7pvg4gOgATuEA0kPUYkkkTS0i3V3x9g7vYstRBWM/EFW1Y01akaKzhbSopBsPAVr8LP4TmN2ibBB1xoROFB7yASuSsbNx961GjV5QSwECFAMUAAAACAAAACFcRpFjy1QAAABcAAAACAAAAAAAAAAAAAAAgAEAAAAAbWFpbi53ZGxQSwUGAAAAAAEAAQA2AAAAegAAAAAA",
+          "requestId": "{{$generated_uuid}}",
+          "tags": {
+            "purpose": "cancel-target"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "arn": "<shaped-not-asserted>",
+          "id": "<shaped-not-asserted>",
+          "status": "CREATING",
+          "tags": {
+            "purpose": "cancel-target"
+          },
+          "uuid": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.id",
+            "policy": "shape:regex:^[0-9]{1,18}$"
+          },
+          {
+            "path": "$.uuid",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws:omics:[a-z0-9-]+:[0-9]{12}:workflow/[0-9]{1,18}$"
+          }
+        ]
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/workflow/{{workflow_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "arn:aws:omics:{{region}}:{{account}}:workflow/{{workflow_id}}",
+          "creationTime": "<shaped-not-asserted>",
+          "digest": "sha256:7b6c0877fde1842f429b5b81eb140f439de90a7cc253ec7e3357569514fbda57",
+          "engine": "WDL",
+          "id": "{{workflow_id}}",
+          "main": "main.wdl",
+          "name": "{{workflow_name}}",
+          "status": "ACTIVE",
+          "storageType": "DYNAMIC",
+          "tags": {
+            "purpose": "cancel-target"
+          },
+          "type": "PRIVATE",
+          "uuid": "{{workflow_uuid}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "omics",
+      "operation": "StartRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/run",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "workflowId": "{{workflow_id}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+          "name": "{{run_name}}",
+          "outputUri": "s3://{{bucket}}/out/",
+          "storageType": "DYNAMIC",
+          "logLevel": "OFF",
+          "requestId": "{{$generated_uuid}}",
+          "tags": {
+            "purpose": "cancel-target"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "arn": "<shaped-not-asserted>",
+          "id": "<shaped-not-asserted>",
+          "networkingMode": "RESTRICTED",
+          "runOutputUri": "<shaped-not-asserted>",
+          "status": "PENDING",
+          "tags": {
+            "purpose": "cancel-target"
+          },
+          "uuid": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.id",
+            "policy": "shape:regex:^[0-9]{1,18}$"
+          },
+          {
+            "path": "$.uuid",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws:omics:[a-z0-9-]+:[0-9]{12}:run/[0-9]{1,18}$"
+          },
+          {
+            "path": "$.runOutputUri",
+            "policy": "shape:regex:^s3://sim2real-probe-omics-runout-[0-9a-f]{8}/out/[0-9]{1,18}$"
+          }
+        ]
+      },
+      "delay_before": 15,
+      "expect_status": 201
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "omics",
+      "operation": "CancelRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/run/{{run_id}}/cancel"
+      },
+      "output": {
+        "status": 202,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/run/{{run_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "arn:aws:omics:{{region}}:{{account}}:run/{{run_id}}",
+          "creationTime": "<shaped-not-asserted>",
+          "digest": "sha256:7b6c0877fde1842f429b5b81eb140f439de90a7cc253ec7e3357569514fbda57",
+          "id": "{{run_id}}",
+          "logLevel": "OFF",
+          "logLocation": {
+            "runLogStream": "arn:aws:logs:{{region}}:{{account}}:log-group:/aws/omics/WorkflowLog:log-stream:run/{{run_id}}"
+          },
+          "name": "{{run_name}}",
+          "networkingMode": "RESTRICTED",
+          "outputUri": "s3://{{bucket}}/out/",
+          "outputUriPrefixMode": "SERVICE_DEFINED",
+          "requesterPaysEnabled": false,
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+          "runOutputUri": "s3://{{bucket}}/out/{{run_id}}",
+          "startedBy": "<shaped-not-asserted>",
+          "status": "CANCELLED",
+          "stopTime": "<shaped-not-asserted>",
+          "storageType": "DYNAMIC",
+          "tags": {
+            "purpose": "cancel-target"
+          },
+          "uuid": "{{run_uuid}}",
+          "workflowId": "{{workflow_id}}",
+          "workflowOwnerId": "{{account}}",
+          "workflowType": "PRIVATE",
+          "workflowUuid": "{{workflow_uuid}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.startedBy",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::[0-9]{12}:.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.stopTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "CANCELLED"
+        ],
+        "fail_on": [
+          "COMPLETED",
+          "FAILED"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListRuns",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/run?name={{run_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "arn": "arn:aws:omics:{{region}}:{{account}}:run/{{run_id}}",
+              "creationTime": "<shaped-not-asserted>",
+              "id": "{{run_id}}",
+              "name": "{{run_name}}",
+              "status": "CANCELLED",
+              "stopTime": "<shaped-not-asserted>",
+              "storageType": "DYNAMIC",
+              "workflowId": "{{workflow_id}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.items[0].creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.items[0].stopTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "omics",
+      "operation": "DeleteRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/run/{{run_id}}"
+      },
+      "output": {
+        "status": 202,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/run/{{run_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Run {{run_id}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "omics",
+      "operation": "DeleteRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/run/{{run_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Run {{run_id}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "DeleteRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/run/{{run_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "skip_if_unminted": true,
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "DeleteWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/workflow/{{workflow_id}}"
+      },
+      "output": {
+        "status": 202,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "expect_status": 202
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "GetWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/workflow/{{workflow_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "skip_if_unminted": true,
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "run-processing"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/out/{{run_id}}/",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

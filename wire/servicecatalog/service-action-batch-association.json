@@ -1,0 +1,1155 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "servicecatalog-service-action-batch-association",
+  "scenario": "service-action-batch-association",
+  "task": "A self-service action backed by the caller's own Automation document is associated in a batch with a product version, lists on both sides of the association, reports an unknown action as a failed entry beside a succeeding one, and lists on neither side once the batch disassociates it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "servicecatalog",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.servicecatalog"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-sa-",
+      "suffix_length": 8
+    },
+    {
+      "name": "product_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-saprod-",
+      "suffix_length": 8
+    },
+    {
+      "name": "doc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-sadoc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "action_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-sa-",
+      "suffix_length": 8
+    },
+    {
+      "name": "second_action_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sc-sa2-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_action_id",
+      "kind": "input",
+      "pinned": "act-zzzzzzzzzzzzz"
+    },
+    {
+      "name": "product_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.ProductViewDetail.ProductViewSummary.ProductId"
+      }
+    },
+    {
+      "name": "artifact_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.ProvisioningArtifactDetail.Id"
+      }
+    },
+    {
+      "name": "action_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.ServiceActionDetail.ServiceActionSummary.Id"
+      }
+    },
+    {
+      "name": "view_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.ProductViewDetail.ProductViewSummary.Id"
+      }
+    },
+    {
+      "name": "second_action_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.ServiceActionDetail.ServiceActionSummary.Id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/param.json",
+        "headers": {},
+        "body": "{\"AWSTemplateFormatVersion\": \"2010-09-09\", \"Description\": \"one string parameter\", \"Resources\": {\"Setting\": {\"Type\": \"AWS::SSM::Parameter\", \"Properties\": {\"Type\": \"String\", \"Value\": \"catalog-managed\"}}}, \"Outputs\": {\"SettingName\": {\"Value\": {\"Ref\": \"Setting\"}}}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "cUZo1g==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "ssm",
+      "operation": "CreateDocument",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.CreateDocument",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{doc_name}}",
+          "DocumentType": "Automation",
+          "DocumentFormat": "JSON",
+          "Content": "{\"schemaVersion\": \"0.3\", \"description\": \"waits one second\", \"mainSteps\": [{\"name\": \"pause\", \"action\": \"aws:sleep\", \"inputs\": {\"Duration\": \"PT1S\"}}]}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "servicecatalog"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "servicecatalog",
+      "operation": "CreateProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{product_name}}",
+          "Owner": "catalog-admin",
+          "ProductType": "CLOUD_FORMATION_TEMPLATE",
+          "IdempotencyToken": "{{$generated_uuid}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "servicecatalog"
+            }
+          ],
+          "ProvisioningArtifactParameters": {
+            "Name": "v1",
+            "Type": "CLOUD_FORMATION_TEMPLATE",
+            "Info": {
+              "LoadTemplateFromURL": "https://{{bucket}}.s3.{{region}}.amazonaws.com/param.json"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProductViewDetail": {
+            "CreatedTime": "<shaped-not-asserted>",
+            "ProductARN": "<shaped-not-asserted>",
+            "ProductViewSummary": {
+              "HasDefaultPath": false,
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{product_name}}",
+              "Owner": "catalog-admin",
+              "ProductId": "<shaped-not-asserted>",
+              "Type": "CLOUD_FORMATION_TEMPLATE"
+            },
+            "Status": "CREATED"
+          },
+          "ProvisioningArtifactDetail": {
+            "Active": true,
+            "CreatedTime": "<shaped-not-asserted>",
+            "Guidance": "DEFAULT",
+            "Id": "<shaped-not-asserted>",
+            "Name": "v1",
+            "Type": "CLOUD_FORMATION_TEMPLATE"
+          },
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "servicecatalog"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ProductViewDetail.CreatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductARN",
+            "policy": "shape:regex:^arn:aws:catalog:{{region}}:{{account}}:product/prod-[a-z0-9]{13}$"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.Id",
+            "policy": "shape:regex:^prodview-[a-z0-9]{13}$"
+          },
+          {
+            "path": "$.ProductViewDetail.ProductViewSummary.ProductId",
+            "policy": "shape:regex:^prod-[a-z0-9]{13}$"
+          },
+          {
+            "path": "$.ProvisioningArtifactDetail.CreatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProvisioningArtifactDetail.Id",
+            "policy": "shape:regex:^pa-[a-z0-9]{13}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "servicecatalog",
+      "operation": "CreateServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{action_name}}",
+          "DefinitionType": "SSM_AUTOMATION",
+          "Description": "runs the pause document",
+          "Definition": {
+            "Name": "{{doc_name}}",
+            "Version": "1"
+          },
+          "IdempotencyToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServiceActionDetail": {
+            "Definition": {
+              "AssumeRole": null,
+              "Name": "{{doc_name}}",
+              "Parameters": "[]",
+              "Version": "1"
+            },
+            "ServiceActionSummary": {
+              "DefinitionType": "SSM_AUTOMATION",
+              "Description": "runs the pause document",
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{action_name}}"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ServiceActionDetail.ServiceActionSummary.Id",
+            "policy": "shape:regex:^act-[a-z0-9]{13}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "servicecatalog",
+      "operation": "CreateServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.CreateServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{second_action_name}}",
+          "DefinitionType": "SSM_AUTOMATION",
+          "Description": "runs the pause document again",
+          "Definition": {
+            "Name": "{{doc_name}}",
+            "Version": "1"
+          },
+          "IdempotencyToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServiceActionDetail": {
+            "Definition": {
+              "AssumeRole": null,
+              "Name": "{{doc_name}}",
+              "Parameters": "[]",
+              "Version": "1"
+            },
+            "ServiceActionSummary": {
+              "DefinitionType": "SSM_AUTOMATION",
+              "Description": "runs the pause document again",
+              "Id": "<shaped-not-asserted>",
+              "Name": "{{second_action_name}}"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ServiceActionDetail.ServiceActionSummary.Id",
+            "policy": "shape:regex:^act-[a-z0-9]{13}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListServiceActionsForProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListServiceActionsForProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProductId": "{{product_id}}",
+          "ProvisioningArtifactId": "{{artifact_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServiceActionSummaries": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "BatchAssociateServiceActionWithProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.BatchAssociateServiceActionWithProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionAssociations": [
+            {
+              "ServiceActionId": "{{action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FailedServiceActionAssociations": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListServiceActionsForProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListServiceActionsForProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProductId": "{{product_id}}",
+          "ProvisioningArtifactId": "{{artifact_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServiceActionSummaries": [
+            {
+              "DefinitionType": "SSM_AUTOMATION",
+              "Description": "runs the pause document",
+              "Id": "{{action_id}}",
+              "Name": "{{action_name}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListProvisioningArtifactsForServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListProvisioningArtifactsForServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionId": "{{action_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProvisioningArtifactViews": [
+            {
+              "ProductViewSummary": {
+                "HasDefaultPath": false,
+                "Id": "{{view_id}}",
+                "Name": "{{product_name}}",
+                "Owner": "catalog-admin",
+                "ProductId": "{{product_id}}",
+                "Type": "CLOUD_FORMATION_TEMPLATE"
+              },
+              "ProvisioningArtifact": {
+                "CreatedTime": "<shaped-not-asserted>",
+                "Guidance": "DEFAULT",
+                "Id": "{{artifact_id}}",
+                "Name": "v1"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ProvisioningArtifactViews[0].ProvisioningArtifact.CreatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "BatchAssociateServiceActionWithProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.BatchAssociateServiceActionWithProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionAssociations": [
+            {
+              "ServiceActionId": "{{second_action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            },
+            {
+              "ServiceActionId": "{{missing_action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FailedServiceActionAssociations": [
+            {
+              "ErrorCode": "RESOURCE_NOT_FOUND",
+              "ErrorMessage": "Service action {{missing_action_id}} not found",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}",
+              "ServiceActionId": "{{missing_action_id}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListServiceActionsForProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListServiceActionsForProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProductId": "{{product_id}}",
+          "ProvisioningArtifactId": "{{artifact_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServiceActionSummaries": [
+            {
+              "DefinitionType": "SSM_AUTOMATION",
+              "Description": "runs the pause document again",
+              "Id": "{{second_action_id}}",
+              "Name": "{{second_action_name}}"
+            },
+            {
+              "DefinitionType": "SSM_AUTOMATION",
+              "Description": "runs the pause document",
+              "Id": "{{action_id}}",
+              "Name": "{{action_name}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ServiceActionSummaries",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "BatchAssociateServiceActionWithProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.BatchAssociateServiceActionWithProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionAssociations": [
+            {
+              "ServiceActionId": "{{action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FailedServiceActionAssociations": [
+            {
+              "ErrorCode": "DUPLICATE_RESOURCE",
+              "ErrorMessage": "Service action {{action_id}} is already associated with product {{product_id}} and provisioningArtifact {{artifact_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}",
+              "ServiceActionId": "{{action_id}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "DeleteServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{action_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceInUseException",
+          "Message": "Action {{action_id}} still has associated ProvisioningArtifacts"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "BatchDisassociateServiceActionFromProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.BatchDisassociateServiceActionFromProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionAssociations": [
+            {
+              "ServiceActionId": "{{action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            },
+            {
+              "ServiceActionId": "{{second_action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FailedServiceActionAssociations": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListServiceActionsForProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListServiceActionsForProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ProductId": "{{product_id}}",
+          "ProvisioningArtifactId": "{{artifact_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServiceActionSummaries": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "ListProvisioningArtifactsForServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.ListProvisioningArtifactsForServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionId": "{{action_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProvisioningArtifactViews": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "servicecatalog",
+      "operation": "BatchDisassociateServiceActionFromProvisioningArtifact",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.BatchDisassociateServiceActionFromProvisioningArtifact",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceActionAssociations": [
+            {
+              "ServiceActionId": "{{missing_action_id}}",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FailedServiceActionAssociations": [
+            {
+              "ErrorCode": "RESOURCE_NOT_FOUND",
+              "ErrorMessage": "Service action {{missing_action_id}} not found",
+              "ProductId": "{{product_id}}",
+              "ProvisioningArtifactId": "{{artifact_id}}",
+              "ServiceActionId": "{{missing_action_id}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "servicecatalog",
+      "operation": "DeleteServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{second_action_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "servicecatalog",
+      "operation": "DeleteServiceAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteServiceAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{action_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "servicecatalog",
+      "operation": "DeleteProduct",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWS242ServiceCatalogService.DeleteProduct",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Id": "{{product_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "ssm",
+      "operation": "DeleteDocument",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DeleteDocument",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{doc_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/param.json",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

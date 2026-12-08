@@ -20,7 +20,7 @@ def run(ctx) -> None:
     acm = ctx.client("acm")
     domain = _domain(ctx, "vmethodreject")
     arn = acm.request_certificate(
-        DomainName=domain, ValidationMethod="EMAIL", Tags=[{"Key": "sim2real", "Value": CHECK}]
+        DomainName=domain, ValidationMethod="DNS", Tags=[{"Key": "sim2real", "Value": CHECK}]
     )["CertificateArn"]
     ctx.on_cleanup(lambda: _safe_delete(acm, arn))
 
@@ -30,7 +30,7 @@ def run(ctx) -> None:
         timeout_s=60.0,
     )
     assert desc["Status"] == "PENDING_VALIDATION", desc["Status"]
-    assert desc["DomainValidationOptions"][0]["ValidationMethod"] == "EMAIL", desc["DomainValidationOptions"]
+    assert desc["DomainValidationOptions"][0]["ValidationMethod"] == "DNS", desc["DomainValidationOptions"]
 
     try:
         acm.update_certificate_options(
@@ -44,7 +44,7 @@ def run(ctx) -> None:
         assert message == expected_message, f"expected message {expected_message!r}, got {message!r}"
 
     after = acm.describe_certificate(CertificateArn=arn)["Certificate"]
-    assert after["DomainValidationOptions"][0]["ValidationMethod"] == "EMAIL", (
+    assert after["DomainValidationOptions"][0]["ValidationMethod"] == "DNS", (
         "the rejected UpdateCertificateOptions call must not have mutated the certificate"
     )
 

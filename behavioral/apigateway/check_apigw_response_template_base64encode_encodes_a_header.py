@@ -117,6 +117,13 @@ def run(ctx) -> None:
         lambda: ag.delete_stage(restApiId=api_id, stageName=stage)), "NotFoundException"))
     url = f"{ctx.api_url(api_id, stage)}/blob"
 
+    stored = ag.get_integration_response(
+        restApiId=api_id, resourceId=res_id, httpMethod="GET", statusCode="200")
+    assert stored.get("responseTemplates") == {"application/json": _RENDER}, (
+        f"GetIntegrationResponse must return the template as written, got "
+        f"{stored.get('responseTemplates')!r}"
+    )
+
     for n, blob in enumerate(_VALUES):
         rendered = _live(ctx, url, blob) if n == 0 else _get(ctx, url, blob)[1]
         want = base64.b64encode(blob.encode()).decode()

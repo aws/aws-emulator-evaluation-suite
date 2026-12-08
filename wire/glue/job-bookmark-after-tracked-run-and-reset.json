@@ -1,0 +1,844 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "glue-job-bookmark-after-tracked-run-and-reset",
+  "scenario": "job-bookmark-after-tracked-run-and-reset",
+  "task": "A bookmark-enabled Spark job the fixture owns runs once over its own CSV object; the job's bookmark then names that run and holds state under the script's transformation context; a reset naming a run the job never had is refused and leaves the bookmark unchanged; a reset of the whole job returns the cleared entry with its run and version advanced, and the next read shows the bookmark cleared.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "glue",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.glue"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-glue-jbk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "job_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-glue-jbkjob-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name_input",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-glue-jbkrole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_run_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "jr_",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.RoleName"
+      }
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "run_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.JobRunId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/scripts/read_orders.py",
+        "headers": {
+          "Content-Type": "text/x-python"
+        },
+        "body": "import sys\nfrom awsglue.context import GlueContext\nfrom awsglue.job import Job\nfrom awsglue.utils import getResolvedOptions\nfrom pyspark.context import SparkContext\n\nargs = getResolvedOptions(sys.argv, [\"JOB_NAME\", \"SOURCE_PATH\"])\nglue_context = GlueContext(SparkContext.getOrCreate())\njob = Job(glue_context)\njob.init(args[\"JOB_NAME\"], args)\norders = glue_context.create_dynamic_frame.from_options(\n    connection_type=\"s3\",\n    connection_options={\"paths\": [args[\"SOURCE_PATH\"]]},\n    format=\"csv\",\n    format_options={\"withHeader\": True},\n    transformation_ctx=\"orders_source\",\n)\nprint(\"rows read:\", orders.count())\njob.commit()\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "yJPW8w==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}/orders/part-1.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "order_id,amount\nA1,3\nA2,5\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "us88zA==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name_input}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"glue.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateRoleResponse": {
+            "CreateRoleResult": {
+              "Role": {
+                "AssumeRolePolicyDocument": "%7B%22Version%22%3A%20%222012-10-17%22%2C%20%22Statement%22%3A%20%5B%7B%22Effect%22%3A%20%22Allow%22%2C%20%22Principal%22%3A%20%7B%22Service%22%3A%20%22glue.amazonaws.com%22%7D%2C%20%22Action%22%3A%20%22sts%3AAssumeRole%22%7D%5D%7D",
+                "RoleId": "<shaped-not-asserted>",
+                "Path": "/",
+                "RoleName": "{{role_name_input}}",
+                "Arn": "arn:aws:iam::{{account}}:role/{{role_name_input}}",
+                "CreateDate": "<shaped-not-asserted>"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.RoleId",
+            "policy": "shape:regex:^AROA[A-Z0-9]{17}$"
+          },
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.CreateDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateRoleResponse.ResponseMetadata.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "read-own-bucket",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\"], \"Resource\": [\"arn:aws:s3:::{{bucket_name}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{bucket_name}}\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{job_name}}",
+          "Role": "{{role_arn}}",
+          "Command": {
+            "Name": "glueetl",
+            "ScriptLocation": "s3://{{bucket_name}}/scripts/read_orders.py",
+            "PythonVersion": "3"
+          },
+          "GlueVersion": "5.0",
+          "WorkerType": "G.1X",
+          "NumberOfWorkers": 2,
+          "Timeout": 15,
+          "MaxRetries": 0,
+          "ExecutionProperty": {
+            "MaxConcurrentRuns": 1
+          },
+          "DefaultArguments": {
+            "--job-bookmark-option": "job-bookmark-enable",
+            "--SOURCE_PATH": "s3://{{bucket_name}}/orders/",
+            "--TempDir": "s3://{{bucket_name}}/temp/"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "StartJobRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.StartJobRun",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobRunId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.JobRunId",
+            "policy": "shape:regex:^.{1,255}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 20,
+      "grade_body": true
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetJobRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetJobRun",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}",
+          "RunId": "{{run_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobRun": {
+            "AllocatedCapacity": 2,
+            "Attempt": 0,
+            "CompletedOn": "<shaped-not-asserted>",
+            "DPUSeconds": "<shaped-not-asserted>",
+            "ExecutionArguments": {
+              "--TempDir": "s3://{{bucket_name}}/temp/",
+              "--job-bookmark-option": "job-bookmark-enable",
+              "--SOURCE_PATH": "s3://{{bucket_name}}/orders/"
+            },
+            "ExecutionTime": "<shaped-not-asserted>",
+            "GlueVersion": "5.0",
+            "Id": "{{run_id}}",
+            "JobMode": "SCRIPT",
+            "JobName": "{{job_name}}",
+            "JobRunQueuingEnabled": false,
+            "JobRunState": "SUCCEEDED",
+            "LastModifiedOn": "<shaped-not-asserted>",
+            "LogGroupName": "/aws-glue/jobs",
+            "MaxCapacity": 2.0,
+            "NumberOfWorkers": 2,
+            "PredecessorRuns": [],
+            "StartedOn": "<shaped-not-asserted>",
+            "Timeout": 15,
+            "WorkerType": "G.1X"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.JobRun.CompletedOn",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.JobRun.DPUSeconds",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.JobRun.ExecutionTime",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.JobRun.LastModifiedOn",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.JobRun.StartedOn",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.JobRun.JobRunState",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "ERROR",
+          "TIMEOUT",
+          "STOPPED"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetJobBookmark",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetJobBookmark",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobBookmarkEntry": {
+            "Attempt": 0,
+            "JobBookmark": "<shaped-not-asserted>",
+            "JobName": "{{job_name}}",
+            "Run": 2,
+            "RunId": "{{run_id}}",
+            "Version": 2
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.JobBookmarkEntry.JobBookmark",
+            "policy": "shape:regex:^\\{\"orders_source\":\\{.+\\}\\}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "glue",
+      "operation": "ResetJobBookmark",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.ResetJobBookmark",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}",
+          "RunId": "{{missing_run_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "EntityNotFoundException",
+          "Message": "Continuation for job JobBookmark for accountId={{account}}, jobName={{job_name}}, runId={{missing_run_id}} does not exist. not found"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetJobBookmark",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetJobBookmark",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobBookmarkEntry": {
+            "Attempt": 0,
+            "JobBookmark": "<shaped-not-asserted>",
+            "JobName": "{{job_name}}",
+            "Run": 2,
+            "RunId": "{{run_id}}",
+            "Version": 2
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.JobBookmarkEntry.JobBookmark",
+            "policy": "shape:regex:^\\{\"orders_source\":\\{.+\\}\\}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "glue",
+      "operation": "ResetJobBookmark",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.ResetJobBookmark",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobBookmarkEntry": {
+            "Attempt": 0,
+            "JobBookmark": "",
+            "JobName": "{{job_name}}",
+            "Run": 3,
+            "Version": 3
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "glue",
+      "operation": "GetJobBookmark",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.GetJobBookmark",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "JobBookmarkEntry": {
+            "Attempt": 0,
+            "JobName": "{{job_name}}",
+            "Run": 3,
+            "Version": 3,
+            "JobBookmark": null,
+            "RunId": null
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.JobBookmarkEntry.JobBookmark",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.JobBookmarkEntry.RunId",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteJob",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "JobName": "{{job_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/scripts/read_orders.py",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}/orders/part-1.csv",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "read-own-bucket"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

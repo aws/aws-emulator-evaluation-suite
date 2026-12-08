@@ -1,0 +1,390 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-workgroup-creation-time-epoch-seconds",
+  "scenario": "workgroup-creation-time-epoch-seconds",
+  "task": "A workgroup whose query results go to its own bucket reports CreationTime as a non-negative epoch timestamp with at most three fractional digits, both in GetWorkGroup and in its ListWorkGroups summary found across every page; after a recursive delete the workgroup is no longer found.",
+  "metadata": {
+    "source": "aws",
+    "service": "athena",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.athena"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "results_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-ts-",
+      "suffix_length": 8
+    },
+    {
+      "name": "wg_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-wgts-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{results_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{results_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{results_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.CreateWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{wg_name}}",
+          "Description": "results written under its own bucket",
+          "Configuration": {
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{results_bucket}}/results/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "WorkGroup": {
+            "Configuration": {
+              "EnableMinimumEncryptionConfiguration": false,
+              "EnforceWorkGroupConfiguration": true,
+              "EngineVersion": {
+                "Category": "Presto",
+                "EffectiveEngineVersion": "Athena engine version 3",
+                "SelectedEngineVersion": "AUTO"
+              },
+              "PublishCloudWatchMetricsEnabled": false,
+              "QuerySchedulingType": "DEFAULT",
+              "RequesterPaysEnabled": false,
+              "ResultConfiguration": {
+                "OutputLocation": "s3://{{results_bucket}}/results/"
+              },
+              "SystemTableStatuses": [
+                {
+                  "Enabled": false,
+                  "TableName": "QUERY_EXECUTIONS"
+                }
+              ]
+            },
+            "CreationTime": "<shaped-not-asserted>",
+            "Description": "results written under its own bucket",
+            "Name": "{{wg_name}}",
+            "State": "ENABLED"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.WorkGroup.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListWorkGroups",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListWorkGroups",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "MaxResults": 50
+        }
+      },
+      "paginate": {
+        "input_token": "NextToken",
+        "output_token": "NextToken",
+        "items": "$.WorkGroups",
+        "max_pages": 20
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "WorkGroups": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "Description": "results written under its own bucket",
+              "EngineVersion": {
+                "Category": "Presto",
+                "EffectiveEngineVersion": "Athena engine version 3",
+                "SelectedEngineVersion": "AUTO"
+              },
+              "Name": "{{wg_name}}",
+              "State": "ENABLED",
+              "UpgradeAgentConfiguration": {
+                "Status": "OFF"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.WorkGroups",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.WorkGroups[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg_name}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "WorkGroup is not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg_name}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{results_bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

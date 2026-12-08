@@ -1,0 +1,362 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ebs-snapshot-start-time-epoch-seconds",
+  "scenario": "snapshot-start-time-epoch-seconds",
+  "task": "A 1 GiB snapshot opened through the EBS direct API reports its StartTime as an epoch timestamp carrying at most millisecond precision; the snapshot is sealed with zero changed blocks, read back, deleted, and then reads as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "ebs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.ebs"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "description",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ebs-starttime-",
+      "suffix_length": 8
+    },
+    {
+      "name": "snapshot_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.SnapshotId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "ebs",
+      "operation": "StartSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/snapshots",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "VolumeSize": 1,
+          "Description": "{{description}}",
+          "ClientToken": "{{$generated_uuid}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "{{description}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "BlockSize": 524288,
+          "Description": "{{description}}",
+          "KmsKeyArn": null,
+          "OwnerId": "{{account}}",
+          "ParentSnapshotId": null,
+          "SnapshotId": "<shaped-not-asserted>",
+          "SseType": null,
+          "StartTime": "<shaped-not-asserted>",
+          "Status": "pending",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "{{description}}"
+            }
+          ],
+          "VolumeSize": 1
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.SnapshotId",
+            "policy": "shape:regex:^snap-[0-9a-f]+$"
+          },
+          {
+            "path": "$.StartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "ebs",
+      "operation": "CompleteSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/snapshots/completion/{{snapshot_id}}",
+        "headers": {
+          "x-amz-ChangedBlocksCount": "0"
+        }
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "Status": "pending"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "ebs",
+      "operation": "ListSnapshotBlocks",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/snapshots/{{snapshot_id}}/blocks"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BlockSize": 524288,
+          "Blocks": [],
+          "ExpiryTime": "<shaped-not-asserted>",
+          "NextToken": null,
+          "VolumeSize": 1
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ExpiryTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DeleteSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSnapshot",
+          "Version": "2016-11-15",
+          "SnapshotId": "{{snapshot_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeleteSnapshotResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "return": "true"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DeleteSnapshotResponse.requestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "ebs",
+      "operation": "ListSnapshotBlocks",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/snapshots/{{snapshot_id}}/blocks"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "The snapshot '{{snapshot_id}}' does not exist.",
+          "Reason": "SNAPSHOT_NOT_FOUND"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "ebs",
+      "operation": "CompleteSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/snapshots/completion/{{snapshot_id}}",
+        "headers": {
+          "x-amz-ChangedBlocksCount": "0"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSnapshot",
+          "Version": "2016-11-15",
+          "SnapshotId": "{{snapshot_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    }
+  ]
+}

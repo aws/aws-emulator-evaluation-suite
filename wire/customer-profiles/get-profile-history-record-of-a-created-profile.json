@@ -1,0 +1,306 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-get-profile-history-record-of-a-created-profile",
+  "scenario": "get-profile-history-record-of-a-created-profile",
+  "task": "Creating a profile writes one CREATED history record; ListProfileHistoryRecords names it and GetProfileHistoryRecord returns it with the profile content as stored, while a record id the profile never had is not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cphist-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_record_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "f",
+      "suffix_length": 31
+    },
+    {
+      "name": "profile_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.ProfileId"
+      }
+    },
+    {
+      "name": "record_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.ProfileHistoryRecords[0].Id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 3,
+          "Tags": {
+            "sim2real": "get-profile-history-record"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/profiles",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "FirstName": "Jane",
+          "LastName": "Doe",
+          "Address": {
+            "City": "Tacoma",
+            "Country": "US"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "ListProfileHistoryRecords",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/profiles/history-records",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ProfileId": "{{profile_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "ProfileHistoryRecords": [
+            {
+              "ActionType": "CREATED",
+              "CreatedAt": "<shaped-not-asserted>",
+              "Id": "<shaped-not-asserted>",
+              "ObjectTypeName": "_profile",
+              "PerformedBy": "<shaped-not-asserted>",
+              "ProfileObjectUniqueKey": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ProfileHistoryRecords[0].PerformedBy",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::\\d{12}:.+$"
+          },
+          {
+            "path": "$.ProfileHistoryRecords[0].CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ProfileHistoryRecords[0].Id",
+            "policy": "shape:regex:^[a-f0-9]{32}$"
+          },
+          {
+            "path": "$.ProfileHistoryRecords[0].ProfileObjectUniqueKey",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ProfileHistoryRecords",
+        "until_count": 1,
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetProfileHistoryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/profiles/{{profile_id}}/history-records/{{record_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ActionType": "CREATED",
+          "Content": "{\"ProfileId\":\"{{profile_id}}\",\"FirstName\":\"Jane\",\"LastName\":\"Doe\",\"Address\":{\"City\":\"Tacoma\",\"Country\":\"US\"}}",
+          "CreatedAt": "<shaped-not-asserted>",
+          "Id": "{{record_id}}",
+          "ObjectTypeName": "_profile",
+          "PerformedBy": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.PerformedBy",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::\\d{12}:.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetProfileHistoryRecord",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/profiles/{{profile_id}}/history-records/{{missing_record_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "The profile history record not found for profileId: {{profile_id}} and profileHistoryRecordId: {{missing_record_id}}"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

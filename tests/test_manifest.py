@@ -1,8 +1,10 @@
 """``manifest.jsonl`` lists exactly the shipped behavioral and wire fidelity tests, one row each.
 
-A behavioral row (``kind: behavioral``, or no ``kind``) has exactly the keys check_id, key, path,
-service, operations, labels, and deployments; a wire row the keys kind, fixture_id, path, service,
-operations, and labels. Labels come only from the namespaces ``docs/TAXONOMY.md`` describes.
+Every row has an ``id``, unique across the manifest. A behavioral row (``kind: behavioral``, or no
+``kind``) has exactly the keys id, check_id, key, path, service, operations, labels, and
+deployments, its id being its check_id; a wire row the keys kind, id, fixture_id, path, service,
+operations, and labels, its id being its fixture_id. Labels come only from the namespaces
+``docs/TAXONOMY.md`` describes.
 """
 
 import json
@@ -12,12 +14,14 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-KEYS = frozenset({"check_id", "key", "path", "service", "operations", "labels", "deployments"})
-WIRE_KEYS = frozenset({"kind", "fixture_id", "path", "service", "operations", "labels"})
+KEYS = frozenset(
+    {"id", "check_id", "key", "path", "service", "operations", "labels", "deployments"}
+)
+WIRE_KEYS = frozenset({"kind", "id", "fixture_id", "path", "service", "operations", "labels"})
 MANIFEST = ROOT / "manifest.jsonl"
 LABELS = re.compile(
     r"plane:(control|data)|dp:(api|native|endpoint)"
-    r"|axis:(rejection|happy-path|negative-delivery)|timing:real-time"
+    r"|axis:(rejection|happy-path|negative-delivery|precedence)|timing:real-time"
 )
 OPERATION = re.compile(r"[a-z0-9][a-z0-9-]*:[A-Z][A-Za-z0-9]*")
 
@@ -44,6 +48,11 @@ def test_every_row_is_behavioral_or_wire():
     assert kinds <= {"behavioral", "wire"}, kinds
 
 
+def test_every_row_has_an_id_unique_across_the_manifest():
+    ids = [r["id"] for r in _all_rows()]
+    assert len(ids) == len(set(ids))
+
+
 def test_one_row_per_check_file(rows):
     on_disk = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("behavioral/*/check_*.py"))
     assert sorted(r["path"] for r in rows) == on_disk
@@ -58,6 +67,7 @@ def test_keys_are_unique_and_name_the_directory_and_check(rows):
         # The ID is stable: a test that was moved or renamed keeps the one it had.
         id_service, _, id_name = r["check_id"].partition(".")
         assert id_service and id_name, r["key"]
+        assert r["id"] == r["check_id"], r["key"]
     ids = [r["check_id"] for r in rows]
     assert len(ids) == len(set(ids))
 
@@ -133,6 +143,7 @@ def test_a_wire_row_names_its_directory_file_and_the_tests_own_id(wire_rows):
     assert len(ids) == len(set(ids))
     for r in wire_rows:
         assert r.keys() == WIRE_KEYS, (r["fixture_id"], sorted(r.keys() ^ WIRE_KEYS))
+        assert r["id"] == r["fixture_id"], r
         service = r["service"]
         assert r["path"].startswith(f"wire/{service}/") and r["path"].endswith(".json"), r
         assert json.loads((ROOT / r["path"]).read_text())["id"] == r["fixture_id"], r

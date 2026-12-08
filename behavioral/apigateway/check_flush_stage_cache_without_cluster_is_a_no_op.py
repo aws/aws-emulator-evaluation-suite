@@ -22,7 +22,7 @@ def run(ctx) -> None:
         name=ctx.unique_name("sim2real-nocache-"),
         endpointConfiguration={"types": ["REGIONAL"]},
     )["id"]
-    ctx.on_cleanup(lambda: apigw.delete_rest_api(restApiId=api_id))
+    ctx.on_cleanup(lambda: _drop_rest_api(apigw, api_id))
 
     root_id = apigw.get_resources(restApiId=api_id)["items"][0]["id"]
     apigw.put_method(restApiId=api_id, resourceId=root_id, httpMethod="GET", authorizationType="NONE")
@@ -52,8 +52,8 @@ def run(ctx) -> None:
         lambda: apigw.flush_stage_cache(restApiId=api_id, stageName=stage_name),
     )
     assert not isinstance(result, str), f"expected FlushStageCache to succeed as a no-op, got error {result!r}"
-    assert result["ResponseMetadata"]["HTTPStatusCode"] in (200, 202), (
-        f"expected a success status for a no-op flush, got HTTP {result['ResponseMetadata']['HTTPStatusCode']}"
+    assert result["ResponseMetadata"]["HTTPStatusCode"] == 202, (
+        f"expected 202 Accepted for a no-op flush, got HTTP {result['ResponseMetadata']['HTTPStatusCode']}"
     )
     payload_keys = [k for k in result if k != "ResponseMetadata"]
     assert payload_keys == [], f"expected an empty success payload, got keys {payload_keys}"
@@ -98,6 +98,18 @@ def _flush_with_retry(fn, *, max_attempts: int = 8, base_delay: float = 2.0):
                 time.sleep(base_delay * attempt)
                 continue
             return code
+
+
+def _drop_rest_api(client, api_id: str) -> None:
+    """DeleteRestApi, retried a bounded number of times while the per-account delete quota throttles."""
+    for attempt in range(8):
+        try:
+            client.delete_rest_api(restApiId=api_id)
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "TooManyRequestsException" or attempt == 7:
+                raise
+            time.sleep(min(20.0, 2.0 * (attempt + 1)))
 
 
 if __name__ == "__main__":

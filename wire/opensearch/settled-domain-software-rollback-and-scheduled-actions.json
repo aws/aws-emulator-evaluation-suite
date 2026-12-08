@@ -1,0 +1,346 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "opensearch-settled-domain-software-rollback-and-scheduled-actions",
+  "scenario": "settled-domain-software-rollback-and-scheduled-actions",
+  "task": "On a freshly created domain whose configuration change has completed, the scheduled-action list is present and empty, a service software rollback is answered with 200 and declined in its payload because no earlier software version exists, a software update with none available and a reschedule of an action that was never scheduled are refused, and the list stays empty afterwards.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "opensearch",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.opensearch"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-os-",
+      "suffix_length": 8
+    },
+    {
+      "name": "unscheduled_action_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-action-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "opensearch",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/domain",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DomainName": "{{domain_name}}",
+          "EngineVersion": "OpenSearch_2.19",
+          "ClusterConfig": {
+            "InstanceType": "t3.small.search",
+            "InstanceCount": 1,
+            "DedicatedMasterEnabled": false,
+            "ZoneAwarenessEnabled": false
+          },
+          "EBSOptions": {
+            "EBSEnabled": true,
+            "VolumeType": "gp3",
+            "VolumeSize": 10
+          },
+          "TagList": [
+            {
+              "Key": "sim2real",
+              "Value": "settled-domain-software-rollback"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "opensearch",
+      "operation": "DescribeDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DomainStatus.ChangeProgressDetails.ConfigChangeStatus",
+        "until": [
+          "Completed"
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "ListScheduledActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/scheduledActions"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "ScheduledActions": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "RollbackServiceSoftwareUpdate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/serviceSoftwareUpdate/rollback",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DomainName": "{{domain_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RollbackServiceSoftwareOptions": {
+            "CurrentVersion": "<shaped-not-asserted>",
+            "Description": "No previous software version available for rollback. Please contact AWS Support for assistance.",
+            "NewVersion": null,
+            "RollbackAvailable": false
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RollbackServiceSoftwareOptions.CurrentVersion",
+            "policy": "shape:regex:^OpenSearch_2_19_R[0-9]{8}(-P[0-9]+)?$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "StartServiceSoftwareUpdate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-01-01/opensearch/serviceSoftwareUpdate/start",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DomainName": "{{domain_name}}",
+          "ScheduleAt": "OFF_PEAK_WINDOW"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The domain is not available for update."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "UpdateScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/scheduledAction/update",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ActionID": "{{unscheduled_action_id}}",
+          "ActionType": "SERVICE_SOFTWARE_UPDATE",
+          "ScheduleAt": "OFF_PEAK_WINDOW"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "ReleaseVersion does not applies for this domain or release does not exist"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "opensearch",
+      "operation": "ListScheduledActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}/scheduledActions"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "ScheduledActions": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "opensearch",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2021-01-01/opensearch/domain/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -38,11 +38,11 @@ def _poll_http(url, want, method="GET", headers=None, body=None, timeout_s=120):
         try:
             status, _, resp_body = _http(method, url, body=body, headers=headers or {})
         except Exception:
-            time.sleep(3)
+            time.sleep(2)
             continue
         if status == want:
             return status, resp_body
-        time.sleep(3)
+        time.sleep(2)
     return status, resp_body
 
 
@@ -139,7 +139,7 @@ def _create_lambda(ctx, handler_code):
         except ClientError as e:
             if "cannot be assumed" in str(e) or "InvalidParameterValue" in str(e):
                 last_err = e
-                time.sleep(3)
+                time.sleep(2)
                 continue
             raise
     if arn is None:
@@ -263,7 +263,10 @@ def run(ctx) -> None:
     }
     # No OPTIONS route exists, so API Gateway answers the preflight itself.
     status, headers, body = _http("OPTIONS", url, headers=preflight)
-    assert status in (200, 204), f"expected 200/204 for a CORS preflight, got {status}: {body}"
+    assert (status, body) == (204, ""), (
+        f"expected 204 with an empty body for a CORS preflight, got {status}: {body!r} "
+        f"(headers={headers!r})"
+    )
     hdrs = _lower_headers(headers)
     assert hdrs.get("access-control-allow-origin") == _ALLOWED_ORIGIN, (
         f"preflight must echo the allowed origin, got "
@@ -297,7 +300,7 @@ def run(ctx) -> None:
         hdrs = _lower_headers(headers)
         if status == 200 and "access-control-allow-origin" not in hdrs:
             break
-        time.sleep(3)
+        time.sleep(2)
     assert status == 200, f"GET /cors must still serve after DeleteCorsConfiguration, got {status}"
     assert json.loads(body).get("marker") == _MARKER, f"backend body changed: {body}"
     assert "access-control-allow-origin" not in hdrs, (

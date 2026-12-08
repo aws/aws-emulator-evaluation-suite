@@ -1,7 +1,10 @@
 """model-schema-unicode-and-nested-json-round-trip."""
 from __future__ import annotations
 
+import time
 import json
+
+from botocore.exceptions import ClientError
 
 from behavioral_harness import tags
 
@@ -20,7 +23,7 @@ def run(ctx) -> None:
         tags={"sim2real": "model-schema-unicode-and-nested-json-round-trip"},
     )
     rest_api_id = api["id"]
-    ctx.on_cleanup(lambda: apigw.delete_rest_api(restApiId=rest_api_id))
+    ctx.on_cleanup(lambda: _drop_rest_api(apigw, rest_api_id))
 
     schema_obj = {
         "$schema": "http://json-schema.org/draft-04/schema#",
@@ -44,7 +47,7 @@ def run(ctx) -> None:
     }
     schema_json = json.dumps(schema_obj, ensure_ascii=False)
 
-    apigw.create_model(
+    created = apigw.create_model(
         restApiId=rest_api_id,
         name="CafeModel",
         contentType="application/json",
@@ -57,6 +60,25 @@ def run(ctx) -> None:
     assert returned_schema == schema_obj, (
         f"model schema changed on round-trip: {returned_schema!r} != {schema_obj!r}"
     )
+    assert (created.get("schema"), fetched.get("schema")) == (schema_json, schema_json), (
+        f"CreateModel and GetModel must return the schema text byte-for-byte, got "
+        f"{(created.get('schema'), fetched.get('schema'))!r}"
+    )
+    assert (fetched.get("name"), fetched.get("contentType")) == ("CafeModel", "application/json"), (
+        f"GetModel name/contentType {(fetched.get('name'), fetched.get('contentType'))!r}"
+    )
+
+
+def _drop_rest_api(client, api_id: str) -> None:
+    """DeleteRestApi, retried a bounded number of times while the per-account delete quota throttles."""
+    for attempt in range(8):
+        try:
+            client.delete_rest_api(restApiId=api_id)
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "TooManyRequestsException" or attempt == 7:
+                raise
+            time.sleep(min(20.0, 2.0 * (attempt + 1)))
 
 
 if __name__ == "__main__":

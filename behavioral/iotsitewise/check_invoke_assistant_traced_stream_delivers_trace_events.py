@@ -17,7 +17,8 @@ def _events(resp) -> list[tuple[str, dict]]:
     return seen
 
 
-@tags("axis:happy-path", "cap:c6", "concern:data-plane", "dp:api", "plane:data")
+# sweep:never — InvokeAssistant bills a paid IoT SiteWise Assistant fee in the account; record it only attended
+@tags("axis:happy-path", "cap:c6", "concern:data-plane", "dp:api", "plane:data", "sweep:never")
 def run(ctx) -> None:
     """With enableTrace the assistant stream carries trace events with text beside its output event;
     the same question untraced carries output and no trace event.

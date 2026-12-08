@@ -1,0 +1,678 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "mgn-import-file-enrichment-job",
+  "scenario": "import-file-enrichment-job",
+  "task": "An import file in the caller's own bucket is enriched twice, once per IP assignment strategy: each job is listed under its id with its terminal status, checksum and target location, the enriched file at the target key keeps each private IP under STATIC and resets it under DYNAMIC, adds a remark for an IP no subnet holds, and carries the checksum the job reported; a malformed job id filter is refused.",
+  "metadata": {
+    "service": "mgn",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.mgn",
+    "source": "aws"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "concern:representation",
+    "dp:api",
+    "plane:data",
+    "requires:mgn-initialized"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-mgn-enrich-",
+      "suffix_length": 8
+    },
+    {
+      "name": "static_job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.jobID"
+      }
+    },
+    {
+      "name": "dynamic_job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.jobID"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/network/servers.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "mgn:server:user-provided-id,mgn:launch:nic:0:private-ip:0\napp-01,192.0.2.30\napp-02,198.51.100.40\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "c/2qHw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "StartImportFileEnrichment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/StartImportFileEnrichment",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "clientToken": "{{$generated_uuid}}",
+          "ipAssignmentStrategy": "STATIC",
+          "s3BucketSource": {
+            "s3Bucket": "{{bucket}}",
+            "s3BucketOwner": "{{account}}",
+            "s3Key": "network/servers.csv"
+          },
+          "s3BucketTarget": {
+            "s3Bucket": "{{bucket}}",
+            "s3BucketOwner": "{{account}}",
+            "s3Key": "network/static.csv"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "jobID": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.jobID",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListImportFileEnrichments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListImportFileEnrichments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "jobIDs": [
+              "{{static_job_id}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "jobID": "{{static_job_id}}",
+              "createdAt": "<shaped-not-asserted>",
+              "endedAt": "<shaped-not-asserted>",
+              "status": "SUCCEEDED",
+              "statusDetails": "[]",
+              "checksum": {
+                "encryptionAlgorithm": "SHA256",
+                "hash": "sem60YqZuMeR5/CukDztFiv5n5/NDlKWNS9rCj7JawI="
+              },
+              "s3BucketTarget": {
+                "s3Bucket": "{{bucket}}",
+                "s3BucketOwner": "{{account}}",
+                "s3Key": "network/static.csv"
+              }
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.items[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.items[0].endedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.items[0].status",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "SUCCEEDED_WITH_WARNINGS"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/network/static.csv",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "\"mgn:server:user-provided-id\",\"mgn:launch:nic:0:private-ip:0\",\"launch:nic:0:remarks\",\"mgn:launch:nic:0:subnet-id\"\n\"app-01\",\"192.0.2.30\",\"Unable to find a subnet that matches the private IP 192.0.2.30.\nCheck your subnet CIDR reservations.\nFor more information, see https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html#subnet-sizing-ipv4.\n\",\"\"\n\"app-02\",\"198.51.100.40\",\"Unable to find a subnet that matches the private IP 198.51.100.40.\nCheck your subnet CIDR reservations.\nFor more information, see https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html#subnet-sizing-ipv4.\n\",\"\"\n",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-sha256": "sem60YqZuMeR5/CukDztFiv5n5/NDlKWNS9rCj7JawI=",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "binary/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "StartImportFileEnrichment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/StartImportFileEnrichment",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "clientToken": "{{$generated_uuid}}",
+          "ipAssignmentStrategy": "DYNAMIC",
+          "s3BucketSource": {
+            "s3Bucket": "{{bucket}}",
+            "s3BucketOwner": "{{account}}",
+            "s3Key": "network/servers.csv"
+          },
+          "s3BucketTarget": {
+            "s3Bucket": "{{bucket}}",
+            "s3BucketOwner": "{{account}}",
+            "s3Key": "network/dynamic.csv"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "body": {
+          "jobID": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.jobID",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListImportFileEnrichments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListImportFileEnrichments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "jobIDs": [
+              "{{dynamic_job_id}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "jobID": "{{dynamic_job_id}}",
+              "createdAt": "<shaped-not-asserted>",
+              "endedAt": "<shaped-not-asserted>",
+              "status": "SUCCEEDED",
+              "statusDetails": "[]",
+              "checksum": {
+                "encryptionAlgorithm": "SHA256",
+                "hash": "221wG3/9alNyy6qd/sB609g/6gzxaQc8ctdxlQgSKTE="
+              },
+              "s3BucketTarget": {
+                "s3Bucket": "{{bucket}}",
+                "s3BucketOwner": "{{account}}",
+                "s3Key": "network/dynamic.csv"
+              }
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.items[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.items[0].endedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.items[0].status",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "SUCCEEDED_WITH_WARNINGS"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/network/dynamic.csv",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": "\"mgn:server:user-provided-id\",\"mgn:launch:nic:0:private-ip:0\",\"launch:nic:0:remarks\",\"mgn:launch:nic:0:subnet-id\"\n\"app-01\",\"[RESET_VALUE]\",\"Unable to find a subnet that matches the private IP 192.0.2.30.\nCheck your subnet CIDR reservations.\nFor more information, see https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html#subnet-sizing-ipv4.\n\",\"\"\n\"app-02\",\"[RESET_VALUE]\",\"Unable to find a subnet that matches the private IP 198.51.100.40.\nCheck your subnet CIDR reservations.\nFor more information, see https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html#subnet-sizing-ipv4.\n\",\"\"\n",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-sha256": "221wG3/9alNyy6qd/sB609g/6gzxaQc8ctdxlQgSKTE=",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "binary/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "mgn",
+      "operation": "ListImportFileEnrichments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListImportFileEnrichments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "jobIDs": [
+              "not-a-job-id"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Invalid request body"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "phase": "teardown",
+      "service": "mgn",
+      "operation": "ListImportFileEnrichments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListImportFileEnrichments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "jobIDs": [
+              "{{static_job_id}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "poll": {
+        "path": "$.items[0].status",
+        "until": [
+          "SUCCEEDED",
+          "SUCCEEDED_WITH_WARNINGS",
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 10
+    },
+    {
+      "phase": "teardown",
+      "service": "mgn",
+      "operation": "ListImportFileEnrichments",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/network-migration/ListImportFileEnrichments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filters": {
+            "jobIDs": [
+              "{{dynamic_job_id}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "poll": {
+        "path": "$.items[0].status",
+        "until": [
+          "SUCCEEDED",
+          "SUCCEEDED_WITH_WARNINGS",
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 11
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/network/dynamic.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/network/static.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/network/servers.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

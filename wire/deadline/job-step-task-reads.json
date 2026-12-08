@@ -1,0 +1,946 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "deadline-job-step-task-reads",
+  "scenario": "job-step-task-reads",
+  "task": "A job whose single step declares an INT frame range of 3-4 expands into exactly two tasks; on a queue with no fleet those tasks settle NOT_COMPATIBLE, page through ListTasks one per page, read back through GetTask and BatchGetTask with their own frame parameter, and an unknown task reads as not found while a malformed task id is refused by validation.",
+  "metadata": {
+    "source": "aws",
+    "service": "deadline",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.deadline"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "farm_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-deadline-farm-",
+      "suffix_length": 10
+    },
+    {
+      "name": "queue_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-deadline-queue-",
+      "suffix_length": 10
+    },
+    {
+      "name": "job_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "job-",
+      "suffix_length": 32
+    },
+    {
+      "name": "archive_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "arc-",
+      "suffix_length": 32
+    },
+    {
+      "name": "missing_task",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "task-",
+      "suffix_length": 32
+    },
+    {
+      "name": "farm_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.farmId"
+      }
+    },
+    {
+      "name": "queue_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.queueId"
+      }
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.jobId"
+      }
+    },
+    {
+      "name": "step_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.steps[0].stepId"
+      }
+    },
+    {
+      "name": "task_first",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.tasks[0].taskId"
+      }
+    },
+    {
+      "name": "task_page_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.nextToken"
+      }
+    },
+    {
+      "name": "task_second",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.tasks[0].taskId"
+      }
+    },
+    {
+      "name": "frame_first",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.tasks[0].parameters.Frame.int"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "CreateFarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2023-10-12/farms",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "displayName": "{{farm_name}}",
+          "tags": {
+            "sim2real": "job-task-reads"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "displayName": "{{queue_name}}",
+          "jobRunAsUser": {
+            "runAs": "WORKER_AGENT_USER"
+          },
+          "tags": {
+            "sim2real": "job-task-reads"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "CreateJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Client-Token": "{{job_token}}"
+        },
+        "body": {
+          "template": "{\"specificationVersion\": \"jobtemplate-2023-09\", \"name\": \"FrameRange\", \"steps\": [{\"name\": \"RenderFrames\", \"parameterSpace\": {\"taskParameterDefinitions\": [{\"name\": \"Frame\", \"type\": \"INT\", \"range\": \"3-4\"}]}, \"script\": {\"actions\": {\"onRun\": {\"command\": \"/bin/echo\", \"args\": [\"frame\"]}}}}]}",
+          "templateType": "JSON",
+          "priority": 50
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "deadline",
+      "operation": "GetJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.taskRunStatus",
+        "until": [
+          "NOT_COMPATIBLE"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListSteps",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "steps": [
+            {
+              "stepId": "<shaped-not-asserted>",
+              "name": "RenderFrames",
+              "createdAt": "<shaped-not-asserted>",
+              "createdBy": "<shaped-not-asserted>",
+              "lifecycleStatus": "UPDATE_SUCCEEDED",
+              "taskRunStatus": "NOT_COMPATIBLE",
+              "taskRunStatusCounts": {
+                "PENDING": 0,
+                "READY": 0,
+                "RUNNING": 0,
+                "ASSIGNED": 0,
+                "STARTING": 0,
+                "SCHEDULED": 0,
+                "INTERRUPTING": 0,
+                "SUSPENDED": 0,
+                "CANCELED": 0,
+                "FAILED": 0,
+                "SUCCEEDED": 0,
+                "NOT_COMPATIBLE": 2
+              },
+              "updatedAt": "<shaped-not-asserted>",
+              "updatedBy": "deadline.amazonaws.com",
+              "lifecycleStatusMessage": "Tasks updated to NOT_COMPATIBLE: 2. Tasks failed to update: 0. Tasks skipped: 0.",
+              "taskFailureRetryCount": 0
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.steps[0].stepId",
+            "policy": "shape:regex:^step-[0-9a-f]{32}$"
+          },
+          {
+            "path": "$.steps[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.steps[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.steps[0].createdBy",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListTasks",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps/{{step_id}}/tasks?maxResults=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tasks": [
+            {
+              "taskId": "<shaped-not-asserted>",
+              "runStatus": "NOT_COMPATIBLE",
+              "failureRetryCount": 0,
+              "createdAt": "<shaped-not-asserted>",
+              "createdBy": "<shaped-not-asserted>",
+              "parameters": {
+                "Frame": {
+                  "int": "<shaped-not-asserted>"
+                }
+              },
+              "updatedAt": "<shaped-not-asserted>",
+              "updatedBy": "deadline.amazonaws.com"
+            }
+          ],
+          "nextToken": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.nextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.tasks[0].taskId",
+            "policy": "shape:regex:^task-[0-9a-f]{32}-(0|([1-9][0-9]{0,9}))$"
+          },
+          {
+            "path": "$.tasks[0].parameters.Frame.int",
+            "policy": "shape:regex:^(3|4)$"
+          },
+          {
+            "path": "$.tasks[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tasks[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tasks[0].createdBy",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "ListTasks",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps/{{step_id}}/tasks?maxResults=1&nextToken={{$urlencode:task_page_token}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tasks": [
+            {
+              "taskId": "{{task_first}}",
+              "runStatus": "NOT_COMPATIBLE",
+              "failureRetryCount": 0,
+              "parameters": {
+                "Frame": {
+                  "int": "{{frame_first}}"
+                }
+              },
+              "updatedBy": "deadline.amazonaws.com"
+            },
+            {
+              "taskId": "<shaped-not-asserted>",
+              "runStatus": "NOT_COMPATIBLE",
+              "failureRetryCount": 0,
+              "parameters": {
+                "Frame": {
+                  "int": "<shaped-not-asserted>"
+                }
+              },
+              "updatedBy": "deadline.amazonaws.com"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.tasks",
+            "policy": "shape:pages-exact:6"
+          },
+          {
+            "path": "$.nextToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.tasks[1].taskId",
+            "policy": "shape:regex:^(?!{{task_first}}$)task-[0-9a-f]{32}-(0|([1-9][0-9]{0,9}))$"
+          },
+          {
+            "path": "$.tasks[1].parameters.Frame.int",
+            "policy": "shape:regex:^(?!{{frame_first}}$)(3|4)$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.tasks[*].createdAt",
+          "$.tasks[*].createdBy",
+          "$.tasks[*].updatedAt"
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "GetTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps/{{step_id}}/tasks/{{task_first}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "taskId": "{{task_first}}",
+          "runStatus": "NOT_COMPATIBLE",
+          "failureRetryCount": 0,
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "<shaped-not-asserted>",
+          "parameters": {
+            "Frame": {
+              "int": "<shaped-not-asserted>"
+            }
+          },
+          "updatedAt": "<shaped-not-asserted>",
+          "updatedBy": "deadline.amazonaws.com"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.createdBy",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.parameters.Frame.int",
+            "policy": "shape:regex:^(3|4)$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "GetTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps/{{step_id}}/tasks/{{task_second}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "taskId": "{{task_second}}",
+          "runStatus": "NOT_COMPATIBLE",
+          "failureRetryCount": 0,
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "<shaped-not-asserted>",
+          "parameters": {
+            "Frame": {
+              "int": "<shaped-not-asserted>"
+            }
+          },
+          "updatedAt": "<shaped-not-asserted>",
+          "updatedBy": "deadline.amazonaws.com"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.createdBy",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.parameters.Frame.int",
+            "policy": "shape:regex:^(3|4)$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "BatchGetTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2023-10-12/batch-get-task",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "identifiers": [
+            {
+              "farmId": "{{farm_id}}",
+              "queueId": "{{queue_id}}",
+              "jobId": "{{job_id}}",
+              "stepId": "{{step_id}}",
+              "taskId": "{{task_first}}"
+            },
+            {
+              "farmId": "{{farm_id}}",
+              "queueId": "{{queue_id}}",
+              "jobId": "{{job_id}}",
+              "stepId": "{{step_id}}",
+              "taskId": "{{task_second}}"
+            },
+            {
+              "farmId": "{{farm_id}}",
+              "queueId": "{{queue_id}}",
+              "jobId": "{{job_id}}",
+              "stepId": "{{step_id}}",
+              "taskId": "{{missing_task}}-0"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tasks": [
+            {
+              "farmId": "{{farm_id}}",
+              "queueId": "{{queue_id}}",
+              "jobId": "{{job_id}}",
+              "stepId": "{{step_id}}",
+              "taskId": "{{task_first}}",
+              "createdAt": "<shaped-not-asserted>",
+              "createdBy": "<shaped-not-asserted>",
+              "runStatus": "NOT_COMPATIBLE",
+              "failureRetryCount": 0,
+              "updatedAt": "<shaped-not-asserted>",
+              "updatedBy": "deadline.amazonaws.com",
+              "parameters": {
+                "Frame": {
+                  "int": "<shaped-not-asserted>"
+                }
+              }
+            },
+            {
+              "farmId": "{{farm_id}}",
+              "queueId": "{{queue_id}}",
+              "jobId": "{{job_id}}",
+              "stepId": "{{step_id}}",
+              "taskId": "{{task_second}}",
+              "createdAt": "<shaped-not-asserted>",
+              "createdBy": "<shaped-not-asserted>",
+              "runStatus": "NOT_COMPATIBLE",
+              "failureRetryCount": 0,
+              "updatedAt": "<shaped-not-asserted>",
+              "updatedBy": "deadline.amazonaws.com",
+              "parameters": {
+                "Frame": {
+                  "int": "<shaped-not-asserted>"
+                }
+              }
+            }
+          ],
+          "errors": [
+            {
+              "farmId": "{{farm_id}}",
+              "queueId": "{{queue_id}}",
+              "jobId": "{{job_id}}",
+              "stepId": "{{step_id}}",
+              "taskId": "{{missing_task}}-0",
+              "code": "ResourceNotFoundException",
+              "message": "Resource of type task with id {{missing_task}}-0 does not exist."
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.tasks[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tasks[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tasks[0].createdBy",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.tasks[0].parameters.Frame.int",
+            "policy": "shape:regex:^(3|4)$"
+          },
+          {
+            "path": "$.tasks[0].taskId",
+            "policy": "shape:regex:^({{task_first}}|{{task_second}})$"
+          },
+          {
+            "path": "$.tasks[1].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tasks[1].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.tasks[1].createdBy",
+            "policy": "shape:arn"
+          },
+          {
+            "path": "$.tasks[1].parameters.Frame.int",
+            "policy": "shape:regex:^(3|4)$"
+          },
+          {
+            "path": "$.tasks[1].taskId",
+            "policy": "shape:regex:^({{task_first}}|{{task_second}})$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "GetTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps/{{step_id}}/tasks/{{missing_task}}-0",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Resource of type task with id {{missing_task}}-0 does not exist.",
+          "resourceType": "task",
+          "resourceId": "{{missing_task}}-0"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "deadline",
+      "operation": "GetTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}/steps/{{step_id}}/tasks/task-not-a-task-id",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Total 1 validation error found\n taskId\n string does not match regex \"^task-[0-9a-f]{32}-(0|([1-9][0-9]{0,9}))$\"",
+          "reason": "FIELD_VALIDATION_FAILED",
+          "fieldList": [
+            {
+              "name": "taskId",
+              "message": "string does not match regex \"^task-[0-9a-f]{32}-(0|([1-9][0-9]{0,9}))$\""
+            }
+          ]
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "deadline",
+      "operation": "UpdateJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}/jobs/{{job_id}}",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Client-Token": "{{archive_token}}"
+        },
+        "body": {
+          "lifecycleStatus": "ARCHIVED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "deadline",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2023-10-12/farms/{{farm_id}}/queues/{{queue_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "deadline",
+      "operation": "DeleteFarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2023-10-12/farms/{{farm_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/deadline/{{farm_id}}/{{queue_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    }
+  ]
+}

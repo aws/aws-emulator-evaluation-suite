@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -296,6 +297,18 @@ def _network_part(address: str, cidr: str):
     if len(octets) != 4:
         return ["unparseable", address]
     return octets[:keep]
+
+
+def _names_connectors(echoed, arns) -> bool:
+    """Whether `echoed` names exactly `arns`, each unversioned or pinned to a version `:<n>`."""
+    return (
+        isinstance(echoed, list)
+        and len(echoed) == len(arns)
+        and all(
+            isinstance(e, str) and re.fullmatch(re.escape(a) + r"(:[1-9][0-9]*)?", e) is not None
+            for e, a in zip(echoed, arns, strict=True)
+        )
+    )
 
 
 def _wait_until(probe, predicate, deadline_s, interval_s, what):
@@ -629,9 +642,10 @@ def _run_microvm(ctx, mvm, image_arn, ingress, egress):
     )
     microvm_id = started["microvmId"]
     ctx.on_cleanup(lambda: _terminate(mvm, microvm_id))
-    assert started.get("egressNetworkConnectors") == [egress], (
+    assert _names_connectors(started.get("egressNetworkConnectors"), [egress]), (
         f"RunMicrovm echoed egressNetworkConnectors "
-        f"{started.get('egressNetworkConnectors')!r}, expected exactly [{egress!r}]"
+        f"{started.get('egressNetworkConnectors')!r}, expected exactly [{egress!r}], optionally "
+        "with a ':<version>' suffix"
     )
     running = _wait_until(
         lambda: mvm.get_microvm(microvmIdentifier=microvm_id),

@@ -62,7 +62,8 @@ def _resend_until_dispatched(acm, arn, domain, attempts=15, delay=6.0):
             time.sleep(delay)
     raise last
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control")
+# sweep:never — it sends validation mail to third-party domain contacts; record it only attended
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """ResendValidationEmail with a ValidationDomain that is not a superdomain of the certificate's
     domain is refused with InvalidDomainValidationOptionsException and the exact message, while

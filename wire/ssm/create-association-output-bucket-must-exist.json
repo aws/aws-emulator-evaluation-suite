@@ -1,0 +1,550 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ssm-create-association-output-bucket-must-exist",
+  "scenario": "create-association-output-bucket-must-exist",
+  "task": "An association's S3 output location must name a bucket that exists: a bucket name no one created is refused as InvalidOutputLocation, while the same request naming the fixture's own bucket is accepted and the stored association reports that location.",
+  "metadata": {
+    "source": "aws",
+    "service": "ssm",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.ssm"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "doc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ssm-out-",
+      "suffix_length": 10
+    },
+    {
+      "name": "tag_value",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "web-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ssm-out-",
+      "suffix_length": 10
+    },
+    {
+      "name": "missing_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ssm-absent-",
+      "suffix_length": 12
+    },
+    {
+      "name": "association_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.AssociationDescription.AssociationId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ssm",
+      "operation": "CreateDocument",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.CreateDocument",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{doc_name}}",
+          "Content": "{\"schemaVersion\": \"2.2\", \"description\": \"Writes one line of text to standard output.\", \"parameters\": {\"line\": {\"type\": \"String\", \"description\": \"The text written.\"}}, \"mainSteps\": [{\"action\": \"aws:runShellScript\", \"name\": \"writeLine\", \"inputs\": {\"runCommand\": [\"printf '%s\\\\n' '{{ line }}'\"]}}]}",
+          "DocumentType": "Command",
+          "DocumentFormat": "JSON"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "CreateAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.CreateAssociation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{doc_name}}",
+          "Targets": [
+            {
+              "Key": "tag:sim2real-role",
+              "Values": [
+                "{{tag_value}}"
+              ]
+            }
+          ],
+          "Parameters": {
+            "line": [
+              "ready"
+            ]
+          },
+          "OutputLocation": {
+            "S3Location": {
+              "OutputS3BucketName": "{{missing_bucket}}",
+              "OutputS3KeyPrefix": "runs/",
+              "OutputS3Region": "{{region}}"
+            }
+          },
+          "ScheduleExpression": "cron(0 4 ? * SAT *)",
+          "ApplyOnlyAtCronInterval": true
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidOutputLocation",
+          "Message": null,
+          "message": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Message",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.message",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "CreateAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.CreateAssociation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{doc_name}}",
+          "Targets": [
+            {
+              "Key": "tag:sim2real-role",
+              "Values": [
+                "{{tag_value}}"
+              ]
+            }
+          ],
+          "Parameters": {
+            "line": [
+              "ready"
+            ]
+          },
+          "OutputLocation": {
+            "S3Location": {
+              "OutputS3BucketName": "{{bucket_name}}",
+              "OutputS3KeyPrefix": "runs/",
+              "OutputS3Region": "{{region}}"
+            }
+          },
+          "ScheduleExpression": "cron(0 4 ? * SAT *)",
+          "ApplyOnlyAtCronInterval": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AssociationDescription": {
+            "ApplyOnlyAtCronInterval": true,
+            "AssociationId": "<shaped-not-asserted>",
+            "AssociationVersion": "1",
+            "Date": "<shaped-not-asserted>",
+            "DocumentVersion": "$DEFAULT",
+            "LastUpdateAssociationDate": "<shaped-not-asserted>",
+            "Name": "{{doc_name}}",
+            "OutputLocation": {
+              "S3Location": {
+                "OutputS3BucketName": "{{bucket_name}}",
+                "OutputS3KeyPrefix": "runs/",
+                "OutputS3Region": "{{region}}"
+              }
+            },
+            "Overview": {
+              "DetailedStatus": "Creating",
+              "Status": "Pending"
+            },
+            "Parameters": {
+              "line": [
+                "ready"
+              ]
+            },
+            "ScheduleExpression": "cron(0 4 ? * SAT *)",
+            "Targets": [
+              {
+                "Key": "tag:sim2real-role",
+                "Values": [
+                  "{{tag_value}}"
+                ]
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AssociationDescription.AssociationId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.AssociationDescription.Date",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.AssociationDescription.LastUpdateAssociationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "DescribeAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DescribeAssociation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AssociationId": "{{association_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AssociationDescription": {
+            "ApplyOnlyAtCronInterval": true,
+            "AssociationId": "{{association_id}}",
+            "AssociationVersion": "1",
+            "Date": "<shaped-not-asserted>",
+            "DocumentVersion": "$DEFAULT",
+            "LastUpdateAssociationDate": "<shaped-not-asserted>",
+            "Name": "{{doc_name}}",
+            "OutputLocation": {
+              "S3Location": {
+                "OutputS3BucketName": "{{bucket_name}}",
+                "OutputS3KeyPrefix": "runs/",
+                "OutputS3Region": "{{region}}"
+              }
+            },
+            "Overview": {
+              "DetailedStatus": "Creating",
+              "Status": "Pending"
+            },
+            "Parameters": {
+              "line": [
+                "ready"
+              ]
+            },
+            "ScheduleExpression": "cron(0 4 ? * SAT *)",
+            "Targets": [
+              {
+                "Key": "tag:sim2real-role",
+                "Values": [
+                  "{{tag_value}}"
+                ]
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AssociationDescription.Date",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.AssociationDescription.LastUpdateAssociationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "DeleteAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DeleteAssociation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AssociationId": "{{association_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "ssm",
+      "operation": "ListAssociations",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.ListAssociations",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AssociationFilterList": [
+            {
+              "key": "AssociationId",
+              "value": "{{association_id}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Associations": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_count": 0,
+        "path": "$.Associations",
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "ssm",
+      "operation": "DeleteAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DeleteAssociation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AssociationId": "{{association_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "ssm",
+      "operation": "DeleteDocument",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSSM.DeleteDocument",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{doc_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

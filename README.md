@@ -114,12 +114,13 @@ docs/TAXONOMY.md                       what each label means
 src/, tests/                           the runner (`fidelity_tests_runner`) and its offline tests
 ```
 
-Each row of `manifest.jsonl` has a `kind`:
+Each row of `manifest.jsonl` has a `kind` and an `id`, the fidelity test's ID in reports and
+published scores, unique across the manifest; the other fields depend on the `kind`:
 
 | `kind` | Fields |
 |---|---|
-| `behavioral` | `check_id` (`<service>.<name>`, the ID in reports and published scores), `key` (`<service>/<name>`), `path`, `service`, `operations` (the AWS operations it calls), `labels`, `deployments` (the files it deploys) |
-| `wire` | `fixture_id` (the ID in reports and published scores), `path`, `service`, `operations`, `labels` |
+| `behavioral` | `check_id` (`<service>.<name>`, equal to `id`), `key` (`<service>/<name>`), `path`, `service`, `operations` (the AWS operations it calls), `labels`, `deployments` (the files it deploys) |
+| `wire` | `fixture_id` (equal to `id`), `path`, `service`, `operations`, `labels` |
 
 ## Isolation
 

@@ -1,0 +1,888 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "rds-postgres-instance-import-role-add-remove",
+  "scenario": "postgres-instance-import-role-add-remove",
+  "task": "An RDS for PostgreSQL DB instance accepts an IAM role for the s3Import feature: the association reaches ACTIVE in the instance description, adding the same role again for feature s3Import is refused with InvalidParameterValue, removing the role empties the instance's associated roles, and removing it a second time is refused as not found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "rds",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.rds"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "instance_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rds-irole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rds-irole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rds-irole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db_user",
+      "kind": "input",
+      "pinned": "dbowner"
+    },
+    {
+      "name": "db_password",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "placeholder-pw-",
+      "suffix_length": 16
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"rds.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real-probe role for an RDS import feature"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "bucket-read",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{bucket}}\", \"arn:aws:s3:::{{bucket}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "rds",
+      "operation": "CreateDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}",
+          "DBInstanceClass": "db.t4g.micro",
+          "Engine": "postgres",
+          "EngineVersion": "16.13",
+          "AllocatedStorage": "20",
+          "StorageType": "gp3",
+          "MultiAZ": "false",
+          "PubliclyAccessible": "false",
+          "DeletionProtection": "false",
+          "BackupRetentionPeriod": "0",
+          "MasterUsername": "{{db_user}}",
+          "MasterUserPassword": "{{db_password}}",
+          "Tags.Tag.1.Key": "sim2real",
+          "Tags.Tag.1.Value": "rds-instance-role"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "rds",
+      "operation": "DescribeDBInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBInstances",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "poll": {
+        "path": "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DBInstanceStatus",
+        "until": [
+          "available"
+        ],
+        "fail_on": [
+          "failed",
+          "incompatible-parameters",
+          "incompatible-network",
+          "inaccessible-encryption-credentials"
+        ],
+        "max_attempts": 120,
+        "delay": 10
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "rds",
+      "operation": "AddRoleToDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AddRoleToDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}",
+          "RoleArn": "{{role_arn}}",
+          "FeatureName": "s3Import"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AddRoleToDBInstanceResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AddRoleToDBInstanceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "rds",
+      "operation": "DescribeDBInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBInstances",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDBInstancesResponse": {
+            "DescribeDBInstancesResult": {
+              "DBInstances": {
+                "DBInstance": {
+                  "AllocatedStorage": "20",
+                  "VPCNetworkingEnabled": "true",
+                  "AssociatedRoles": {
+                    "DBInstanceRole": {
+                      "FeatureName": "s3Import",
+                      "RoleArn": "{{role_arn}}",
+                      "Status": "ACTIVE"
+                    }
+                  },
+                  "DBParameterGroups": {
+                    "DBParameterGroup": {
+                      "DBParameterGroupName": "default.postgres16",
+                      "ParameterApplyStatus": "in-sync"
+                    }
+                  },
+                  "DatabaseInsightsMode": "standard",
+                  "StorageThroughput": "125",
+                  "HttpEndpointEnabled": "false",
+                  "CustomerOwnedIpEnabled": "false",
+                  "DBInstanceStatus": "available",
+                  "DedicatedLogVolume": "false",
+                  "CACertificateIdentifier": "rds-ca-rsa2048-g1",
+                  "DeletionProtection": "false",
+                  "DBInstanceIdentifier": "{{instance_id}}",
+                  "DBInstanceArn": "arn:aws:rds:{{region}}:{{account}}:db:{{instance_id}}",
+                  "PubliclyAccessible": "false",
+                  "ActivityStreamStatus": "stopped",
+                  "PerformanceInsightsEnabled": "false",
+                  "DBSubnetGroup": {
+                    "SubnetGroupStatus": "Complete",
+                    "DBSubnetGroupDescription": "default",
+                    "DBSubnetGroupName": "default"
+                  },
+                  "LicenseModel": "postgresql-license",
+                  "PendingModifiedValues": "",
+                  "EngineLifecycleSupport": "open-source-rds-extended-support",
+                  "AutoMinorVersionUpgrade": "true",
+                  "DBSecurityGroups": "",
+                  "IsStorageConfigUpgradeAvailable": "false",
+                  "Iops": "3000",
+                  "EngineVersion": "16.13",
+                  "MasterUsername": "{{db_user}}",
+                  "CertificateDetails": {
+                    "CAIdentifier": "rds-ca-rsa2048-g1"
+                  },
+                  "DBInstanceClass": "db.t4g.micro",
+                  "ReadReplicaDBInstanceIdentifiers": "",
+                  "MonitoringInterval": "0",
+                  "BackupRetentionPeriod": "0",
+                  "OptionGroupMemberships": {
+                    "OptionGroupMembership": {
+                      "OptionGroupName": "default:postgres-16",
+                      "Status": "in-sync"
+                    }
+                  },
+                  "BackupTarget": "region",
+                  "DbInstancePort": "0",
+                  "Engine": "postgres",
+                  "IAMDatabaseAuthenticationEnabled": "false",
+                  "NetworkType": "IPV4",
+                  "MultiAZ": "false",
+                  "UpgradeRolloutOrder": "second",
+                  "DomainMemberships": "",
+                  "StorageEncrypted": "false",
+                  "TagList": {
+                    "Tag": {
+                      "Value": "rds-instance-role",
+                      "Key": "sim2real"
+                    }
+                  },
+                  "StorageType": "gp3",
+                  "CopyTagsToSnapshot": "false"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeDBInstancesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.AvailabilityZone",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.CertificateDetails.ValidTill",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DBSubnetGroup.Subnets",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DBSubnetGroup.VpcId",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DbiResourceId",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.Endpoint",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.InstanceCreateTime",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.PreferredBackupWindow",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.PreferredMaintenanceWindow",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.VpcSecurityGroups"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.AssociatedRoles.DBInstanceRole.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "rds",
+      "operation": "AddRoleToDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AddRoleToDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}",
+          "RoleArn": "{{role_arn}}",
+          "FeatureName": "s3Import"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "InvalidParameterValue",
+              "Message": "The engine PostgreSQL supports only one ARN associated with feature name s3Import."
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "rds",
+      "operation": "RemoveRoleFromDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "RemoveRoleFromDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}",
+          "RoleArn": "{{role_arn}}",
+          "FeatureName": "s3Import"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RemoveRoleFromDBInstanceResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.RemoveRoleFromDBInstanceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "rds",
+      "operation": "DescribeDBInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBInstances",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDBInstancesResponse": {
+            "DescribeDBInstancesResult": {
+              "DBInstances": {
+                "DBInstance": {
+                  "AllocatedStorage": "20",
+                  "VPCNetworkingEnabled": "true",
+                  "AssociatedRoles": "",
+                  "DBParameterGroups": {
+                    "DBParameterGroup": {
+                      "DBParameterGroupName": "default.postgres16",
+                      "ParameterApplyStatus": "in-sync"
+                    }
+                  },
+                  "DatabaseInsightsMode": "standard",
+                  "StorageThroughput": "125",
+                  "HttpEndpointEnabled": "false",
+                  "CustomerOwnedIpEnabled": "false",
+                  "DBInstanceStatus": "available",
+                  "DedicatedLogVolume": "false",
+                  "CACertificateIdentifier": "rds-ca-rsa2048-g1",
+                  "DeletionProtection": "false",
+                  "DBInstanceIdentifier": "{{instance_id}}",
+                  "DBInstanceArn": "arn:aws:rds:{{region}}:{{account}}:db:{{instance_id}}",
+                  "PubliclyAccessible": "false",
+                  "ActivityStreamStatus": "stopped",
+                  "PerformanceInsightsEnabled": "false",
+                  "DBSubnetGroup": {
+                    "SubnetGroupStatus": "Complete",
+                    "DBSubnetGroupDescription": "default",
+                    "DBSubnetGroupName": "default"
+                  },
+                  "LicenseModel": "postgresql-license",
+                  "PendingModifiedValues": "",
+                  "EngineLifecycleSupport": "open-source-rds-extended-support",
+                  "AutoMinorVersionUpgrade": "true",
+                  "DBSecurityGroups": "",
+                  "IsStorageConfigUpgradeAvailable": "false",
+                  "Iops": "3000",
+                  "EngineVersion": "16.13",
+                  "MasterUsername": "{{db_user}}",
+                  "CertificateDetails": {
+                    "CAIdentifier": "rds-ca-rsa2048-g1"
+                  },
+                  "DBInstanceClass": "db.t4g.micro",
+                  "ReadReplicaDBInstanceIdentifiers": "",
+                  "MonitoringInterval": "0",
+                  "BackupRetentionPeriod": "0",
+                  "OptionGroupMemberships": {
+                    "OptionGroupMembership": {
+                      "OptionGroupName": "default:postgres-16",
+                      "Status": "in-sync"
+                    }
+                  },
+                  "BackupTarget": "region",
+                  "DbInstancePort": "0",
+                  "Engine": "postgres",
+                  "IAMDatabaseAuthenticationEnabled": "false",
+                  "NetworkType": "IPV4",
+                  "MultiAZ": "false",
+                  "UpgradeRolloutOrder": "second",
+                  "DomainMemberships": "",
+                  "StorageEncrypted": "false",
+                  "TagList": {
+                    "Tag": {
+                      "Value": "rds-instance-role",
+                      "Key": "sim2real"
+                    }
+                  },
+                  "StorageType": "gp3",
+                  "CopyTagsToSnapshot": "false"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeDBInstancesResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.AvailabilityZone",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.CertificateDetails.ValidTill",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DBSubnetGroup.Subnets",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DBSubnetGroup.VpcId",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.DbiResourceId",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.Endpoint",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.InstanceCreateTime",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.PreferredBackupWindow",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.PreferredMaintenanceWindow",
+          "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.VpcSecurityGroups"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDBInstancesResponse.DescribeDBInstancesResult.DBInstances.DBInstance.AssociatedRoles.DBInstanceRole",
+        "until_absent": true,
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "rds",
+      "operation": "RemoveRoleFromDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "RemoveRoleFromDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}",
+          "RoleArn": "{{role_arn}}",
+          "FeatureName": "s3Import"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "DBInstanceRoleNotFound",
+              "Message": "The {{role_arn}} IAM role doesn't match with the s3Import feature for the {{instance_id}} DB instance. Check and try again."
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "rds",
+      "operation": "DeleteDBInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteDBInstance",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}",
+          "SkipFinalSnapshot": "true",
+          "DeleteAutomatedBackups": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "rds",
+      "operation": "DescribeDBInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDBInstances",
+          "Version": "2014-10-31",
+          "DBInstanceIdentifier": "{{instance_id}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "poll": {
+        "until_error": [
+          "DBInstanceNotFound"
+        ],
+        "max_attempts": 120,
+        "delay": 10
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "bucket-read"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    }
+  ]
+}

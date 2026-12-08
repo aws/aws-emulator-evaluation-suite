@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any
 
+import requests
+
 from behavioral_harness import tags
 
 CHECK = "apigw-dynamodb-wrong-table-arn-in-integration-negative"
@@ -20,7 +22,7 @@ _REQUEST_TEMPLATE_PUT = """{
 }"""
 
 
-@tags("axis:rejection", "cap:c2", "cap:c3", "concern:data-plane", "concern:e2e", "concern:negative-classes", "dp:api", "plane:data")
+@tags("axis:rejection", "cap:c2", "cap:c3", "concern:data-plane", "concern:e2e", "concern:negative-classes", "dp:api", "dp:endpoint", "plane:data")
 def run(ctx) -> None:
     """A request template that names a nonexistent DynamoDB table surfaces
     ResourceNotFoundException through the API and writes nothing; the same
@@ -62,13 +64,17 @@ def run(ctx) -> None:
     # creation; the terminal condition under test is the mapped 4xx status.
     neg_result = _poll_until(
         lambda: _invoke(ctx, api_id, resource_bad, "POST", neg_body),
-        lambda r: r["status"] == 400,
-        timeout_s=60.0,
+        # A just-created role first reads as an invalid security token, then as the refusal itself.
+        lambda r: r["status"] == 400 and _error_type(r["body"]) != "com.amazon.coral.service#UnrecognizedClientException",
+        timeout_s=120.0,
         interval_s=3.0,
     )
     assert neg_result["status"] == 400, neg_result["body"]
-    combined = (neg_result["body"] or "") + (neg_result.get("log") or "")
-    assert "ResourceNotFoundException" in combined, combined
+    refusal = {"__type": "com.amazonaws.dynamodb.v20120810#ResourceNotFoundException",
+               "message": "Requested resource not found"}
+    assert json.loads(neg_result["body"]) == refusal, (
+        f"TestInvokeMethod must pass DynamoDB's refusal {refusal!r} through, got {neg_result['body']!r}"
+    )
 
 
     scan_after_negative = ddb_scan_count(ctx, table["name"])
@@ -84,9 +90,23 @@ def run(ctx) -> None:
     )
     assert pos_result["status"] == 200, pos_result["body"]
     ddb = ctx.client("dynamodb")
-    got = ddb.get_item(TableName=table["name"], Key={"id": {"S": pos_id}})
+    got = ddb.get_item(TableName=table["name"], Key={"id": {"S": pos_id}}, ConsistentRead=True)
     got_value = got.get("Item", {}).get("value", {}).get("S")
     assert got_value == "y", f"expected the positive-control write to persist value 'y', got {got_value!r}"
+
+    stage_url = _deploy_stage(ctx, api_id)
+    status, text = _stage_post(ctx, f"{stage_url}/badtable",
+                               json.dumps({"id": ctx.unique_name("sim2real-stage-neg-item-"), "value": "z"}),
+                               want=400)
+    want_body = {"__type": "com.amazonaws.dynamodb.v20120810#ResourceNotFoundException",
+                 "message": "Requested resource not found"}
+    assert json.loads(text) == want_body, (
+        f"the deployed stage must pass ResourceNotFoundException through as 400 {want_body!r}, "
+        f"got {status} {text!r}"
+    )
+    assert ddb_scan_count(ctx, table["name"]) == 1, (
+        "the real table must hold only the positive control's item after the stage's refused call"
+    )
 
 
 def _uname(ctx: Any, kind: str) -> str:
@@ -111,7 +131,7 @@ def _create_table(ctx, key_schema, attr_defs) -> dict[str, str]:
 
 def ddb_scan_count(ctx, table_name: str) -> int:
     ddb = ctx.client("dynamodb")
-    return ddb.scan(TableName=table_name)["Count"]
+    return ddb.scan(TableName=table_name, ConsistentRead=True)["Count"]
 
 
 def _create_apigw_role(ctx, resource_arn: str, actions: list[str]) -> str:
@@ -214,6 +234,40 @@ def _poll_until(probe, predicate, timeout_s: float = 60.0, interval_s: float = 3
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s; last={last!r}")
+
+
+def _error_type(body: str) -> str | None:
+    """The ``__type`` of a DynamoDB error body, or None for a body that is not one."""
+    try:
+        return json.loads(body).get("__type")
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _deploy_stage(ctx, api_id: str) -> str:
+    """Deploy the API to a stage and return its invoke URL."""
+    apigw = ctx.client("apigateway")
+    apigw.create_deployment(restApiId=api_id, stageName="live")
+    ctx.on_cleanup(lambda: apigw.delete_stage(restApiId=api_id, stageName="live"))
+    return ctx.api_url(api_id, "live")
+
+
+def _stage_post(ctx, url: str, body: str, want: int, timeout_s: float = 120.0) -> tuple[int, str]:
+    """POST body to the deployed stage until it answers ``want``; a new stage answers 403 or 404 first."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while True:
+        try:
+            resp = requests.post(url, data=body, headers={"Content-Type": "application/json"},
+                                 timeout=20, verify=ctx.http_verify)
+            last = (resp.status_code, resp.text)
+        except requests.ConnectionError as exc:
+            last = (None, repr(exc))
+        if last[0] == want:
+            return last
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"POST {url} never answered {want} within {timeout_s}s; last={last!r}")
+        time.sleep(2.0)
 
 
 if __name__ == "__main__":

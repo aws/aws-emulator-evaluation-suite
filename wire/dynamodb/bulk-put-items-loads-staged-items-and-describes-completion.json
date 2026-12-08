@@ -1,0 +1,724 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-bulk-put-items-loads-staged-items-and-describes-completion",
+  "scenario": "bulk-put-items-loads-staged-items-and-describes-completion",
+  "task": "A bulk put items operation started on an empty on-demand table reads two DynamoDB JSON records staged under an S3 prefix, reports its handle, settings and target table at once, runs to COMPLETED with both records processed and none failed, leaves both items readable by key, and writes its completion report under the output prefix; describing a well-formed bulk operation handle that was never started is refused as not found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.dynamodb"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddb-bulkload-",
+      "suffix_length": 10
+    },
+    {
+      "name": "table",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddb-bulkload-",
+      "suffix_length": 10
+    },
+    {
+      "name": "start_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "load-",
+      "suffix_length": 32
+    },
+    {
+      "name": "operation_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.BulkOperationDescription.BulkOperationArn"
+      }
+    },
+    {
+      "name": "operation_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.BulkOperationDescription.BulkOperationArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    },
+    {
+      "name": "report_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 9,
+        "path": "$.ListBucketResult.Contents.Key"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/incoming/records.json",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"Item\":{\"sku\":{\"S\":\"alpha\"},\"qty\":{\"N\":\"3\"},\"label\":{\"S\":\"first record\"}}}\n{\"Item\":{\"sku\":{\"S\":\"beta\"},\"qty\":{\"N\":\"11\"},\"tags\":{\"SS\":[\"blue\",\"red\"]}}}\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "OhpCYQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}",
+          "KeySchema": [
+            {
+              "AttributeName": "sku",
+              "KeyType": "HASH"
+            }
+          ],
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "sku",
+              "AttributeType": "S"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "bulk-put-items-load"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "StartBulkPutItems",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.StartBulkPutItems",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "ClientToken": "{{start_token}}",
+          "TableName": "{{table}}",
+          "InputS3Configuration": {
+            "S3Bucket": "{{bucket}}",
+            "S3KeyPrefix": "incoming/",
+            "InputFormat": "DYNAMODB_JSON",
+            "InputCompressionType": "NONE"
+          },
+          "OutputS3Configuration": {
+            "S3Bucket": "{{bucket}}",
+            "S3KeyPrefix": "outcome/",
+            "OutputType": [
+              "ERROR"
+            ]
+          },
+          "PerformanceTier": "STANDARD"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BulkOperationDescription": {
+            "BulkOperationArn": "<shaped-not-asserted>",
+            "BulkOperationStatus": "IN_PROGRESS",
+            "ClientToken": "{{start_token}}",
+            "FailedItemCount": 0,
+            "InputS3Configuration": {
+              "InputCompressionType": "NONE",
+              "InputFormat": "DYNAMODB_JSON",
+              "S3Bucket": "{{bucket}}",
+              "S3BucketOwner": "{{account}}",
+              "S3KeyPrefix": "incoming/"
+            },
+            "OutputS3Configuration": {
+              "OutputType": [
+                "ERROR"
+              ],
+              "S3Bucket": "{{bucket}}",
+              "S3BucketOwner": "{{account}}",
+              "S3KeyPrefix": "outcome/"
+            },
+            "PerformanceTier": "STANDARD",
+            "ProcessedItemCount": "<shaped-not-asserted>",
+            "StartTime": "<shaped-not-asserted>",
+            "TableDetails": [
+              {
+                "TableId": "<shaped-not-asserted>",
+                "TableName": "{{table}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.BulkOperationDescription.BulkOperationArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:dynamodb:{{region}}:{{account}}:bulk-operation/.+$"
+          },
+          {
+            "path": "$.BulkOperationDescription.ProcessedItemCount",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.BulkOperationDescription.StartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.BulkOperationDescription.TableDetails[0].TableId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "DescribeBulkOperation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeBulkOperation",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "BulkOperationArn": "{{operation_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BulkOperationDescription": {
+            "BulkOperationArn": "{{operation_arn}}",
+            "BulkOperationStatus": "COMPLETED",
+            "BulkOperationUsage": [
+              {
+                "BulkPutBytes": 2048,
+                "Table": {
+                  "BulkPutBytes": 2048
+                },
+                "TableName": "{{table}}"
+              }
+            ],
+            "ClientToken": "{{start_token}}",
+            "EndTime": "<shaped-not-asserted>",
+            "FailedItemCount": 0,
+            "InputS3Configuration": {
+              "InputCompressionType": "NONE",
+              "InputFormat": "DYNAMODB_JSON",
+              "S3Bucket": "{{bucket}}",
+              "S3BucketOwner": "{{account}}",
+              "S3KeyPrefix": "incoming/"
+            },
+            "OutputS3Configuration": {
+              "OutputType": [
+                "ERROR"
+              ],
+              "S3Bucket": "{{bucket}}",
+              "S3BucketOwner": "{{account}}",
+              "S3KeyPrefix": "outcome/"
+            },
+            "PerformanceTier": "STANDARD",
+            "ProcessedInputBytes": 152,
+            "ProcessedItemCount": 2,
+            "StartTime": "<shaped-not-asserted>",
+            "TableDetails": [
+              {
+                "TableId": "<shaped-not-asserted>",
+                "TableName": "{{table}}"
+              }
+            ],
+            "TotalInputBytes": 152
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.BulkOperationDescription.StartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.BulkOperationDescription.EndTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.BulkOperationDescription.TableDetails[0].TableId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.BulkOperationDescription.BulkOperationStatus",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "COMPLETED_WITH_ERRORS",
+          "CANCELLED",
+          "FAILED"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}",
+          "Key": {
+            "sku": {
+              "S": "alpha"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "sku": {
+              "S": "alpha"
+            },
+            "qty": {
+              "N": "3"
+            },
+            "label": {
+              "S": "first record"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}",
+          "Key": {
+            "sku": {
+              "S": "beta"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "sku": {
+              "S": "beta"
+            },
+            "tags": {
+              "SS": [
+                "blue",
+                "red"
+              ]
+            },
+            "qty": {
+              "N": "11"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=outcome%2F",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "outcome/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "outcome/AWSDynamoDB/BulkOperation/{{account}}:{{operation_id}}/manifest-files.json",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "<shaped-not-asserted>",
+              "ChecksumAlgorithm": "CRC64NVME",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "<shaped-not-asserted>",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.ETag",
+            "policy": "shape:regex:^\"[0-9a-f]{32}\"$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.Size",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "ignore": [
+          "$.ListBucketResult.Contents.ChecksumAlgorithm"
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "DescribeBulkOperation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeBulkOperation",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "BulkOperationArn": "arn:aws:dynamodb:{{region}}:{{account}}:bulk-operation/01000000000000-0badc0de"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#ResourceNotFoundException",
+          "message": "Bulk operation with arn: arn:aws:dynamodb:{{region}}:{{account}}:bulk-operation/01000000000000-0badc0de does not exist"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/incoming/records.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{report_key}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

@@ -14,7 +14,8 @@ def run(ctx) -> None:
     ImportMode=SPICE does."""
     qs = ctx.client("quicksight")
     account_id = ctx.client("sts").get_caller_identity()["Account"]
-    _ensure_quicksight_subscribed(qs, account_id)
+    if _ensure_quicksight_subscribed(ctx, qs, account_id):
+        _enable_spice_auto_purchase(ctx, qs, account_id)
     role_arn = _ensure_quicksight_service_role(ctx)
     datasource_id = ctx.unique_name("s2r-dq-src-")
     dataset_id = ctx.unique_name("s2r-dq-ds-")
@@ -59,7 +60,9 @@ def run(ctx) -> None:
     # Positive control, same wiring, same run: SPICE on the identical data source DOES
     # mint an ingestion. Without this, a target that never mints an ingestion for any
     # import mode would score this check green too.
-    spice_created = qs.create_data_set(
+    spice_created = _create_spice_data_set(
+        ctx,
+        qs,
         AwsAccountId=account_id,
         DataSetId=spice_dataset_id,
         Name=spice_dataset_id,
@@ -79,45 +82,150 @@ def run(ctx) -> None:
     assert spice_described["ImportMode"] == "SPICE", spice_described
 
 
-def _ensure_quicksight_subscribed(qs, account_id) -> None:
-    """QuickSight requires a one-time account subscription before any resource
-    operation succeeds: create it (ENTERPRISE / IAM_ONLY) when the account has none
-    and wait for ACCOUNT_CREATED."""
+def _ensure_quicksight_subscribed(ctx, qs, account_id) -> bool:
+    """Subscribe the account to QuickSight when it has none, cancelling that subscription after.
+
+    Returns True when this check made the subscription."""
+    # A subscription the account already has is used as is and never cancelled. One this check
+    # creates (ENTERPRISE, IAM_ONLY) gets a teardown right after its create; LIFO order runs it
+    # after every other teardown, since cancelling deletes all of the account's QuickSight assets.
+    # A cancelled subscription's name stays taken for minutes, so each run subscribes under a name
+    # of its own, and a create refused because the name is not available is retried with backoff.
     import time
 
     from botocore.exceptions import ClientError
 
+    status = _quicksight_subscription_status(qs, account_id)
+    if status in ("ACCOUNT_CREATED", "ENABLED"):
+        return False
+    if status == "UNSUBSCRIBE_IN_PROGRESS":
+        _wait_quicksight_subscription(ctx, qs, account_id, (None, "UNSUBSCRIBED"), 600.0)
+
+    name = ctx.unique_name(f"sim2real-behav-qs-{account_id}-")
+    left = ctx.time_left()
+    deadline = time.monotonic() + (600.0 if left is None else max(0.0, min(600.0, left / 3)))
+    delay = 2.0
+    while True:
+        try:
+            qs.create_account_subscription(
+                AwsAccountId=account_id,
+                AccountName=name,
+                NotificationEmail="sim2real-probe@example.com",
+                AuthenticationMethod="IAM_ONLY",
+                Edition="ENTERPRISE",
+            )
+            break
+        except ClientError as e:
+            err = e.response["Error"]
+            if err["Code"] != "ResourceExistsException":
+                raise
+            if "name is not available" not in (err.get("Message") or ""):
+                # Another subscription exists now; it is not this check's to cancel.
+                _wait_quicksight_subscription(
+                    ctx, qs, account_id, ("ACCOUNT_CREATED", "ENABLED"), 300.0
+                )
+                return False
+            if time.monotonic() + delay > deadline:
+                raise AssertionError(f"quicksight account name {name!r} stayed unavailable: {err}")
+            time.sleep(delay)
+            delay = min(delay * 2, 30.0)
+    ctx.on_cleanup(lambda: _cancel_quicksight_subscription(ctx, qs, account_id))
+
+    status = _wait_quicksight_subscription(
+        ctx, qs, account_id, ("ACCOUNT_CREATED", "ENABLED", "ACCOUNT_CREATION_FAILED"), 300.0
+    )
+    if status == "ACCOUNT_CREATION_FAILED":
+        raise AssertionError("quicksight account subscription failed: ACCOUNT_CREATION_FAILED")
+    return True
+
+
+def _quicksight_subscription_status(qs, account_id):
+    """The account's QuickSight subscription status, or None when it has never subscribed."""
+    from botocore.exceptions import ClientError
+
     try:
         info = qs.describe_account_subscription(AwsAccountId=account_id)["AccountInfo"]
-        if info.get("AccountSubscriptionStatus") in ("ACCOUNT_CREATED", "ENABLED"):
-            return
     except ClientError as e:
         if e.response["Error"]["Code"] != "ResourceNotFoundException":
             raise
+        return None
+    return info.get("AccountSubscriptionStatus")
 
-    try:
-        qs.create_account_subscription(
-            AwsAccountId=account_id,
-            AccountName=f"sim2real-behav-qs-{account_id}",
-            NotificationEmail="sim2real-probe@example.com",
-            AuthenticationMethod="IAM_ONLY",
-            Edition="ENTERPRISE",
-        )
-    except ClientError as e:
-        if e.response["Error"]["Code"] not in ("ResourceExistsException",):
-            raise
 
-    deadline = time.monotonic() + 300.0
-    last = None
-    while time.monotonic() < deadline:
-        info = qs.describe_account_subscription(AwsAccountId=account_id)["AccountInfo"]
-        last = info.get("AccountSubscriptionStatus")
-        if last in ("ACCOUNT_CREATED", "ENABLED"):
-            return
-        if last == "ACCOUNT_CREATION_FAILED":
-            raise AssertionError(f"quicksight account subscription failed: {info}")
+def _wait_quicksight_subscription(ctx, qs, account_id, done, timeout_s):
+    """Poll until the subscription status is one of ``done``, bounded by the run's budget."""
+    # In a teardown ctx.time_left() counts down the teardown's own budget, which the runner starts
+    # when teardowns begin, so the cancellation's wait is not cut short by the check body's time.
+    import time
+
+    left = ctx.time_left()
+    deadline = time.monotonic() + (timeout_s if left is None else min(timeout_s, left))
+    status = _quicksight_subscription_status(qs, account_id)
+    while status not in done:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"quicksight account subscription still {status}")
         time.sleep(2)
-    raise AssertionError(f"quicksight account subscription never became ready: {last}")
+        status = _quicksight_subscription_status(qs, account_id)
+    return status
+
+
+def _cancel_quicksight_subscription(ctx, qs, account_id) -> None:
+    """Cancel the subscription this check created and wait until the account is UNSUBSCRIBED."""
+    # The delete is refused while termination protection is on, so it is turned off first.
+    gone = (None, "UNSUBSCRIBED")
+    live = ("ACCOUNT_CREATED", "ENABLED")
+    settled = (*gone, *live, "ACCOUNT_CREATION_FAILED", "UNSUBSCRIBE_IN_PROGRESS")
+    status = _wait_quicksight_subscription(ctx, qs, account_id, settled, 300.0)
+    if status in gone:
+        return
+    if status in live:
+        qs.update_account_settings(
+            AwsAccountId=account_id, DefaultNamespace="default", TerminationProtectionEnabled=False
+        )
+    if status != "UNSUBSCRIBE_IN_PROGRESS":
+        # A subscription whose creation failed is deleted too, so no record of it stays behind.
+        qs.delete_account_subscription(AwsAccountId=account_id)
+    _wait_quicksight_subscription(ctx, qs, account_id, gone, 600.0)
+
+
+def _enable_spice_auto_purchase(ctx, qs, account_id) -> None:
+    """Let the subscription this check made buy the SPICE capacity its SPICE data set needs."""
+    # A subscription made through the API starts with no SPICE capacity and purchase mode MANUAL,
+    # so a SPICE data set is refused LimitExceededException "Insufficient SPICE capacity".
+    # AUTO_PURCHASE buys capacity as data is stored; cancelling the subscription deletes it. The
+    # teardown sets MANUAL back, the mode the subscription started in, before the cancel runs.
+    qs.update_spice_capacity_configuration(AwsAccountId=account_id, PurchaseMode="AUTO_PURCHASE")
+    ctx.on_cleanup(
+        lambda: qs.update_spice_capacity_configuration(
+            AwsAccountId=account_id, PurchaseMode="MANUAL"
+        )
+    )
+
+
+def _create_spice_data_set(ctx, qs, **kwargs):
+    """CreateDataSet with ImportMode=SPICE, retried while capacity bought on demand is not there yet."""
+    # Right after AUTO_PURCHASE is turned on the create can still be refused for capacity; the
+    # retry is bounded by the run's budget and any other refusal raises at once.
+    import time
+
+    from botocore.exceptions import ClientError
+
+    left = ctx.time_left()
+    deadline = time.monotonic() + (300.0 if left is None else max(0.0, min(300.0, left / 3)))
+    delay = 2.0
+    while True:
+        try:
+            return qs.create_data_set(**kwargs)
+        except ClientError as e:
+            err = e.response["Error"]
+            if err["Code"] != "LimitExceededException" or "SPICE capacity" not in (
+                err.get("Message") or ""
+            ):
+                raise
+            if time.monotonic() + delay > deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 30.0)
 
 
 def _ensure_quicksight_service_role(ctx) -> str:
@@ -154,7 +262,7 @@ def _ensure_quicksight_service_role(ctx) -> str:
 
 
 def _create_data_source_with_retry(
-    qs, account_id, datasource_id, role_arn, resource_tags, timeout_s=90.0
+    qs, account_id, datasource_id, role_arn, resource_tags, timeout_s=300.0
 ):
     """CreateDataSource returns synchronously with the data source in
     CREATION_IN_PROGRESS; QuickSight then validates AthenaParameters.RoleArn against IAM
@@ -186,7 +294,7 @@ def _create_data_source_with_retry(
                 return src
             if status == "CREATION_FAILED":
                 break
-            time.sleep(3.0)
+            time.sleep(2.0)
         else:
             raise AssertionError(f"data source {datasource_id} never reached a terminal status")
 
@@ -195,7 +303,7 @@ def _create_data_source_with_retry(
         message = (error_info.get("Message") or "").lower()
         if "role" in message or "assume" in message or "permission" in message:
             qs.delete_data_source(AwsAccountId=account_id, DataSourceId=datasource_id)
-            time.sleep(5.0)
+            time.sleep(2.0)
             continue
         raise AssertionError(f"data source creation failed: {error_info}")
     raise AssertionError(

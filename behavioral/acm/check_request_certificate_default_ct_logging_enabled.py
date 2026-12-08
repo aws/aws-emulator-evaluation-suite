@@ -16,7 +16,7 @@ def run(ctx) -> None:
     acm = ctx.client("acm")
     domain = _domain(ctx, "ctdefault")
     arn = acm.request_certificate(
-        DomainName=domain, Tags=[{"Key": "sim2real", "Value": CHECK}]
+        DomainName=domain, ValidationMethod="DNS", Tags=[{"Key": "sim2real", "Value": CHECK}]
     )["CertificateArn"]
     ctx.on_cleanup(lambda: _safe_delete(acm, arn))
 

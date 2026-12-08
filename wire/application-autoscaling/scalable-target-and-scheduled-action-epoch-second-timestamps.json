@@ -1,0 +1,559 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "applicationautoscaling-scalable-target-and-scheduled-action-epoch-second-timestamps",
+  "scenario": "scalable-target-and-scheduled-action-epoch-second-timestamps",
+  "task": "Register a provisioned table's read capacity as a scalable target, give it one recurring scheduled action that starts a day ahead, and read both back: the target's CreationTime and the action's CreationTime and StartTime arrive as JSON numbers of epoch seconds with at most millisecond precision. Deregistering the target removes it and its scheduled action from both listings.",
+  "metadata": {
+    "source": "recorded",
+    "service": "application-autoscaling",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.applicationautoscaling"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-aasts-tbl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "action_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-aasts-act-",
+      "suffix_length": 8
+    },
+    {
+      "name": "start_at",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": 86400
+    },
+    {
+      "name": "target_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.ScalableTargetARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "id",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "id",
+              "KeyType": "HASH"
+            }
+          ],
+          "BillingMode": "PROVISIONED",
+          "ProvisionedThroughput": {
+            "ReadCapacityUnits": 1,
+            "WriteCapacityUnits": 1
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "RegisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.RegisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "MinCapacity": 1,
+          "MaxCapacity": 2
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargetARN": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ScalableTargetARN",
+            "policy": "shape:regex:^arn:aws:application-autoscaling:{{region}}:{{account}}:scalable-target/[0-9a-f]{36}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "PutScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.PutScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "ScheduledActionName": "{{action_name}}",
+          "Schedule": "cron(30 6 * * ? *)",
+          "StartTime": "{{start_at}}",
+          "ScalableTargetAction": {
+            "MinCapacity": 1,
+            "MaxCapacity": 2
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalableTargets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalableTargets",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceIds": [
+            "table/{{table_name}}"
+          ],
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargets": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "MaxCapacity": 2,
+              "MinCapacity": 1,
+              "ResourceId": "table/{{table_name}}",
+              "RoleARN": "arn:aws:iam::{{account}}:role/aws-service-role/dynamodb.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_DynamoDBTable",
+              "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+              "ScalableTargetARN": "{{target_arn}}",
+              "ServiceNamespace": "dynamodb",
+              "SuspendedState": {
+                "DynamicScalingInSuspended": false,
+                "DynamicScalingOutSuspended": false,
+                "ScheduledScalingSuspended": false
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ScalableTargets[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScheduledActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScheduledActions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "ScheduledActionNames": [
+            "{{action_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScheduledActions": [
+            {
+              "CreationTime": "<shaped-not-asserted>",
+              "ResourceId": "table/{{table_name}}",
+              "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+              "ScalableTargetAction": {
+                "MaxCapacity": 2,
+                "MinCapacity": 1
+              },
+              "Schedule": "cron(30 6 * * ? *)",
+              "ScheduledActionARN": "<shaped-not-asserted>",
+              "ScheduledActionName": "{{action_name}}",
+              "ServiceNamespace": "dynamodb",
+              "StartTime": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ScheduledActions[0].CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.ScheduledActions[0].ScheduledActionARN",
+            "policy": "shape:regex:^arn:aws:autoscaling:{{region}}:{{account}}:scheduledAction:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:resource/dynamodb/table/{{table_name}}:scheduledActionName/{{action_name}}$"
+          },
+          {
+            "path": "$.ScheduledActions[0].StartTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DeregisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeregisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScalableTargets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScalableTargets",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceIds": [
+            "table/{{table_name}}"
+          ],
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScalableTargets": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "application-autoscaling",
+      "operation": "DescribeScheduledActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DescribeScheduledActions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits",
+          "ScheduledActionNames": [
+            "{{action_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScheduledActions": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "application-autoscaling",
+      "operation": "DeregisterScalableTarget",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AnyScaleFrontendService.DeregisterScalableTarget",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ServiceNamespace": "dynamodb",
+          "ResourceId": "table/{{table_name}}",
+          "ScalableDimension": "dynamodb:table:ReadCapacityUnits"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{table_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

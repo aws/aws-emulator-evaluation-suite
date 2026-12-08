@@ -52,7 +52,7 @@ def run(ctx) -> None:
     domain = f"{ctx.unique_name('sim2real-acm-opts-mig-')}.com"
     pending_arn = acm.request_certificate(
         DomainName=domain,
-        ValidationMethod="EMAIL",
+        ValidationMethod="DNS",
         Tags=[{"Key": "sim2real-purpose", "Value": "update-options-invalid-state"}],
     )["CertificateArn"]
     ctx.on_cleanup(lambda: acm.delete_certificate(CertificateArn=pending_arn))

@@ -1,0 +1,540 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sagemaker-image-update-properties",
+  "scenario": "image-update-properties",
+  "task": "An image created with a display name and description is updated in place: new values replace both, the image returns to CREATED and DescribeImage reports them; DeleteProperties then removes the description while the display name stays; updating an image that does not exist is refused with ResourceNotFound.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sagemaker",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sagemaker"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "image_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_image",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-absent-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"sagemaker.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 1
+    },
+    {
+      "phase": "setup",
+      "service": "sagemaker",
+      "operation": "CreateImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "RoleArn": "{{role_arn}}",
+          "DisplayName": "Initial kernel image",
+          "Description": "initial description"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 20,
+      "index": 2
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "Description": "initial description",
+          "DisplayName": "Initial kernel image",
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageName": "{{image_name}}",
+          "ImageStatus": "CREATED",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "RoleArn": "{{role_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 3
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "UpdateImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.UpdateImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "DisplayName": "Revised kernel image",
+          "Description": "revised description"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 4
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "Description": "revised description",
+          "DisplayName": "Revised kernel image",
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageName": "{{image_name}}",
+          "ImageStatus": "CREATED",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "RoleArn": "{{role_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 5
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "UpdateImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.UpdateImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "DeleteProperties": [
+            "Description"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 6
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "DisplayName": "Revised kernel image",
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageName": "{{image_name}}",
+          "ImageStatus": "CREATED",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "RoleArn": "{{role_arn}}",
+          "Description": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Description",
+            "policy": "expect_absent"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 7
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "UpdateImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.UpdateImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{absent_image}}",
+          "DisplayName": "Revised kernel image"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFound",
+          "Message": "Image with ARN arn:aws:sagemaker:{{region}}:{{account}}:image/{{absent_image}} does not exist"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 8,
+      "expect_status": 400
+    },
+    {
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 9
+    },
+    {
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DescribeImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 10,
+      "expect_status": 400
+    },
+    {
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 11
+    }
+  ]
+}

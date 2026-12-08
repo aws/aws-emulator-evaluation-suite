@@ -1,0 +1,1655 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "redshift-cluster-audit-logging-and-catalog-registration",
+  "scenario": "cluster-audit-logging-and-catalog-registration",
+  "task": "On a single-node cluster, audit logging starts off, turns on with a CloudWatch destination and two log types that a status read reports back, refuses an unknown log type, and turns off again; the cluster's namespace is then registered to and deregistered from the account's own Glue Data Catalog, each change seen in the namespace's producer datashares.",
+  "metadata": {
+    "source": "aws",
+    "service": "redshift",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.redshift"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "cluster_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-redshift-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db_user",
+      "kind": "input",
+      "pinned": "dbowner"
+    },
+    {
+      "name": "db_password",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "Rs-Zq9-",
+      "suffix_length": 20
+    },
+    {
+      "name": "namespace_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNamespaceArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "CreateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateCluster",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}",
+          "NodeType": "ra3.large",
+          "ClusterType": "single-node",
+          "MasterUsername": "{{db_user}}",
+          "MasterUserPassword": "{{db_password}}",
+          "PubliclyAccessible": "false"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeLoggingStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeLoggingStatus",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeLoggingStatusResponse": {
+            "DescribeLoggingStatusResult": {
+              "LoggingEnabled": "false",
+              "DeprecatedBucketPolicy": "true"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeLoggingStatusResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "EnableLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "EnableLogging",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}",
+          "LogDestinationType": "cloudwatch",
+          "LogExports.member.1": "connectionlog",
+          "LogExports.member.2": "userlog"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EnableLoggingResponse": {
+            "EnableLoggingResult": {
+              "LogDestinationType": "cloudwatch",
+              "LoggingEnabled": "true",
+              "LogExports": {
+                "member": [
+                  "connectionlog",
+                  "userlog"
+                ]
+              },
+              "DeprecatedBucketPolicy": "false"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.EnableLoggingResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeLoggingStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeLoggingStatus",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeLoggingStatusResponse": {
+            "DescribeLoggingStatusResult": {
+              "LogDestinationType": "cloudwatch",
+              "LoggingEnabled": "true",
+              "LogExports": {
+                "member": [
+                  "connectionlog",
+                  "userlog"
+                ]
+              },
+              "DeprecatedBucketPolicy": "false"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeLoggingStatusResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeLoggingStatusResponse.DescribeLoggingStatusResult.LoggingEnabled",
+        "until": [
+          "true"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "EnableLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "EnableLogging",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}",
+          "LogDestinationType": "cloudwatch",
+          "LogExports.member.1": "querylog"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "InvalidParameterValue",
+              "Message": "Log export 'querylog' is not valid."
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeClustersResponse": {
+            "DescribeClustersResult": {
+              "Clusters": {
+                "Cluster": {
+                  "ClusterIdentifier": "{{cluster_id}}",
+                  "ClusterPublicKey": "<shaped-not-asserted>",
+                  "AvailabilityZone": "<shaped-not-asserted>",
+                  "ManualSnapshotRetentionPeriod": "-1",
+                  "ClusterAvailabilityStatus": "Available",
+                  "AvailabilityZoneRelocation": "enabled",
+                  "IsMaintenanceWindowActivated": "true",
+                  "MasterUsername": "{{db_user}}",
+                  "IamRoles": "",
+                  "NodeType": "ra3.large",
+                  "ClusterSubnetGroupName": "default",
+                  "Tags": "",
+                  "ClusterNodes": {
+                    "member": {
+                      "PrivateIPAddress": "<shaped-not-asserted>",
+                      "NodeRole": "SHARED",
+                      "PublicIPAddress": "<shaped-not-asserted>"
+                    }
+                  },
+                  "MaintenanceTrackName": "current",
+                  "KmsKeyId": "AWS_OWNED_KMS_KEY",
+                  "AutomatedSnapshotRetentionPeriod": "1",
+                  "ClusterStatus": "available",
+                  "AllowVersionUpgrade": "true",
+                  "ClusterRevisionNumber": "567987",
+                  "NumberOfNodes": "1",
+                  "ClusterVersion": "1.0",
+                  "Endpoint": {
+                    "Address": "<shaped-not-asserted>",
+                    "Port": "5439"
+                  },
+                  "VpcId": "<shaped-not-asserted>",
+                  "PubliclyAccessible": "false",
+                  "ClusterCreateTime": "<shaped-not-asserted>",
+                  "DBName": "dev",
+                  "IdentityConfiguration": {
+                    "SystemRolesFederation": {
+                      "Inherited": "true",
+                      "Roles": ""
+                    },
+                    "IdentityFederation": {
+                      "Mode": "DEFAULT",
+                      "Inherited": "true"
+                    }
+                  },
+                  "MultiAZ": "Disabled",
+                  "EnhancedVpcRouting": "false",
+                  "ClusterNamespaceArn": "<shaped-not-asserted>",
+                  "ClusterSecurityGroups": "",
+                  "AvailabilityZoneRelocationStatus": "enabled",
+                  "NextMaintenanceWindowStartTime": "<shaped-not-asserted>",
+                  "DeferredMaintenanceWindows": "",
+                  "VpcSecurityGroups": {
+                    "VpcSecurityGroup": {
+                      "VpcSecurityGroupId": "<shaped-not-asserted>",
+                      "Status": "active"
+                    }
+                  },
+                  "ClusterParameterGroups": {
+                    "ClusterParameterGroup": {
+                      "ParameterGroupName": "default.redshift-2.0",
+                      "ParameterApplyStatus": "in-sync"
+                    }
+                  },
+                  "Encrypted": "true",
+                  "PendingModifiedValues": "",
+                  "PreferredMaintenanceWindow": "<shaped-not-asserted>",
+                  "AquaConfiguration": {
+                    "AquaConfigurationStatus": "auto",
+                    "AquaStatus": "disabled"
+                  },
+                  "AzDisasterRecoveryStatus": "enabled"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterPublicKey",
+            "policy": "shape:regex:^ssh-rsa [A-Za-z0-9+/]+={0,2} Amazon-Redshift$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.AvailabilityZone",
+            "policy": "shape:regex:^{{region}}[a-z]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PrivateIPAddress",
+            "policy": "shape:regex:^\\d{1,3}(?:\\.\\d{1,3}){3}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterCreateTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.NextMaintenanceWindowStartTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.PreferredMaintenanceWindow",
+            "policy": "shape:regex:^(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcId",
+            "policy": "shape:regex:^vpc-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcSecurityGroups.VpcSecurityGroup.VpcSecurityGroupId",
+            "policy": "shape:regex:^sg-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterRevisionNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.Endpoint.Address",
+            "policy": "shape:regex:^{{cluster_id}}\\.[a-z0-9]+\\.{{region}}\\.redshift\\.{{$domain}}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNamespaceArn",
+            "policy": "shape:regex:^arn:aws:redshift:{{region}}:{{account}}:namespace:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ],
+        "ignore": [
+          "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PublicIPAddress"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DisableLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DisableLogging",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DisableLoggingResponse": {
+            "DisableLoggingResult": {
+              "LogDestinationType": "cloudwatch",
+              "LoggingEnabled": "false",
+              "LogExports": {
+                "member": [
+                  "connectionlog",
+                  "userlog"
+                ]
+              },
+              "DeprecatedBucketPolicy": "false"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DisableLoggingResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeLoggingStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeLoggingStatus",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeLoggingStatusResponse": {
+            "DescribeLoggingStatusResult": {
+              "LogDestinationType": "cloudwatch",
+              "LoggingEnabled": "false",
+              "LogExports": {
+                "member": [
+                  "connectionlog",
+                  "userlog"
+                ]
+              },
+              "DeprecatedBucketPolicy": "false"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeLoggingStatusResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeLoggingStatusResponse.DescribeLoggingStatusResult.LogExports.member",
+            "policy": "shape:array-excludes:[\"querylog\"]"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeLoggingStatusResponse.DescribeLoggingStatusResult.LoggingEnabled",
+        "until": [
+          "false"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeClustersResponse": {
+            "DescribeClustersResult": {
+              "Clusters": {
+                "Cluster": {
+                  "ClusterIdentifier": "{{cluster_id}}",
+                  "ClusterPublicKey": "<shaped-not-asserted>",
+                  "AvailabilityZone": "<shaped-not-asserted>",
+                  "ManualSnapshotRetentionPeriod": "-1",
+                  "ClusterAvailabilityStatus": "Available",
+                  "AvailabilityZoneRelocation": "enabled",
+                  "IsMaintenanceWindowActivated": "true",
+                  "MasterUsername": "{{db_user}}",
+                  "IamRoles": "",
+                  "NodeType": "ra3.large",
+                  "ClusterSubnetGroupName": "default",
+                  "Tags": "",
+                  "ClusterNodes": {
+                    "member": {
+                      "PrivateIPAddress": "<shaped-not-asserted>",
+                      "NodeRole": "SHARED",
+                      "PublicIPAddress": "<shaped-not-asserted>"
+                    }
+                  },
+                  "MaintenanceTrackName": "current",
+                  "KmsKeyId": "AWS_OWNED_KMS_KEY",
+                  "AutomatedSnapshotRetentionPeriod": "1",
+                  "ClusterStatus": "available",
+                  "AllowVersionUpgrade": "true",
+                  "ClusterRevisionNumber": "567987",
+                  "NumberOfNodes": "1",
+                  "ClusterVersion": "1.0",
+                  "Endpoint": {
+                    "Address": "<shaped-not-asserted>",
+                    "Port": "5439"
+                  },
+                  "VpcId": "<shaped-not-asserted>",
+                  "PubliclyAccessible": "false",
+                  "ClusterCreateTime": "<shaped-not-asserted>",
+                  "DBName": "dev",
+                  "IdentityConfiguration": {
+                    "SystemRolesFederation": {
+                      "Inherited": "true",
+                      "Roles": ""
+                    },
+                    "IdentityFederation": {
+                      "Mode": "DEFAULT",
+                      "Inherited": "true"
+                    }
+                  },
+                  "MultiAZ": "Disabled",
+                  "EnhancedVpcRouting": "false",
+                  "ClusterNamespaceArn": "{{namespace_arn}}",
+                  "ClusterSecurityGroups": "",
+                  "AvailabilityZoneRelocationStatus": "enabled",
+                  "NextMaintenanceWindowStartTime": "<shaped-not-asserted>",
+                  "DeferredMaintenanceWindows": "",
+                  "VpcSecurityGroups": {
+                    "VpcSecurityGroup": {
+                      "VpcSecurityGroupId": "<shaped-not-asserted>",
+                      "Status": "active"
+                    }
+                  },
+                  "ClusterParameterGroups": {
+                    "ClusterParameterGroup": {
+                      "ParameterGroupName": "default.redshift-2.0",
+                      "ParameterApplyStatus": "in-sync"
+                    }
+                  },
+                  "Encrypted": "true",
+                  "PendingModifiedValues": "",
+                  "PreferredMaintenanceWindow": "<shaped-not-asserted>",
+                  "AquaConfiguration": {
+                    "AquaConfigurationStatus": "auto",
+                    "AquaStatus": "disabled"
+                  },
+                  "AzDisasterRecoveryStatus": "enabled"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterPublicKey",
+            "policy": "shape:regex:^ssh-rsa [A-Za-z0-9+/]+={0,2} Amazon-Redshift$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.AvailabilityZone",
+            "policy": "shape:regex:^{{region}}[a-z]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PrivateIPAddress",
+            "policy": "shape:regex:^\\d{1,3}(?:\\.\\d{1,3}){3}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterCreateTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.NextMaintenanceWindowStartTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.PreferredMaintenanceWindow",
+            "policy": "shape:regex:^(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcId",
+            "policy": "shape:regex:^vpc-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcSecurityGroups.VpcSecurityGroup.VpcSecurityGroupId",
+            "policy": "shape:regex:^sg-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterRevisionNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.Endpoint.Address",
+            "policy": "shape:regex:^{{cluster_id}}\\.[a-z0-9]+\\.{{region}}\\.redshift\\.{{$domain}}$"
+          }
+        ],
+        "ignore": [
+          "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PublicIPAddress"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "RegisterNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "RegisterNamespace",
+          "Version": "2012-12-01",
+          "NamespaceIdentifier.ProvisionedIdentifier.ClusterIdentifier": "{{cluster_id}}",
+          "ConsumerIdentifiers.member.1": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RegisterNamespaceResponse": {
+            "RegisterNamespaceResult": {
+              "Status": "Registering"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RegisterNamespaceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeDataSharesForProducer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDataSharesForProducer",
+          "Version": "2012-12-01",
+          "ProducerArn": "{{namespace_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDataSharesForProducerResponse": {
+            "DescribeDataSharesForProducerResult": {
+              "DataShares": {
+                "member": {
+                  "DataShareType": "INTERNAL",
+                  "DataShareId": "107294",
+                  "ProducerNamespaceArn": "{{namespace_arn}}",
+                  "AllowPubliclyAccessibleConsumers": "false",
+                  "ProducerArn": "{{namespace_arn}}",
+                  "DataShareInternalType": "SageMakerLakehouse",
+                  "DataShareArn": "<shaped-not-asserted>",
+                  "DataShareAssociations": {
+                    "member": {
+                      "ConsumerIdentifier": "DataCatalog/{{account}}",
+                      "StatusChangeDate": "<shaped-not-asserted>",
+                      "CreatedDate": "<shaped-not-asserted>",
+                      "ProducerAllowedWrites": "true",
+                      "Status": "AUTHORIZED"
+                    }
+                  }
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeDataSharesForProducerResponse.DescribeDataSharesForProducerResult.DataShares.member.DataShareArn",
+            "policy": "shape:regex:^arn:aws:redshift:{{region}}:{{account}}:datashare:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/ds_internal_namespace$"
+          },
+          {
+            "path": "$.DescribeDataSharesForProducerResponse.DescribeDataSharesForProducerResult.DataShares.member.DataShareAssociations.member.StatusChangeDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeDataSharesForProducerResponse.DescribeDataSharesForProducerResult.DataShares.member.DataShareAssociations.member.CreatedDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeDataSharesForProducerResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeDataSharesForProducerResponse.DescribeDataSharesForProducerResult.DataShares.member.DataShareId",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDataSharesForProducerResponse.DescribeDataSharesForProducerResult.DataShares.member.DataShareAssociations.member.Status",
+        "until": [
+          "AUTHORIZED"
+        ],
+        "max_attempts": 40,
+        "delay": 10
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeClustersResponse": {
+            "DescribeClustersResult": {
+              "Clusters": {
+                "Cluster": {
+                  "ClusterIdentifier": "{{cluster_id}}",
+                  "ClusterPublicKey": "<shaped-not-asserted>",
+                  "AvailabilityZone": "<shaped-not-asserted>",
+                  "ManualSnapshotRetentionPeriod": "-1",
+                  "ClusterAvailabilityStatus": "Available",
+                  "AvailabilityZoneRelocation": "enabled",
+                  "IsMaintenanceWindowActivated": "true",
+                  "MasterUsername": "{{db_user}}",
+                  "IamRoles": "",
+                  "NodeType": "ra3.large",
+                  "ClusterSubnetGroupName": "default",
+                  "Tags": "",
+                  "ClusterNodes": {
+                    "member": {
+                      "PrivateIPAddress": "<shaped-not-asserted>",
+                      "NodeRole": "SHARED",
+                      "PublicIPAddress": "<shaped-not-asserted>"
+                    }
+                  },
+                  "MaintenanceTrackName": "current",
+                  "KmsKeyId": "AWS_OWNED_KMS_KEY",
+                  "AutomatedSnapshotRetentionPeriod": "1",
+                  "ClusterStatus": "available",
+                  "AllowVersionUpgrade": "true",
+                  "ClusterRevisionNumber": "567987",
+                  "NumberOfNodes": "1",
+                  "ClusterVersion": "1.0",
+                  "Endpoint": {
+                    "Address": "<shaped-not-asserted>",
+                    "Port": "5439"
+                  },
+                  "VpcId": "<shaped-not-asserted>",
+                  "PubliclyAccessible": "false",
+                  "ClusterCreateTime": "<shaped-not-asserted>",
+                  "DBName": "dev",
+                  "IdentityConfiguration": {
+                    "SystemRolesFederation": {
+                      "Inherited": "true",
+                      "Roles": ""
+                    },
+                    "IdentityFederation": {
+                      "Mode": "DEFAULT",
+                      "Inherited": "true"
+                    }
+                  },
+                  "MultiAZ": "Disabled",
+                  "EnhancedVpcRouting": "false",
+                  "ClusterNamespaceArn": "{{namespace_arn}}",
+                  "ClusterSecurityGroups": "",
+                  "AvailabilityZoneRelocationStatus": "enabled",
+                  "NextMaintenanceWindowStartTime": "<shaped-not-asserted>",
+                  "DeferredMaintenanceWindows": "",
+                  "VpcSecurityGroups": {
+                    "VpcSecurityGroup": {
+                      "VpcSecurityGroupId": "<shaped-not-asserted>",
+                      "Status": "active"
+                    }
+                  },
+                  "ClusterParameterGroups": {
+                    "ClusterParameterGroup": {
+                      "ParameterGroupName": "default.redshift-2.0",
+                      "ParameterApplyStatus": "in-sync"
+                    }
+                  },
+                  "Encrypted": "true",
+                  "PendingModifiedValues": "",
+                  "PreferredMaintenanceWindow": "<shaped-not-asserted>",
+                  "AquaConfiguration": {
+                    "AquaConfigurationStatus": "auto",
+                    "AquaStatus": "disabled"
+                  },
+                  "AzDisasterRecoveryStatus": "enabled"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterPublicKey",
+            "policy": "shape:regex:^ssh-rsa [A-Za-z0-9+/]+={0,2} Amazon-Redshift$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.AvailabilityZone",
+            "policy": "shape:regex:^{{region}}[a-z]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PrivateIPAddress",
+            "policy": "shape:regex:^\\d{1,3}(?:\\.\\d{1,3}){3}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterCreateTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.NextMaintenanceWindowStartTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.PreferredMaintenanceWindow",
+            "policy": "shape:regex:^(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcId",
+            "policy": "shape:regex:^vpc-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcSecurityGroups.VpcSecurityGroup.VpcSecurityGroupId",
+            "policy": "shape:regex:^sg-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterRevisionNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.Endpoint.Address",
+            "policy": "shape:regex:^{{cluster_id}}\\.[a-z0-9]+\\.{{region}}\\.redshift\\.{{$domain}}$"
+          }
+        ],
+        "ignore": [
+          "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PublicIPAddress"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DeregisterNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeregisterNamespace",
+          "Version": "2012-12-01",
+          "NamespaceIdentifier.ProvisionedIdentifier.ClusterIdentifier": "{{cluster_id}}",
+          "ConsumerIdentifiers.member.1": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeregisterNamespaceResponse": {
+            "DeregisterNamespaceResult": {
+              "Status": "Deregistering"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DeregisterNamespaceResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeClustersResponse": {
+            "DescribeClustersResult": {
+              "Clusters": {
+                "Cluster": {
+                  "ClusterIdentifier": "{{cluster_id}}",
+                  "ClusterPublicKey": "<shaped-not-asserted>",
+                  "AvailabilityZone": "<shaped-not-asserted>",
+                  "ManualSnapshotRetentionPeriod": "-1",
+                  "ClusterAvailabilityStatus": "Available",
+                  "AvailabilityZoneRelocation": "enabled",
+                  "IsMaintenanceWindowActivated": "true",
+                  "MasterUsername": "{{db_user}}",
+                  "IamRoles": "",
+                  "NodeType": "ra3.large",
+                  "ClusterSubnetGroupName": "default",
+                  "Tags": "",
+                  "ClusterNodes": {
+                    "member": {
+                      "PrivateIPAddress": "<shaped-not-asserted>",
+                      "NodeRole": "SHARED",
+                      "PublicIPAddress": "<shaped-not-asserted>"
+                    }
+                  },
+                  "MaintenanceTrackName": "current",
+                  "KmsKeyId": "AWS_OWNED_KMS_KEY",
+                  "AutomatedSnapshotRetentionPeriod": "1",
+                  "ClusterStatus": "available",
+                  "AllowVersionUpgrade": "true",
+                  "ClusterRevisionNumber": "567987",
+                  "NumberOfNodes": "1",
+                  "ClusterVersion": "1.0",
+                  "Endpoint": {
+                    "Address": "<shaped-not-asserted>",
+                    "Port": "5439"
+                  },
+                  "VpcId": "<shaped-not-asserted>",
+                  "PubliclyAccessible": "false",
+                  "ClusterCreateTime": "<shaped-not-asserted>",
+                  "DBName": "dev",
+                  "IdentityConfiguration": {
+                    "SystemRolesFederation": {
+                      "Inherited": "true",
+                      "Roles": ""
+                    },
+                    "IdentityFederation": {
+                      "Mode": "DEFAULT",
+                      "Inherited": "true"
+                    }
+                  },
+                  "MultiAZ": "Disabled",
+                  "EnhancedVpcRouting": "false",
+                  "ClusterNamespaceArn": "{{namespace_arn}}",
+                  "ClusterSecurityGroups": "",
+                  "AvailabilityZoneRelocationStatus": "enabled",
+                  "NextMaintenanceWindowStartTime": "<shaped-not-asserted>",
+                  "DeferredMaintenanceWindows": "",
+                  "VpcSecurityGroups": {
+                    "VpcSecurityGroup": {
+                      "VpcSecurityGroupId": "<shaped-not-asserted>",
+                      "Status": "active"
+                    }
+                  },
+                  "ClusterParameterGroups": {
+                    "ClusterParameterGroup": {
+                      "ParameterGroupName": "default.redshift-2.0",
+                      "ParameterApplyStatus": "in-sync"
+                    }
+                  },
+                  "Encrypted": "true",
+                  "PendingModifiedValues": "",
+                  "PreferredMaintenanceWindow": "<shaped-not-asserted>",
+                  "AquaConfiguration": {
+                    "AquaConfigurationStatus": "auto",
+                    "AquaStatus": "disabled"
+                  },
+                  "AzDisasterRecoveryStatus": "enabled"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterPublicKey",
+            "policy": "shape:regex:^ssh-rsa [A-Za-z0-9+/]+={0,2} Amazon-Redshift$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.AvailabilityZone",
+            "policy": "shape:regex:^{{region}}[a-z]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PrivateIPAddress",
+            "policy": "shape:regex:^\\d{1,3}(?:\\.\\d{1,3}){3}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterCreateTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.NextMaintenanceWindowStartTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.PreferredMaintenanceWindow",
+            "policy": "shape:regex:^(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]-(mon|tue|wed|thu|fri|sat|sun):[0-2][0-9]:[0-5][0-9]$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcId",
+            "policy": "shape:regex:^vpc-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.VpcSecurityGroups.VpcSecurityGroup.VpcSecurityGroupId",
+            "policy": "shape:regex:^sg-[0-9a-f]{8,17}$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterRevisionNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.Endpoint.Address",
+            "policy": "shape:regex:^{{cluster_id}}\\.[a-z0-9]+\\.{{region}}\\.redshift\\.{{$domain}}$"
+          }
+        ],
+        "ignore": [
+          "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterNodes.member.PublicIPAddress"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "redshift",
+      "operation": "DescribeDataSharesForProducer",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeDataSharesForProducer",
+          "Version": "2012-12-01",
+          "ProducerArn": "{{namespace_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeDataSharesForProducerResponse": {
+            "DescribeDataSharesForProducerResult": {
+              "DataShares": ""
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeDataSharesForProducerResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeDataSharesForProducerResponse.DescribeDataSharesForProducerResult.DataShares",
+        "until": [
+          ""
+        ],
+        "max_attempts": 40,
+        "delay": 10
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DeregisterNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeregisterNamespace",
+          "Version": "2012-12-01",
+          "NamespaceIdentifier.ProvisionedIdentifier.ClusterIdentifier": "{{cluster_id}}",
+          "ConsumerIdentifiers.member.1": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeClustersResponse.DescribeClustersResult.Clusters.Cluster.ClusterAvailabilityStatus",
+        "until": [
+          "Available"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DeleteCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteCluster",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}",
+          "SkipFinalClusterSnapshot": "true"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "redshift",
+      "operation": "DescribeClusters",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeClusters",
+          "Version": "2012-12-01",
+          "ClusterIdentifier": "{{cluster_id}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "optional": true,
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/redshift/cluster/{{cluster_id}}/connectionlog"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "optional": true,
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/redshift/cluster/{{cluster_id}}/userlog"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

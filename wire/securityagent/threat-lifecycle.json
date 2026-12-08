@@ -1,0 +1,1305 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "securityagent-threat-lifecycle",
+  "scenario": "threat-lifecycle",
+  "task": "A customer-authored threat added under a stopped threat model job is listed for that job, an update to its status, severity and comments is echoed and then seen by both the job's threat listing and a batch read, and a threat or job the agent space never held is refused as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "securityagent",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.securityagent"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-secagent-th-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-secagent-th-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "space_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-secagent-th-space-",
+      "suffix_length": 8
+    },
+    {
+      "name": "tm_title",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "order-intake-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "space_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.agentSpaceId"
+      }
+    },
+    {
+      "name": "tm_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.threatModelId"
+      }
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.threatModelJobId"
+      }
+    },
+    {
+      "name": "threat_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.threatId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/scope/design.md",
+        "headers": {
+          "Content-Type": "text/markdown"
+        },
+        "body": "# Order intake service\n\nA public HTTPS API accepts order submissions, validates them and writes them to a database table. Operators sign in to an admin console to refund orders.\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "yRCz7A==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"securityagent.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateRoleResponse": {
+            "CreateRoleResult": {
+              "Role": {
+                "AssumeRolePolicyDocument": "%7B%22Version%22%3A%20%222012-10-17%22%2C%20%22Statement%22%3A%20%5B%7B%22Effect%22%3A%20%22Allow%22%2C%20%22Principal%22%3A%20%7B%22Service%22%3A%20%22securityagent.amazonaws.com%22%7D%2C%20%22Action%22%3A%20%22sts%3AAssumeRole%22%7D%5D%7D",
+                "RoleId": "<shaped-not-asserted>",
+                "Path": "/",
+                "RoleName": "{{role_name}}",
+                "Arn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                "CreateDate": "<shaped-not-asserted>"
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.RoleId",
+            "policy": "shape:regex:^AROA[A-Z0-9]{16,}$"
+          },
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.CreateDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.CreateRoleResponse.ResponseMetadata.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "scope-docs-and-logs",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::{{bucket}}/scope/*\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::{{bucket}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:CreateLogStream\", \"logs:PutLogEvents\"], \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:log-group:/aws/securityagent/{{space_name}}/*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "securityagent",
+      "operation": "CreateAgentSpace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateAgentSpace",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{space_name}}",
+          "awsResources": {
+            "iamRoles": [
+              "{{role_arn}}"
+            ],
+            "s3Buckets": [
+              "arn:aws:s3:::{{bucket}}"
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "id": "<shaped-not-asserted>",
+          "agentSpaceId": "<shaped-not-asserted>",
+          "ownerId": "{{account}}",
+          "arn": "<shaped-not-asserted>",
+          "name": "{{space_name}}",
+          "awsResources": {
+            "vpcs": [],
+            "logGroups": [],
+            "logGroupArns": [],
+            "s3Buckets": [
+              "{{bucket}}"
+            ],
+            "s3BucketArns": [
+              "arn:aws:s3:::{{bucket}}"
+            ],
+            "iamRoles": [
+              "{{role_arn}}"
+            ],
+            "secretIds": [],
+            "secretArns": [],
+            "lambdaFunctionNames": [],
+            "lambdaFunctionArns": []
+          },
+          "createdAt": "<shaped-not-asserted>",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.agentSpaceId",
+            "policy": "shape:regex:^as-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.id",
+            "policy": "shape:regex:^as-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws:securityagent:{{region}}:{{account}}:agent-instance/as-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "securityagent",
+      "operation": "CreateThreatModel",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateThreatModel",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "title": "{{tm_title}}",
+          "serviceRole": "{{role_arn}}",
+          "scopeDocs": [
+            {
+              "s3Location": "s3://{{bucket}}/scope/design.md"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threatModelId": "<shaped-not-asserted>",
+          "ownerId": "{{account}}",
+          "title": "{{tm_title}}",
+          "createdAt": "<shaped-not-asserted>",
+          "updatedAt": "<shaped-not-asserted>",
+          "assets": {
+            "endpoints": [],
+            "actors": [],
+            "documents": [],
+            "sourceCode": [],
+            "integratedRepositories": [],
+            "excludePaths": [],
+            "allowedDomains": [],
+            "trustedCaCertificates": [],
+            "clientCertificates": []
+          },
+          "scopeDocs": [
+            {
+              "purpose": "TEMP_DEFAULT_VALUE",
+              "location": {
+                "bucket": "{{bucket}}",
+                "key": "scope/design.md"
+              },
+              "s3Location": "s3://{{bucket}}/scope/design.md"
+            }
+          ],
+          "serviceRole": "{{role_arn}}",
+          "logConfig": {
+            "logGroup": "/aws/securityagent/{{space_name}}/tm-15e465c9-4d1d-4b6c-b023-f633faee92cd"
+          },
+          "agentInstanceId": "{{space_id}}",
+          "agentSpaceId": "{{space_id}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.threatModelId",
+            "policy": "shape:regex:^tm-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.logConfig.logGroup",
+            "policy": "shape:regex:^/aws/securityagent/{{space_name}}/tm-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 30,
+      "grade_body": true
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "securityagent",
+      "operation": "StartThreatModelJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/StartThreatModelJob",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatModelId": "{{tm_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "title": "{{tm_title}}",
+          "status": "IN_PROGRESS",
+          "createdAt": "<shaped-not-asserted>",
+          "updatedAt": "<shaped-not-asserted>",
+          "threatModelId": "{{tm_id}}",
+          "threatModelJobId": "<shaped-not-asserted>",
+          "agentInstanceId": "{{space_id}}",
+          "agentSpaceId": "{{space_id}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.threatModelJobId",
+            "policy": "shape:regex:^tj-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "securityagent",
+      "operation": "StopThreatModelJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/StopThreatModelJob",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatModelJobId": "{{job_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "setup",
+      "service": "securityagent",
+      "operation": "BatchGetThreatModelJobs",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/BatchGetThreatModelJobs",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatModelJobIds": [
+            "{{job_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threatModelJobs": [
+            {
+              "threatModelJobId": "{{job_id}}",
+              "threatModelId": "{{tm_id}}",
+              "ownerId": "{{account}}",
+              "status": "STOPPED",
+              "createdAt": "<shaped-not-asserted>",
+              "updatedAt": "<shaped-not-asserted>",
+              "sourceCode": [],
+              "integratedRepositories": [],
+              "documents": [],
+              "scopeDocs": [
+                {
+                  "purpose": "TEMP_DEFAULT_VALUE",
+                  "location": {
+                    "bucket": "{{bucket}}",
+                    "key": "scope/design.md"
+                  },
+                  "s3Location": "s3://{{bucket}}/scope/design.md"
+                }
+              ],
+              "serviceRole": "{{role_arn}}",
+              "title": "{{tm_title}}",
+              "log": {
+                "logGroup": "/aws/securityagent/{{space_name}}/{{tm_id}}"
+              },
+              "agentInstanceId": "{{space_id}}",
+              "agentSpaceId": "{{space_id}}",
+              "errorInformation": {
+                "code": "STOPPED_BY_USER",
+                "message": "The job has been stopped"
+              },
+              "steps": [],
+              "executionStartTime": "<shaped-not-asserted>",
+              "executionEndTime": "<shaped-not-asserted>",
+              "executionContext": [],
+              "documentLocations": []
+            }
+          ],
+          "notFound": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.threatModelJobs[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threatModelJobs[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.threatModelJobs[0].executionStartTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threatModelJobs[0].executionEndTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.threatModelJobs[0].status",
+        "until": [
+          "STOPPED"
+        ],
+        "fail_on": [
+          "COMPLETED",
+          "FAILED"
+        ],
+        "max_attempts": 90,
+        "delay": 5
+      },
+      "grade_body": true
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "CreateThreat",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateThreat",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatJobId": "{{job_id}}",
+          "title": "forged-refund-request",
+          "statement": "An operator session token stolen from the admin console lets an attacker issue refunds.",
+          "severity": "HIGH",
+          "stride": [
+            "SPOOFING",
+            "ELEVATION_OF_PRIVILEGE"
+          ],
+          "impactedAssets": [
+            "admin console",
+            "orders table"
+          ],
+          "recommendation": "Require step-up authentication for refunds."
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threatId": "<shaped-not-asserted>",
+          "threatJobId": "{{job_id}}",
+          "numericId": "<shaped-not-asserted>",
+          "title": "forged-refund-request",
+          "impactedGoal": [],
+          "impactedAssets": [
+            "admin console",
+            "orders table"
+          ],
+          "statement": "An operator session token stolen from the admin console lets an attacker issue refunds.",
+          "createdAt": "<shaped-not-asserted>",
+          "updatedAt": "<shaped-not-asserted>",
+          "severity": "HIGH",
+          "stride": [
+            "SPOOFING",
+            "ELEVATION_OF_PRIVILEGE"
+          ],
+          "mitigationIds": [],
+          "agentInstanceId": "{{space_id}}",
+          "agentSpaceId": "{{space_id}}",
+          "evidence": [],
+          "recommendation": "Require step-up authentication for refunds.",
+          "createdBy": "CUSTOMER"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threatId",
+            "policy": "shape:regex:^t-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.numericId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "ListThreats",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/ListThreats",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatJobId": "{{job_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threats": [
+            {
+              "threatId": "{{threat_id}}",
+              "threatJobId": "{{job_id}}",
+              "numericId": "<shaped-not-asserted>",
+              "title": "forged-refund-request",
+              "statement": "An operator session token stolen from the admin console lets an attacker issue refunds.",
+              "severity": "HIGH",
+              "stride": [
+                "SPOOFING",
+                "ELEVATION_OF_PRIVILEGE"
+              ],
+              "createdBy": "CUSTOMER",
+              "createdAt": "<shaped-not-asserted>",
+              "updatedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.threats[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threats[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threats[0].numericId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "UpdateThreat",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateThreat",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatId": "{{threat_id}}",
+          "status": "DISMISSED",
+          "severity": "LOW",
+          "comments": "Refunds already require a second approver."
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threatId": "{{threat_id}}",
+          "threatJobId": "{{job_id}}",
+          "numericId": "<shaped-not-asserted>",
+          "title": "forged-refund-request",
+          "impactedGoal": [],
+          "impactedAssets": [
+            "admin console",
+            "orders table"
+          ],
+          "statement": "An operator session token stolen from the admin console lets an attacker issue refunds.",
+          "createdAt": "<shaped-not-asserted>",
+          "updatedAt": "<shaped-not-asserted>",
+          "severity": "LOW",
+          "stride": [
+            "SPOOFING",
+            "ELEVATION_OF_PRIVILEGE"
+          ],
+          "mitigationIds": [],
+          "status": "DISMISSED",
+          "comments": "Refunds already require a second approver.",
+          "agentInstanceId": "{{space_id}}",
+          "agentSpaceId": "{{space_id}}",
+          "evidence": [],
+          "recommendation": "Require step-up authentication for refunds.",
+          "createdBy": "CUSTOMER",
+          "updatedBy": "CUSTOMER"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.numericId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "ListThreats",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/ListThreats",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatJobId": "{{job_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threats": [
+            {
+              "threatId": "{{threat_id}}",
+              "threatJobId": "{{job_id}}",
+              "numericId": "<shaped-not-asserted>",
+              "title": "forged-refund-request",
+              "statement": "An operator session token stolen from the admin console lets an attacker issue refunds.",
+              "severity": "LOW",
+              "status": "DISMISSED",
+              "stride": [
+                "SPOOFING",
+                "ELEVATION_OF_PRIVILEGE"
+              ],
+              "createdBy": "CUSTOMER",
+              "updatedBy": "CUSTOMER",
+              "createdAt": "<shaped-not-asserted>",
+              "updatedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.threats[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threats[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threats[0].numericId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "BatchGetThreats",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/BatchGetThreats",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatIds": [
+            "{{threat_id}}",
+            "t-00000000-0000-4000-8000-000000000000"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "threats": [
+            {
+              "threatId": "{{threat_id}}",
+              "threatJobId": "{{job_id}}",
+              "numericId": "<shaped-not-asserted>",
+              "title": "forged-refund-request",
+              "impactedGoal": [],
+              "impactedAssets": [
+                "admin console",
+                "orders table"
+              ],
+              "statement": "An operator session token stolen from the admin console lets an attacker issue refunds.",
+              "createdAt": "<shaped-not-asserted>",
+              "updatedAt": "<shaped-not-asserted>",
+              "severity": "LOW",
+              "stride": [
+                "SPOOFING",
+                "ELEVATION_OF_PRIVILEGE"
+              ],
+              "mitigationIds": [],
+              "status": "DISMISSED",
+              "comments": "Refunds already require a second approver.",
+              "agentInstanceId": "{{space_id}}",
+              "agentSpaceId": "{{space_id}}",
+              "evidence": [],
+              "recommendation": "Require step-up authentication for refunds.",
+              "createdBy": "CUSTOMER",
+              "updatedBy": "CUSTOMER"
+            }
+          ],
+          "notFound": [
+            "t-00000000-0000-4000-8000-000000000000"
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.threats[0].createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threats[0].updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.threats[0].numericId",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "UpdateThreat",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateThreat",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatId": "t-00000000-0000-4000-8000-000000000000",
+          "status": "OPEN"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Threat not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "securityagent",
+      "operation": "CreateThreat",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateThreat",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatJobId": "tj-00000000-0000-4000-8000-000000000000",
+          "title": "orphan-threat"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Threat job not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "securityagent",
+      "operation": "BatchDeleteThreatModels",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/BatchDeleteThreatModels",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}",
+          "threatModelIds": [
+            "{{tm_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "deleted": [
+            "{{tm_id}}"
+          ],
+          "failed": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-amz-json-1.1",
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup"
+        },
+        "body": {
+          "logGroupName": "/aws/securityagent/{{space_name}}/{{tm_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "securityagent",
+      "operation": "DeleteAgentSpace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteAgentSpace",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agentSpaceId": "{{space_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "scope-docs-and-logs"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/scope/design.md",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

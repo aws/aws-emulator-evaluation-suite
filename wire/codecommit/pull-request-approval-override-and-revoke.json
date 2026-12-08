@@ -1,0 +1,1066 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "codecommit-pull-request-approval-override-and-revoke",
+  "scenario": "pull-request-approval-override-and-revoke",
+  "task": "An open pull request carrying an unmet approval rule refuses a merge; overriding its rules records the caller as overrider and evaluation reports the override while the rule stays unmet, a repeated override is accepted, a revoke clears it and evaluation reports no override, and after a fresh override the merge succeeds, the override can no longer be revoked and stays recorded.",
+  "metadata": {
+    "source": "aws",
+    "service": "codecommit",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.codecommit"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "repo_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cc-ovr-",
+      "suffix_length": 8
+    },
+    {
+      "name": "feature_branch",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "topic-",
+      "suffix_length": 8
+    },
+    {
+      "name": "rule_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "needs-review-",
+      "suffix_length": 8
+    },
+    {
+      "name": "caller_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn"
+      }
+    },
+    {
+      "name": "base_commit",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.commitId"
+      }
+    },
+    {
+      "name": "feature_commit",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.commitId"
+      }
+    },
+    {
+      "name": "pr_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.pullRequest.pullRequestId"
+      }
+    },
+    {
+      "name": "revision_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.pullRequest.revisionId"
+      }
+    },
+    {
+      "name": "rule_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.approvalRule.approvalRuleId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sts",
+      "operation": "GetCallerIdentity",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetCallerIdentity",
+          "Version": "2011-06-15"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetCallerIdentityResponse": {
+            "GetCallerIdentityResult": {
+              "Arn": "<shaped-not-asserted>",
+              "UserId": "<shaped-not-asserted>",
+              "Account": "{{account}}"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.Arn",
+            "policy": "shape:regex:^arn:aws:(sts::{{account}}:assumed-role/[^/]+/.+|iam::{{account}}:user/.+)$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.GetCallerIdentityResult.UserId",
+            "policy": "shape:regex:^(A[A-Z0-9]{15,127}(:.+)?|[0-9]{12})$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.GetCallerIdentityResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.GetCallerIdentityResponse.ResponseMetadata"
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "codecommit",
+      "operation": "CreateRepository",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.CreateRepository",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo_name}}",
+          "repositoryDescription": "approval override"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "codecommit",
+      "operation": "PutFile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.PutFile",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo_name}}",
+          "branchName": "main",
+          "filePath": "readme.txt",
+          "fileContent": "Z2FtbWEK",
+          "commitMessage": "initial content"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "blobId": "af17f6cc87e4d5e4adec0018cbb73d3e2bd008c8",
+          "commitId": "<shaped-not-asserted>",
+          "treeId": "e60f17e88d9244fac8b90db07f19028ba4839e7c"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.commitId",
+            "policy": "shape:regex:^[0-9a-f]{40}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "codecommit",
+      "operation": "CreateBranch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.CreateBranch",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo_name}}",
+          "branchName": "{{feature_branch}}",
+          "commitId": "{{base_commit}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "codecommit",
+      "operation": "PutFile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.PutFile",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo_name}}",
+          "branchName": "{{feature_branch}}",
+          "parentCommitId": "{{base_commit}}",
+          "filePath": "readme.txt",
+          "fileContent": "ZGVsdGEK",
+          "commitMessage": "revise readme"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "blobId": "ab135eefea6f73b921c7fec469b5f0e9db86b910",
+          "commitId": "<shaped-not-asserted>",
+          "treeId": "e002c26111946ebf1f8180c05cfbe4f6e1a700ea"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.commitId",
+            "policy": "shape:regex:^[0-9a-f]{40}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "codecommit",
+      "operation": "CreatePullRequest",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.CreatePullRequest",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "title": "Revise readme",
+          "targets": [
+            {
+              "repositoryName": "{{repo_name}}",
+              "sourceReference": "{{feature_branch}}",
+              "destinationReference": "main"
+            }
+          ],
+          "clientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "pullRequest": {
+            "approvalRules": [],
+            "authorArn": "{{caller_arn}}",
+            "clientRequestToken": "<shaped-not-asserted>",
+            "creationDate": "<shaped-not-asserted>",
+            "lastActivityDate": "<shaped-not-asserted>",
+            "pullRequestId": "<shaped-not-asserted>",
+            "pullRequestStatus": "OPEN",
+            "pullRequestTargets": [
+              {
+                "destinationCommit": "{{base_commit}}",
+                "destinationReference": "refs/heads/main",
+                "mergeBase": "{{base_commit}}",
+                "mergeMetadata": {
+                  "isMerged": false
+                },
+                "repositoryName": "{{repo_name}}",
+                "sourceCommit": "{{feature_commit}}",
+                "sourceReference": "refs/heads/{{feature_branch}}"
+              }
+            ],
+            "revisionId": "<shaped-not-asserted>",
+            "title": "Revise readme"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.pullRequest.pullRequestId",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.pullRequest.revisionId",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.pullRequest.creationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.pullRequest.lastActivityDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.pullRequest.clientRequestToken",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "codecommit",
+      "operation": "CreatePullRequestApprovalRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.CreatePullRequestApprovalRule",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "approvalRuleName": "{{rule_name}}",
+          "approvalRuleContent": "{\"Version\": \"2018-11-08\", \"Statements\": [{\"Type\": \"Approvers\", \"NumberOfApprovalsNeeded\": 1}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "approvalRule": {
+            "approvalRuleContent": "{\"Version\":\"2018-11-08\",\"Statements\":[{\"Type\":\"Approvers\",\"NumberOfApprovalsNeeded\":1}]}",
+            "approvalRuleId": "<shaped-not-asserted>",
+            "approvalRuleName": "{{rule_name}}",
+            "creationDate": "<shaped-not-asserted>",
+            "lastModifiedDate": "<shaped-not-asserted>",
+            "lastModifiedUser": "{{caller_arn}}",
+            "ruleContentSha256": "a96a11f4767097a069e7f19d502f4e06ce31bc2e09bb3d18bc17f46c18c2f566"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.approvalRule.approvalRuleId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.approvalRule.creationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.approvalRule.lastModifiedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "MergePullRequestByFastForward",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.MergePullRequestByFastForward",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "repositoryName": "{{repo_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "PullRequestApprovalRulesNotSatisfiedException",
+          "message": "You cannot merge the pull request because the requirements for one or more approval rules have not been met. For details about the approval rules that still have requirements, use EvaluatePullRequestApprovalRules."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "OverridePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.OverridePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}",
+          "overrideStatus": "OVERRIDE"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "GetPullRequestOverrideState",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.GetPullRequestOverrideState",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "overridden": true,
+          "overrider": "{{caller_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "EvaluatePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.EvaluatePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "evaluation": {
+            "approvalRulesNotSatisfied": [
+              "{{rule_name}}"
+            ],
+            "approvalRulesSatisfied": [],
+            "approved": false,
+            "overridden": true
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "OverridePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.OverridePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}",
+          "overrideStatus": "OVERRIDE"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "OverridePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.OverridePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}",
+          "overrideStatus": "REVOKE"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "GetPullRequestOverrideState",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.GetPullRequestOverrideState",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "overridden": false
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "EvaluatePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.EvaluatePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "evaluation": {
+            "approvalRulesNotSatisfied": [
+              "{{rule_name}}"
+            ],
+            "approvalRulesSatisfied": [],
+            "approved": false,
+            "overridden": false
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "OverridePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.OverridePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}",
+          "overrideStatus": "OVERRIDE"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "MergePullRequestByFastForward",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.MergePullRequestByFastForward",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "repositoryName": "{{repo_name}}",
+          "sourceCommitId": "{{feature_commit}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "pullRequest": {
+            "approvalRules": [
+              {
+                "approvalRuleContent": "{\"Version\":\"2018-11-08\",\"Statements\":[{\"Type\":\"Approvers\",\"NumberOfApprovalsNeeded\":1}]}",
+                "approvalRuleId": "{{rule_id}}",
+                "approvalRuleName": "{{rule_name}}",
+                "creationDate": "<shaped-not-asserted>",
+                "lastModifiedDate": "<shaped-not-asserted>",
+                "lastModifiedUser": "{{caller_arn}}",
+                "ruleContentSha256": "a96a11f4767097a069e7f19d502f4e06ce31bc2e09bb3d18bc17f46c18c2f566"
+              }
+            ],
+            "authorArn": "{{caller_arn}}",
+            "clientRequestToken": "<shaped-not-asserted>",
+            "creationDate": "<shaped-not-asserted>",
+            "lastActivityDate": "<shaped-not-asserted>",
+            "pullRequestId": "<shaped-not-asserted>",
+            "pullRequestStatus": "CLOSED",
+            "pullRequestTargets": [
+              {
+                "destinationCommit": "{{base_commit}}",
+                "destinationReference": "refs/heads/main",
+                "mergeBase": "{{base_commit}}",
+                "mergeMetadata": {
+                  "isMerged": true,
+                  "mergeCommitId": "{{feature_commit}}",
+                  "mergeOption": "FAST_FORWARD_MERGE",
+                  "mergedBy": "{{caller_arn}}"
+                },
+                "repositoryName": "{{repo_name}}",
+                "sourceCommit": "{{feature_commit}}",
+                "sourceReference": "refs/heads/{{feature_branch}}"
+              }
+            ],
+            "revisionId": "{{revision_id}}",
+            "title": "Revise readme"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.pullRequest.clientRequestToken",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.pullRequest.approvalRules[0].creationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.pullRequest.approvalRules[0].lastModifiedDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.pullRequest.creationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.pullRequest.lastActivityDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.pullRequest.pullRequestId",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "OverridePullRequestApprovalRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.OverridePullRequestApprovalRules",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}",
+          "overrideStatus": "REVOKE"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "PullRequestAlreadyClosedException",
+          "message": "This pull request is already merged or closed. You cannot override the approval status of a merged or closed pull request. Modify your request, and then try again."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "codecommit",
+      "operation": "GetPullRequestOverrideState",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.GetPullRequestOverrideState",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "pullRequestId": "{{pr_id}}",
+          "revisionId": "{{revision_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "overridden": true,
+          "overrider": "{{caller_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "codecommit",
+      "operation": "DeleteRepository",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CodeCommit_20150413.DeleteRepository",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    }
+  ]
+}

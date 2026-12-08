@@ -1,0 +1,1106 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sagemaker-image-version-update-metadata-and-aliases",
+  "scenario": "image-version-update-metadata-and-aliases",
+  "task": "A created image version is updated with an alias and its job type, processor, language, framework, release notes and vendor guidance; DescribeImageVersion by that alias reports every value and ListAliases lists the alias; a second update addressed by the alias removes it and changes the guidance, after which the version lists no alias; updating a version the image does not have is refused with ResourceNotFound.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sagemaker",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sagemaker"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "image_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_image",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-absent-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "repo",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-smimg-base-",
+      "suffix_length": 8
+    },
+    {
+      "name": "layer_upload",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.uploadId"
+      }
+    },
+    {
+      "name": "cfg_upload",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.uploadId"
+      }
+    },
+    {
+      "name": "alias",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "build-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"sagemaker.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 1
+    },
+    {
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "base-image-pull",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"ecr:BatchGetImage\", \"ecr:GetDownloadUrlForLayer\", \"ecr:BatchCheckLayerAvailability\", \"ecr:DescribeImages\"], \"Resource\": \"arn:aws:ecr:{{region}}:{{account}}:repository/{{repo}}\"}, {\"Effect\": \"Allow\", \"Action\": \"ecr:GetAuthorizationToken\", \"Resource\": \"*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 2
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "CreateRepository",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.CreateRepository",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "tags": [
+            {
+              "Key": "sim2real",
+              "Value": "image-version"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 3
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "InitiateLayerUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.InitiateLayerUpload",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 4
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "UploadLayerPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.UploadLayerPart",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "uploadId": "{{layer_upload}}",
+          "partFirstByte": 0,
+          "partLastByte": 28,
+          "layerPartBlob": "H4sIAAAAAAAC/2NgGAWjYBSMVAAALq+17wAEAAA="
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 5
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "CompleteLayerUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.CompleteLayerUpload",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "uploadId": "{{layer_upload}}",
+          "layerDigests": [
+            "sha256:a1b1b81d3d1afdb8fe119b002318c12c20934713b9754a40f702adb18a2540b9"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 6
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "InitiateLayerUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.InitiateLayerUpload",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 7
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "UploadLayerPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.UploadLayerPart",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "uploadId": "{{cfg_upload}}",
+          "partFirstByte": 0,
+          "partLastByte": 189,
+          "layerPartBlob": "eyJhcmNoaXRlY3R1cmUiOiJhbWQ2NCIsIm9zIjoibGludXgiLCJjb25maWciOnsiTGFiZWxzIjp7InB1cnBvc2UiOiJiYXNlIn19LCJyb290ZnMiOnsidHlwZSI6ImxheWVycyIsImRpZmZfaWRzIjpbInNoYTI1Njo1ZjcwYmYxOGEwODYwMDcwMTZlOTQ4YjA0YWVkM2I4MjEwM2EzNmJlYTQxNzU1YjZjZGRmYWYxMGFjZTNjNmVmIl19fQ=="
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 8
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "CompleteLayerUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.CompleteLayerUpload",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "uploadId": "{{cfg_upload}}",
+          "layerDigests": [
+            "sha256:c5d889291e0823957e1d3e129b99fad376b4e31d989026858ab0d820241db1bb"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 9
+    },
+    {
+      "phase": "setup",
+      "service": "ecr",
+      "operation": "PutImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.PutImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "imageManifest": "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.docker.distribution.manifest.v2+json\",\"config\":{\"mediaType\":\"application/vnd.docker.container.image.v1+json\",\"size\":190,\"digest\":\"sha256:c5d889291e0823957e1d3e129b99fad376b4e31d989026858ab0d820241db1bb\"},\"layers\":[{\"mediaType\":\"application/vnd.docker.image.rootfs.diff.tar.gzip\",\"size\":29,\"digest\":\"sha256:a1b1b81d3d1afdb8fe119b002318c12c20934713b9754a40f702adb18a2540b9\"}]}",
+          "imageManifestMediaType": "application/vnd.docker.distribution.manifest.v2+json",
+          "imageTag": "v1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 10
+    },
+    {
+      "phase": "setup",
+      "service": "sagemaker",
+      "operation": "CreateImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "RoleArn": "{{role_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 20,
+      "index": 11
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreationTime": "<shaped-not-asserted>",
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageName": "{{image_name}}",
+          "ImageStatus": "CREATED",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "RoleArn": "{{role_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "UPDATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 12
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "CreateImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.CreateImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "BaseImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}:v1",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ImageVersionArn": "arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 13
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Version": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BaseImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}:v1",
+          "ContainerImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}@sha256:46c1d41e9e65e2daee0a29558af51dfe1a6eed762e7a7bfbe9a33a5c0493398e",
+          "CreationTime": "<shaped-not-asserted>",
+          "Horovod": false,
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageVersionArn": "arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/1",
+          "ImageVersionStatus": "CREATED",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "OverrideAliasImageVersion": false,
+          "SociImage": false,
+          "Version": 1
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageVersionStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 14
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "UpdateImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.UpdateImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Version": 1,
+          "AliasesToAdd": [
+            "{{alias}}"
+          ],
+          "JobType": "TRAINING",
+          "Processor": "CPU",
+          "ProgrammingLang": "Python 3.11",
+          "MLFramework": "PyTorch 2.3",
+          "ReleaseNotes": "first tagged build",
+          "VendorGuidance": "STABLE",
+          "Horovod": false
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ImageVersionArn": "arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 15
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Alias": "{{alias}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BaseImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}:v1",
+          "ContainerImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}@sha256:46c1d41e9e65e2daee0a29558af51dfe1a6eed762e7a7bfbe9a33a5c0493398e",
+          "CreationTime": "<shaped-not-asserted>",
+          "Horovod": false,
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageVersionArn": "arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/1",
+          "ImageVersionStatus": "CREATED",
+          "JobType": "TRAINING",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "MLFramework": "PyTorch 2.3",
+          "OverrideAliasImageVersion": false,
+          "Processor": "CPU",
+          "ProgrammingLang": "Python 3.11",
+          "ReleaseNotes": "first tagged build",
+          "SociImage": false,
+          "VendorGuidance": "STABLE",
+          "Version": 1
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageVersionStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 16
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListAliases",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Version": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SageMakerImageVersionAliases": [
+            "{{alias}}"
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 17
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "UpdateImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.UpdateImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Alias": "{{alias}}",
+          "AliasesToDelete": [
+            "{{alias}}"
+          ],
+          "VendorGuidance": "TO_BE_ARCHIVED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ImageVersionArn": "arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 18
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "DescribeImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Version": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "BaseImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}:v1",
+          "ContainerImage": "{{account}}.dkr.ecr.{{region}}.amazonaws.com/{{repo}}@sha256:46c1d41e9e65e2daee0a29558af51dfe1a6eed762e7a7bfbe9a33a5c0493398e",
+          "CreationTime": "<shaped-not-asserted>",
+          "Horovod": false,
+          "ImageArn": "arn:aws:sagemaker:{{region}}:{{account}}:image/{{image_name}}",
+          "ImageVersionArn": "arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/1",
+          "ImageVersionStatus": "CREATED",
+          "JobType": "TRAINING",
+          "LastModifiedTime": "<shaped-not-asserted>",
+          "MLFramework": "PyTorch 2.3",
+          "OverrideAliasImageVersion": false,
+          "Processor": "CPU",
+          "ProgrammingLang": "Python 3.11",
+          "ReleaseNotes": "first tagged build",
+          "SociImage": false,
+          "VendorGuidance": "TO_BE_ARCHIVED",
+          "Version": 1
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.ImageVersionStatus",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 19
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "ListAliases",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.ListAliases",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Version": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "SageMakerImageVersionAliases": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 20
+    },
+    {
+      "phase": "task",
+      "service": "sagemaker",
+      "operation": "UpdateImageVersion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.UpdateImageVersion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}",
+          "Version": 7,
+          "ReleaseNotes": "never applied"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFound",
+          "Message": "ImageVersion with ARN arn:aws:sagemaker:{{region}}:{{account}}:image-version/{{image_name}}/7 does not exist"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 21,
+      "expect_status": 400
+    },
+    {
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DeleteImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DeleteImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 22
+    },
+    {
+      "phase": "teardown",
+      "service": "sagemaker",
+      "operation": "DescribeImage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SageMaker.DescribeImage",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ImageName": "{{image_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          400
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 23,
+      "expect_status": 400
+    },
+    {
+      "phase": "teardown",
+      "service": "ecr",
+      "operation": "DeleteRepository",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonEC2ContainerRegistry_V20150921.DeleteRepository",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "repositoryName": "{{repo}}",
+          "force": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 24
+    },
+    {
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "base-image-pull"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 25
+    },
+    {
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 26
+    }
+  ]
+}

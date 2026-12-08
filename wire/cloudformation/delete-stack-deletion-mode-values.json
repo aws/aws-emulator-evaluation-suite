@@ -1,0 +1,587 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudformation-delete-stack-deletion-mode-values",
+  "scenario": "delete-stack-deletion-mode-values",
+  "task": "DeleteStack refuses a DeletionMode outside STANDARD and FORCE_DELETE_STACK, including a valid value in another case, and leaves the stack CREATE_COMPLETE with its output; DeletionMode STANDARD then deletes it, the stack id reads DELETE_COMPLETE and the name no longer resolves.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudformation",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudformation"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c3",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stack",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cfndm-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stack_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateStackResponse.CreateStackResult.StackId"
+      }
+    },
+    {
+      "name": "create_operation_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateStackResponse.CreateStackResult.OperationId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "cloudformation",
+      "operation": "CreateStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}",
+          "TemplateBody": "{\"Resources\": {\"Anchor\": {\"Type\": \"AWS::CloudFormation::WaitConditionHandle\"}}, \"Outputs\": {\"Mode\": {\"Value\": \"deletion-mode\"}}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateStackResponse": {
+            "CreateStackResult": {
+              "StackId": "arn:aws:cloudformation:{{region}}:{{account}}:stack/{{stack}}/514e4720-eda4-11f1-8be0-06f5cd210861",
+              "OperationId": "<shaped-not-asserted>"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreateStackResponse.CreateStackResult.OperationId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateStackResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.CreateStackResponse.CreateStackResult.StackId",
+            "policy": "shape:regex:^arn:aws:cloudformation:{{region}}:{{account}}:stack/{{stack}}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.StackStatus",
+        "until": [
+          "CREATE_COMPLETE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED",
+          "ROLLBACK_IN_PROGRESS",
+          "ROLLBACK_COMPLETE",
+          "ROLLBACK_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DeleteStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}",
+          "DeletionMode": "FORCE"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "1 validation error detected: Value 'FORCE' at 'deletionMode' failed to satisfy constraint: Member must satisfy enum value set: [FORCE_DELETE_STACK, STANDARD]"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DeleteStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}",
+          "DeletionMode": "standard"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "1 validation error detected: Value 'standard' at 'deletionMode' failed to satisfy constraint: Member must satisfy enum value set: [FORCE_DELETE_STACK, STANDARD]"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStacksResponse": {
+            "DescribeStacksResult": {
+              "Stacks": {
+                "member": {
+                  "Outputs": {
+                    "member": {
+                      "OutputKey": "Mode",
+                      "OutputValue": "deletion-mode"
+                    }
+                  },
+                  "CreationTime": "<shaped-not-asserted>",
+                  "NotificationARNs": "",
+                  "StackName": "{{stack}}",
+                  "DeploymentConfig": {
+                    "Mode": "STANDARD",
+                    "DisableRollback": "false"
+                  },
+                  "RollbackConfiguration": "",
+                  "LastOperations": {
+                    "member": {
+                      "OperationId": "{{create_operation_id}}",
+                      "OperationType": "CREATE_STACK"
+                    }
+                  },
+                  "DriftInformation": {
+                    "StackDriftStatus": "NOT_CHECKED"
+                  },
+                  "EnableTerminationProtection": "false",
+                  "StackId": "{{stack_id}}",
+                  "StackStatus": "CREATE_COMPLETE",
+                  "DisableRollback": "false",
+                  "Tags": ""
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStacksResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DeleteStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}",
+          "DeletionMode": "STANDARD"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeleteStackResponse": {
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DeleteStackResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeStacksResponse": {
+            "DescribeStacksResult": {
+              "Stacks": {
+                "member": {
+                  "Outputs": {
+                    "member": {
+                      "OutputKey": "Mode",
+                      "OutputValue": "deletion-mode"
+                    }
+                  },
+                  "CreationTime": "<shaped-not-asserted>",
+                  "NotificationARNs": "",
+                  "StackName": "{{stack}}",
+                  "DeletionTime": "<shaped-not-asserted>",
+                  "DeploymentConfig": {
+                    "Mode": "STANDARD",
+                    "DisableRollback": "false"
+                  },
+                  "RollbackConfiguration": "",
+                  "LastOperations": {
+                    "member": {
+                      "OperationId": "<shaped-not-asserted>",
+                      "OperationType": "DELETE_STACK"
+                    }
+                  },
+                  "DriftInformation": {
+                    "StackDriftStatus": "NOT_CHECKED"
+                  },
+                  "StackId": "{{stack_id}}",
+                  "StackStatus": "DELETE_COMPLETE",
+                  "DisableRollback": "false",
+                  "Tags": ""
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.DeletionTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.LastOperations.member.OperationId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.DescribeStacksResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeStacksResponse.DescribeStacksResult.Stacks.member.StackStatus",
+        "until": [
+          "DELETE_COMPLETE"
+        ],
+        "fail_on": [
+          "DELETE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "cloudformation",
+      "operation": "DescribeStacks",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeStacks",
+          "Version": "2010-05-15",
+          "StackName": "{{stack}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "Stack with id {{stack}} does not exist"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "cloudformation",
+      "operation": "DeleteStack",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteStack",
+          "Version": "2010-05-15",
+          "StackName": "{{stack_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    }
+  ]
+}

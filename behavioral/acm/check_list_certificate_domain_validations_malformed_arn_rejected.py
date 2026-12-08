@@ -21,7 +21,7 @@ def run(ctx) -> None:
     # held one is answered with an account-level message instead of the per-ARN one.
     domain = f"{ctx.unique_name('sim2real-acm-lcdv-').rstrip('-').lower()}.example.com"
     cert_arn = acm.request_certificate(
-        DomainName=domain, Tags=[{"Key": "sim2real", "Value": CHECK}]
+        DomainName=domain, ValidationMethod="DNS", Tags=[{"Key": "sim2real", "Value": CHECK}]
     )["CertificateArn"]
     ctx.on_cleanup(lambda: _delete_certificate(ctx, cert_arn))
 

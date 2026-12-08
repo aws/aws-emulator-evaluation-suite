@@ -1,0 +1,601 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3c-batch-copy-new-object-content-length-floor",
+  "scenario": "batch-copy-new-object-content-length-floor",
+  "task": "CreateJob validates the copy operation's NewObjectMetadata ContentLength against its floor of zero when the job is created: a value of -1 is refused 400 InvalidRequest, while the identical request with 0 creates a job that waits for confirmation and reports ContentLength 0 back in its operation. Cancelling that job takes it to Cancelled with the declared metadata unchanged.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3control",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3control"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bkt",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3c-cplen-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3c-cplen-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "jobid",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.CreateJobResult.JobId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bkt}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bkt}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bkt}}/src/one.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "copy source"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "4BSwCg==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"batchoperations.s3.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "copy-within-bucket",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\"], \"Resource\": \"arn:aws:s3:::{{bkt}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"s3:PutInventoryConfiguration\"], \"Resource\": \"arn:aws:s3:::{{bkt}}\"}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:GetObjectVersion\", \"s3:PutObject\"], \"Resource\": \"arn:aws:s3:::{{bkt}}/*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "CreateJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v20180820/jobs",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<CreateJobRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><ConfirmationRequired>true</ConfirmationRequired><Operation><S3PutObjectCopy><TargetResource>arn:aws:s3:::{{bkt}}</TargetResource><TargetKeyPrefix>copied/</TargetKeyPrefix><MetadataDirective>REPLACE</MetadataDirective><NewObjectMetadata><ContentType>text/plain</ContentType><ContentLength>-1</ContentLength></NewObjectMetadata></S3PutObjectCopy></Operation><Report><Enabled>false</Enabled></Report><ClientRequestToken>{{$generated_uuid}}</ClientRequestToken><ManifestGenerator><S3JobManifestGenerator><SourceBucket>arn:aws:s3:::{{bkt}}</SourceBucket><EnableManifestOutput>false</EnableManifestOutput><Filter><KeyNameConstraint><MatchAnyPrefix><member>src/</member></MatchAnyPrefix></KeyNameConstraint></Filter></S3JobManifestGenerator></ManifestGenerator><Priority>3</Priority><RoleArn>arn:aws:iam::{{account}}:role/{{role}}</RoleArn><Description>copy with declared content length</Description></CreateJobRequest>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Code": "InvalidRequest",
+              "Message": "Request invalid"
+            },
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.HostId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "CreateJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v20180820/jobs",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        },
+        "body": "<CreateJobRequest xmlns=\"http://awss3control.amazonaws.com/doc/2018-08-20/\"><ConfirmationRequired>true</ConfirmationRequired><Operation><S3PutObjectCopy><TargetResource>arn:aws:s3:::{{bkt}}</TargetResource><TargetKeyPrefix>copied/</TargetKeyPrefix><MetadataDirective>REPLACE</MetadataDirective><NewObjectMetadata><ContentType>text/plain</ContentType><ContentLength>0</ContentLength></NewObjectMetadata></S3PutObjectCopy></Operation><Report><Enabled>false</Enabled></Report><ClientRequestToken>{{$generated_uuid}}</ClientRequestToken><ManifestGenerator><S3JobManifestGenerator><SourceBucket>arn:aws:s3:::{{bkt}}</SourceBucket><EnableManifestOutput>false</EnableManifestOutput><Filter><KeyNameConstraint><MatchAnyPrefix><member>src/</member></MatchAnyPrefix></KeyNameConstraint></Filter></S3JobManifestGenerator></ManifestGenerator><Priority>3</Priority><RoleArn>arn:aws:iam::{{account}}:role/{{role}}</RoleArn><Description>copy with declared content length</Description></CreateJobRequest>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreateJobResult": {
+            "JobId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreateJobResult.JobId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "DescribeJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/jobs/{{jobid}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeJobResult": {
+            "Job": {
+              "SuspendedCause": "AwaitingConfirmation",
+              "CreationTime": "<shaped-not-asserted>",
+              "FailureReasons": "",
+              "Description": "copy with declared content length",
+              "JobArn": "arn:aws:s3:{{region}}:{{account}}:job/{{jobid}}",
+              "Priority": "3",
+              "JobId": "{{jobid}}",
+              "RoleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+              "ManifestGenerator": {
+                "S3JobManifestGenerator": {
+                  "Filter": {
+                    "KeyNameConstraint": {
+                      "MatchAnyPrefix": {
+                        "member": "src/"
+                      }
+                    }
+                  },
+                  "EnableManifestOutput": "false",
+                  "SourceBucket": "arn:aws:s3:::{{bkt}}"
+                }
+              },
+              "Report": {
+                "Enabled": "false"
+              },
+              "ProgressSummary": {
+                "NumberOfTasksFailed": "0",
+                "NumberOfTasksSucceeded": "0",
+                "Timers": {
+                  "ElapsedTimeInActiveSeconds": "0"
+                },
+                "TotalNumberOfTasks": "1"
+              },
+              "SuspendedDate": "<shaped-not-asserted>",
+              "Operation": {
+                "S3PutObjectCopy": {
+                  "AccessControlGrants": "",
+                  "BucketKeyEnabled": "false",
+                  "NewObjectMetadata": {
+                    "RequesterCharged": "false",
+                    "ContentLength": "0",
+                    "ContentType": "text/plain"
+                  },
+                  "RequesterPays": "false",
+                  "TargetKeyPrefix": "copied/",
+                  "TargetResource": "arn:aws:s3:::{{bkt}}",
+                  "MetadataDirective": "REPLACE"
+                }
+              },
+              "ConfirmationRequired": "true",
+              "Status": "Suspended"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeJobResult.Job.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeJobResult.Job.SuspendedDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeJobResult.Job.Status",
+        "until": [
+          "Suspended"
+        ],
+        "fail_on": [
+          "Failed",
+          "Complete",
+          "Cancelled"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "UpdateJobStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v20180820/jobs/{{jobid}}/status?requestedJobStatus=Cancelled",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3control",
+      "operation": "DescribeJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v20180820/jobs/{{jobid}}",
+        "headers": {
+          "x-amz-account-id": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeJobResult": {
+            "Job": {
+              "CreationTime": "<shaped-not-asserted>",
+              "FailureReasons": "",
+              "Description": "copy with declared content length",
+              "JobArn": "arn:aws:s3:{{region}}:{{account}}:job/{{jobid}}",
+              "Priority": "3",
+              "TerminationDate": "<shaped-not-asserted>",
+              "JobId": "{{jobid}}",
+              "RoleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+              "ManifestGenerator": {
+                "S3JobManifestGenerator": {
+                  "Filter": {
+                    "KeyNameConstraint": {
+                      "MatchAnyPrefix": {
+                        "member": "src/"
+                      }
+                    }
+                  },
+                  "EnableManifestOutput": "false",
+                  "SourceBucket": "arn:aws:s3:::{{bkt}}"
+                }
+              },
+              "Report": {
+                "Enabled": "false"
+              },
+              "ProgressSummary": {
+                "NumberOfTasksFailed": "0",
+                "NumberOfTasksSucceeded": "0",
+                "Timers": {
+                  "ElapsedTimeInActiveSeconds": "0"
+                },
+                "TotalNumberOfTasks": "1"
+              },
+              "Operation": {
+                "S3PutObjectCopy": {
+                  "AccessControlGrants": "",
+                  "BucketKeyEnabled": "false",
+                  "NewObjectMetadata": {
+                    "RequesterCharged": "false",
+                    "ContentLength": "0",
+                    "ContentType": "text/plain"
+                  },
+                  "RequesterPays": "false",
+                  "TargetKeyPrefix": "copied/",
+                  "TargetResource": "arn:aws:s3:::{{bkt}}",
+                  "MetadataDirective": "REPLACE"
+                }
+              },
+              "ConfirmationRequired": "true",
+              "Status": "Cancelled"
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.DescribeJobResult.Job.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeJobResult.Job.TerminationDate",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeJobResult.Job.Status",
+        "until": [
+          "Cancelled"
+        ],
+        "fail_on": [
+          "Failed",
+          "Complete"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}/src/one.txt",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bkt}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "PolicyName": "copy-within-bucket"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

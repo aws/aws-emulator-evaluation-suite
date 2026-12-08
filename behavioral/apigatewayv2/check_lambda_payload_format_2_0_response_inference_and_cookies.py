@@ -54,7 +54,7 @@ def lambda_handler(event, context):
 )
 def run(ctx) -> None:
     """Format 2.0 infers a 200 JSON response from a bare-JSON Lambda return and expands ``cookies``
-    into one set-cookie header each; the identical handler behind format 1.0 yields a 5xx instead.
+    into one set-cookie header each; the identical handler behind format 1.0 yields 500 Internal Server Error instead.
 
     Reference: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html
     """
@@ -147,12 +147,11 @@ def run(ctx) -> None:
         accept=lambda s: s is not None and s != 404,
         description="GET /bare1 on the PayloadFormatVersion=1.0 integration",
     )
-    # Docs say 500 but a malformed proxy response is commonly 502, so accept any 5xx.
-    assert 500 <= status <= 599, (
+    assert (status, text) == (500, '{"message":"Internal Server Error"}'), (
         f"payload format 1.0 makes NO assumptions about a Lambda response, so a return value with "
-        f"no statusCode is a malformed integration response and must surface as a 5xx; got "
-        f"{status} with body {text[:300]!r} (a 200 here means the target applied 2.0 response "
-        f"inference to a 1.0 integration)"
+        f"no statusCode is a malformed integration response answered 500 "
+        f"{{\"message\":\"Internal Server Error\"}}; got {status} with body {text[:300]!r} (a 200 "
+        f"here means the target applied 2.0 response inference to a 1.0 integration)"
     )
     assert marker not in text, (
         f"the un-inferred 1.0 response body must NOT leak the handler's payload to the client; "

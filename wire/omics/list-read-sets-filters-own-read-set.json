@@ -1,0 +1,817 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "omics-list-read-sets-filters-own-read-set",
+  "scenario": "list-read-sets-filters-own-read-set",
+  "task": "A FASTQ read set uploaded into a new sequence store settles ACTIVE and ListReadSets returns it under a name filter and under a sample, subject and status filter, refuses a sample filter that names no subject, returns no read sets for a name the store never held, refuses a maxResults of 0, and stops listing it as ACTIVE once BatchDeleteReadSet removes it.",
+  "metadata": {
+    "source": "aws",
+    "service": "omics",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.omics"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "store_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-seqstore-",
+      "suffix_length": 8
+    },
+    {
+      "name": "read_set_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-reads-",
+      "suffix_length": 8
+    },
+    {
+      "name": "other_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-absent-",
+      "suffix_length": 8
+    },
+    {
+      "name": "store_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-seqstore-token-",
+      "suffix_length": 8
+    },
+    {
+      "name": "store_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.sequenceStores[0].id"
+      }
+    },
+    {
+      "name": "upload_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.uploadId"
+      }
+    },
+    {
+      "name": "part_checksum",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.checksum"
+      }
+    },
+    {
+      "name": "read_set_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.readSetId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "omics",
+      "operation": "CreateSequenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{store_name}}",
+          "clientToken": "{{store_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListSequenceStores",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestores",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "name": "{{store_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "sequenceStores": [
+            {
+              "arn": "<shaped-not-asserted>",
+              "creationTime": "<shaped-not-asserted>",
+              "description": null,
+              "eTagAlgorithmFamily": "MD5up",
+              "fallbackLocation": null,
+              "id": "<shaped-not-asserted>",
+              "name": "{{store_name}}",
+              "sseConfig": null,
+              "status": "ACTIVE",
+              "statusMessage": null,
+              "updateTime": null
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.sequenceStores[0].id",
+            "policy": "shape:regex:^[0-9]{10,36}$"
+          },
+          {
+            "path": "$.sequenceStores[0].arn",
+            "policy": "shape:regex:^arn:aws:omics:{{region}}:{{account}}:sequenceStore/[0-9]{10,36}$"
+          },
+          {
+            "path": "$.sequenceStores[0].creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.sequenceStores[0].status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED",
+          "DELETING"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "omics",
+      "operation": "CreateMultipartReadSetUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/upload",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "sourceFileType": "FASTQ",
+          "subjectId": "subject-7",
+          "sampleId": "sample-7",
+          "name": "{{read_set_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationTime": "<shaped-not-asserted>",
+          "description": null,
+          "generatedFrom": null,
+          "name": "{{read_set_name}}",
+          "referenceArn": null,
+          "sampleId": "sample-7",
+          "sequenceStoreId": "{{store_id}}",
+          "sourceFileType": "FASTQ",
+          "subjectId": "subject-7",
+          "tags": null,
+          "uploadId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.uploadId",
+            "policy": "shape:regex:^[0-9]{10,36}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "omics",
+      "operation": "UploadReadSetPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/sequencestore/{{store_id}}/upload/{{upload_id}}/part?partSource=SOURCE1&partNumber=1",
+        "headers": {
+          "Content-Type": "application/octet-stream"
+        },
+        "body": {
+          "__wire_binary_b64__": "H4sIAAAAAAAC/42OsQ2AMAwEe69CBSyQlwuL/nuEBAuwf8ElCxBHevkj+XTtfa77XEOWU7xMEaZIrszqkY4ljp+JNlhbABg3AMiiWMWYXdR51h64qBDh0rjArO5XHc/vlNcHu01wJ+QAAAA="
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "checksum": "lKBU5oaoXbRqlkylbk5Q1uOsDjO5Gwuce3pAtdZJC7w="
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "omics",
+      "operation": "CompleteMultipartReadSetUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/upload/{{upload_id}}/complete",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "parts": [
+            {
+              "partNumber": 1,
+              "partSource": "SOURCE1",
+              "checksum": "{{part_checksum}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "readSetId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.readSetId",
+            "policy": "shape:regex:^[0-9]{10,36}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReadSetMetadata",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/sequencestore/{{store_id}}/readset/{{read_set_id}}/metadata",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "arn:aws:omics:{{region}}:{{account}}:sequenceStore/{{store_id}}/readSet/{{read_set_id}}",
+          "creationJobId": null,
+          "creationTime": "<shaped-not-asserted>",
+          "creationType": "UPLOAD",
+          "description": null,
+          "etag": {
+            "algorithm": "FASTQ_MD5up",
+            "source1": "f991be58bf8c5931b92463c3a58c6bd8",
+            "source2": null
+          },
+          "fileType": "FASTQ",
+          "files": {
+            "index": null,
+            "source1": {
+              "contentLength": 107,
+              "md5": "660a5d4f4fcd7f6576cc56e0fba1d5d7",
+              "partSize": 104857600,
+              "s3Access": {
+                "s3Uri": "<shaped-not-asserted>"
+              },
+              "s3Etag": null,
+              "totalParts": 1
+            },
+            "source2": null
+          },
+          "id": "{{read_set_id}}",
+          "name": "{{read_set_name}}",
+          "referenceArn": null,
+          "sampleId": "sample-7",
+          "sequenceInformation": {
+            "alignment": "UNALIGNED",
+            "generatedFrom": null,
+            "totalBaseCount": 96,
+            "totalReadCount": 3
+          },
+          "sequenceStoreId": "{{store_id}}",
+          "status": "ACTIVE",
+          "statusMessage": null,
+          "subjectId": "subject-7"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.files.source1.s3Access.s3Uri",
+            "policy": "shape:regex:^s3://[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]/{{account}}/sequenceStore/{{store_id}}/readSet/{{read_set_id}}/{{read_set_name}}_source1\\.fastq\\.gz$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED",
+          "DELETED",
+          "DELETING",
+          "UPLOAD_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListReadSets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readsets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "name": "{{read_set_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "readSets": [
+            {
+              "arn": "arn:aws:omics:{{region}}:{{account}}:sequenceStore/{{store_id}}/readSet/{{read_set_id}}",
+              "creationTime": "<shaped-not-asserted>",
+              "creationType": "UPLOAD",
+              "description": null,
+              "etag": {
+                "algorithm": "FASTQ_MD5up",
+                "source1": "f991be58bf8c5931b92463c3a58c6bd8",
+                "source2": null
+              },
+              "fileType": "FASTQ",
+              "id": "{{read_set_id}}",
+              "name": "{{read_set_name}}",
+              "referenceArn": null,
+              "sampleId": "sample-7",
+              "sequenceInformation": {
+                "alignment": "UNALIGNED",
+                "generatedFrom": null,
+                "totalBaseCount": 96,
+                "totalReadCount": 3
+              },
+              "sequenceStoreId": "{{store_id}}",
+              "status": "ACTIVE",
+              "statusMessage": null,
+              "subjectId": "subject-7"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.readSets[0].creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListReadSets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readsets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "sampleId": "sample-7",
+            "status": "ACTIVE"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The specified filter is invalid. Cannot have a sampleId filter without an associated subjectId"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListReadSets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readsets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "sampleId": "sample-7",
+            "subjectId": "subject-7",
+            "status": "ACTIVE"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "readSets": [
+            {
+              "arn": "arn:aws:omics:{{region}}:{{account}}:sequenceStore/{{store_id}}/readSet/{{read_set_id}}",
+              "creationTime": "<shaped-not-asserted>",
+              "creationType": "UPLOAD",
+              "description": null,
+              "etag": {
+                "algorithm": "FASTQ_MD5up",
+                "source1": "f991be58bf8c5931b92463c3a58c6bd8",
+                "source2": null
+              },
+              "fileType": "FASTQ",
+              "id": "{{read_set_id}}",
+              "name": "{{read_set_name}}",
+              "referenceArn": null,
+              "sampleId": "sample-7",
+              "sequenceInformation": {
+                "alignment": "UNALIGNED",
+                "generatedFrom": null,
+                "totalBaseCount": 96,
+                "totalReadCount": 3
+              },
+              "sequenceStoreId": "{{store_id}}",
+              "status": "ACTIVE",
+              "statusMessage": null,
+              "subjectId": "subject-7"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.readSets[0].creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListReadSets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readsets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "name": "{{other_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "readSets": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListReadSets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readsets?maxResults=0",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'maxResults' failed to satisfy constraint: Member must have value greater than or equal to 1"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "omics",
+      "operation": "BatchDeleteReadSet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readset/batch/delete",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ids": [
+            "{{read_set_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "errors": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "omics",
+      "operation": "ListReadSets",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore/{{store_id}}/readsets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "name": "{{read_set_name}}",
+            "status": "ACTIVE"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "readSets": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.readSets",
+        "until_count": 0,
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "DeleteSequenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/sequencestore/{{store_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

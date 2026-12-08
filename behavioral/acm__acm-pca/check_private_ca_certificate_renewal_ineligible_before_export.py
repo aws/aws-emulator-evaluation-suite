@@ -157,7 +157,7 @@ def run(ctx) -> None:
 
     domain = f"{ctx.unique_name('sim2real-xsvc-renew2-').lower()}.example.com"
     cert_arn = acm.request_certificate(
-        DomainName=domain, CertificateAuthorityArn=ca_arn,
+        DomainName=domain, ValidationMethod="DNS", CertificateAuthorityArn=ca_arn,
         Tags=[{"Key": "sim2real", "Value": CHECK}],
     )["CertificateArn"]
     ctx.on_cleanup(lambda: acm.delete_certificate(CertificateArn=cert_arn))

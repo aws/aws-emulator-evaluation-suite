@@ -40,7 +40,7 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
         label = ctx.unique_name("sim2real-behav-req-").rstrip("-").lower()
         parent = f"sim2realprobe{uuid.uuid4().hex[:10]}"
         domain = f"{label}.{parent}.com"
-    resp = _retry_throttle(lambda: acm.request_certificate(DomainName=domain, **kwargs))
+    resp = _retry_throttle(lambda: acm.request_certificate(DomainName=domain, ValidationMethod="DNS", **kwargs))
     arn = resp["CertificateArn"]
     ctx.on_cleanup(
         lambda: _retry_throttle(

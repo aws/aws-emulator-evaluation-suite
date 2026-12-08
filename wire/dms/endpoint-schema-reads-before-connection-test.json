@@ -1,0 +1,492 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "endpoint-schema-reads-before-connection-test",
+  "scenario": "endpoint-schema-reads-before-connection-test",
+  "task": "Create a PostgreSQL source endpoint whose connection was never tested, ask DMS for its schema list and its schema refresh status, read events and pending maintenance for a replication instance that does not exist, then delete the endpoint and show that its schema list is now refused as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "dms",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.databasemigrationservice"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "endpoint_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dms-schema-",
+      "suffix_length": 10
+    },
+    {
+      "name": "missing_instance_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dms-absent-",
+      "suffix_length": 10
+    },
+    {
+      "name": "db_password",
+      "kind": "input",
+      "pinned": "placeholder-not-a-real-password"
+    },
+    {
+      "name": "missing_suffix",
+      "kind": "input",
+      "pinned": "ZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    },
+    {
+      "name": "endpoint_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.Endpoint.EndpointArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "dms",
+      "operation": "CreateEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.CreateEndpoint",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointIdentifier": "{{endpoint_id}}",
+          "EndpointType": "source",
+          "EngineName": "postgres",
+          "ServerName": "inventory-db.invalid",
+          "Port": 5432,
+          "DatabaseName": "inventory",
+          "Username": "inventory_reader",
+          "Password": "{{db_password}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "endpoint-schema-reads"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Endpoint": {
+            "DatabaseName": "inventory",
+            "EndpointArn": "<shaped-not-asserted>",
+            "EndpointIdentifier": "{{endpoint_id}}",
+            "EndpointType": "SOURCE",
+            "EngineDisplayName": "PostgreSQL",
+            "EngineName": "postgres",
+            "IsReadOnly": false,
+            "KmsKeyId": "arn:aws:kms:{{region}}:{{account}}:key/9d9cefad-4326-4a37-889e-ed623e704df6",
+            "Port": 5432,
+            "PostgreSQLSettings": {
+              "AuthenticationMethod": "password",
+              "DatabaseName": "inventory",
+              "Port": 5432,
+              "ServerName": "inventory-db.invalid",
+              "Username": "inventory_reader"
+            },
+            "ServerName": "inventory-db.invalid",
+            "SslMode": "none",
+            "Status": "active",
+            "Username": "inventory_reader"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Endpoint.EndpointArn",
+            "policy": "shape:regex:^arn:aws:dms:{{region}}:{{account}}:endpoint:[0-9A-Z]{26}$"
+          },
+          {
+            "path": "$.Endpoint.KmsKeyId",
+            "policy": "shape:regex:^arn:aws:kms:{{region}}:{{account}}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DescribeSchemas",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DescribeSchemas",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointArn": "{{endpoint_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidResourceStateFault",
+          "message": "Schemas were never refreshed for endpointArn = {{endpoint_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DescribeRefreshSchemasStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DescribeRefreshSchemasStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointArn": "{{endpoint_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidResourceStateFault",
+          "message": "Schemas were never refreshed for endpointArn : {{endpoint_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DescribeEvents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DescribeEvents",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SourceType": "replication-instance",
+          "SourceIdentifier": "{{missing_instance_id}}",
+          "Duration": 60
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Events": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DescribePendingMaintenanceActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DescribePendingMaintenanceActions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ReplicationInstanceArn": "arn:aws:dms:{{region}}:{{account}}:rep:{{missing_suffix}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundFault",
+          "message": "Resource not found: arn:aws:dms:{{region}}:{{account}}:rep:{{missing_suffix}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DeleteEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DeleteEndpoint",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointArn": "{{endpoint_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Endpoint": {
+            "DatabaseName": "inventory",
+            "EndpointArn": "{{endpoint_arn}}",
+            "EndpointIdentifier": "{{endpoint_id}}",
+            "EndpointType": "SOURCE",
+            "EngineDisplayName": "PostgreSQL",
+            "EngineName": "postgres",
+            "IsReadOnly": false,
+            "KmsKeyId": "arn:aws:kms:{{region}}:{{account}}:key/9d9cefad-4326-4a37-889e-ed623e704df6",
+            "Port": 5432,
+            "PostgreSQLSettings": {
+              "AuthenticationMethod": "password",
+              "DatabaseName": "inventory",
+              "Port": 5432,
+              "ServerName": "inventory-db.invalid",
+              "Username": "inventory_reader"
+            },
+            "ServerName": "inventory-db.invalid",
+            "SslMode": "none",
+            "Status": "deleting",
+            "Username": "inventory_reader"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Endpoint.KmsKeyId",
+            "policy": "shape:regex:^arn:aws:kms:{{region}}:{{account}}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DescribeEndpoints",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DescribeEndpoints",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Filters": [
+            {
+              "Name": "endpoint-arn",
+              "Values": [
+                "{{endpoint_arn}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundFault",
+          "message": "No Endpoints found matching provided filters"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundFault"
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dms",
+      "operation": "DescribeSchemas",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DescribeSchemas",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointArn": "{{endpoint_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundFault",
+          "message": "No endpoint found for endpointArn = {{endpoint_arn}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "dms",
+      "operation": "DeleteEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonDMSv20160101.DeleteEndpoint",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "EndpointArn": "{{endpoint_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    }
+  ]
+}

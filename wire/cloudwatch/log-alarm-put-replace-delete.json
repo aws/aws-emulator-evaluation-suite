@@ -1,0 +1,913 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudwatch-log-alarm-put-replace-delete",
+  "scenario": "log-alarm-put-replace-delete",
+  "task": "A log alarm over an owned log group is created with tags, read back with its service-managed scheduled query, replaced by a second PutLogAlarm, kept intact when a request asks for more breaching results than it evaluates, then deleted together with its scheduled query.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudwatch",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudwatch"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "log_group",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cloudwatch-lg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cloudwatch-sq-",
+      "suffix_length": 8
+    },
+    {
+      "name": "alarm_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cloudwatch-logalarm-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "alarm_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.LogAlarms[0].AlarmArn"
+      }
+    },
+    {
+      "name": "query_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.LogAlarms[0].ScheduledQueryConfiguration.QueryARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "CreateLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.CreateLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "{{log_group}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"logs.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "scheduled-query-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"logs:StartQuery\", \"logs:StopQuery\", \"logs:GetQueryResults\", \"logs:DescribeLogGroups\"], \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:log-group:{{log_group}}:*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "PutLogAlarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.PutLogAlarm",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmName": "{{alarm_name}}",
+          "ScheduledQueryConfiguration": {
+            "QueryString": "fields @message | filter @message like /timeout/",
+            "LogGroupIdentifiers": [
+              "{{log_group}}"
+            ],
+            "ScheduledQueryRoleARN": "{{role_arn}}",
+            "AggregationExpression": "count(*)",
+            "ScheduleConfiguration": {
+              "ScheduleExpression": "rate(10 minutes)",
+              "StartTimeOffset": 600
+            }
+          },
+          "QueryResultsToEvaluate": 5,
+          "QueryResultsToAlarm": 3,
+          "Threshold": 10.0,
+          "ComparisonOperator": "GreaterThanThreshold",
+          "Tags": [
+            {
+              "Key": "team",
+              "Value": "checkout"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "DescribeAlarms",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.DescribeAlarms",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmNames": [
+            "{{alarm_name}}"
+          ],
+          "AlarmTypes": [
+            "LogAlarm"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompositeAlarms": [],
+          "LogAlarms": [
+            {
+              "ActionsEnabled": true,
+              "AlarmActions": [],
+              "AlarmArn": "arn:aws:cloudwatch:{{region}}:{{account}}:alarm:{{alarm_name}}",
+              "AlarmConfigurationUpdatedTimestamp": "<shaped-not-asserted>",
+              "AlarmName": "{{alarm_name}}",
+              "ComparisonOperator": "GreaterThanThreshold",
+              "CreationId": "<shaped-not-asserted>",
+              "InsufficientDataActions": [],
+              "OKActions": [],
+              "QueryResultsToAlarm": 3,
+              "QueryResultsToEvaluate": 5,
+              "ScheduledQueryConfiguration": {
+                "AggregationExpression": "count(*)",
+                "LogGroupIdentifiers": [
+                  "{{log_group}}"
+                ],
+                "QueryARN": "<shaped-not-asserted>",
+                "QueryString": "fields @message | filter @message like /timeout/",
+                "ScheduleConfiguration": {
+                  "ScheduleExpression": "rate(10 minutes)",
+                  "StartTimeOffset": 600
+                },
+                "ScheduledQueryRoleARN": "{{role_arn}}"
+              },
+              "StateReason": "Unchecked: Initial alarm creation",
+              "StateTransitionedTimestamp": "<shaped-not-asserted>",
+              "StateUpdatedTimestamp": "<shaped-not-asserted>",
+              "StateValue": "INSUFFICIENT_DATA",
+              "Threshold": 10.0
+            }
+          ],
+          "MetricAlarms": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.LogAlarms[0].AlarmConfigurationUpdatedTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LogAlarms[0].ScheduledQueryConfiguration.QueryARN",
+            "policy": "shape:regex:^arn:aws:logs:{{region}}:{{account}}:scheduled-query:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.LogAlarms[0].StateTransitionedTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LogAlarms[0].StateUpdatedTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LogAlarms[0].StateValue",
+            "policy": "shape:regex:^(OK|ALARM|INSUFFICIENT_DATA)$"
+          },
+          {
+            "path": "$.LogAlarms[0].CreationId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9]{13}$"
+          }
+        ],
+        "ignore": [
+          "$.LogAlarms[0].StateReason"
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "logs",
+      "operation": "GetScheduledQuery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.GetScheduledQuery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "identifier": "{{query_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "aggregationExpression": "count(*)",
+          "creationTime": "<shaped-not-asserted>",
+          "endTimeOffset": 0,
+          "executionRoleArn": "{{role_arn}}",
+          "lastUpdatedTime": "<shaped-not-asserted>",
+          "logGroupIdentifiers": [
+            "{{log_group}}"
+          ],
+          "name": "aws/cloudwatch/{{alarm_name}}",
+          "queryLanguage": "CWLI",
+          "queryString": "fields @message | filter @message like /timeout/",
+          "scheduleExpression": "rate(10 minutes)",
+          "scheduleType": "AWS_MANAGED",
+          "scheduledQueryArn": "{{query_arn}}",
+          "startTimeOffset": 600,
+          "state": "ENABLED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.lastUpdatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.ListTagsForResource",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "ResourceARN": "{{alarm_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Tags": [
+            {
+              "Key": "team",
+              "Value": "checkout"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "PutLogAlarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.PutLogAlarm",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmName": "{{alarm_name}}",
+          "AlarmDescription": "error count over the last ten minutes",
+          "ScheduledQueryConfiguration": {
+            "QueryString": "fields @message | filter @message like /refused/",
+            "LogGroupIdentifiers": [
+              "{{log_group}}"
+            ],
+            "ScheduledQueryRoleARN": "{{role_arn}}",
+            "AggregationExpression": "count(*)",
+            "ScheduleConfiguration": {
+              "ScheduleExpression": "rate(10 minutes)",
+              "StartTimeOffset": 600
+            }
+          },
+          "QueryResultsToEvaluate": 3,
+          "QueryResultsToAlarm": 2,
+          "Threshold": 25.0,
+          "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+          "TreatMissingData": "notBreaching",
+          "ActionsEnabled": false
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "PutLogAlarm",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.PutLogAlarm",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmName": "{{alarm_name}}",
+          "ScheduledQueryConfiguration": {
+            "QueryString": "fields @message | filter @message like /timeout/",
+            "LogGroupIdentifiers": [
+              "{{log_group}}"
+            ],
+            "ScheduledQueryRoleARN": "{{role_arn}}",
+            "AggregationExpression": "count(*)",
+            "ScheduleConfiguration": {
+              "ScheduleExpression": "rate(10 minutes)",
+              "StartTimeOffset": 600
+            }
+          },
+          "QueryResultsToEvaluate": 2,
+          "QueryResultsToAlarm": 4,
+          "Threshold": 99.0,
+          "ComparisonOperator": "LessThanThreshold"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "QueryResultsToAlarm must be  smaller or equal than QueryResultsToEvaluate"
+        },
+        "headers": {
+          "x-amzn-query-error": "ValidationError;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "DescribeAlarms",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.DescribeAlarms",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmNames": [
+            "{{alarm_name}}"
+          ],
+          "AlarmTypes": [
+            "LogAlarm"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompositeAlarms": [],
+          "LogAlarms": [
+            {
+              "ActionsEnabled": false,
+              "AlarmActions": [],
+              "AlarmArn": "{{alarm_arn}}",
+              "AlarmConfigurationUpdatedTimestamp": "<shaped-not-asserted>",
+              "AlarmDescription": "error count over the last ten minutes",
+              "AlarmName": "{{alarm_name}}",
+              "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+              "CreationId": "<shaped-not-asserted>",
+              "InsufficientDataActions": [],
+              "OKActions": [],
+              "QueryResultsToAlarm": 2,
+              "QueryResultsToEvaluate": 3,
+              "ScheduledQueryConfiguration": {
+                "AggregationExpression": "count(*)",
+                "LogGroupIdentifiers": [
+                  "{{log_group}}"
+                ],
+                "QueryARN": "{{query_arn}}",
+                "QueryString": "fields @message | filter @message like /refused/",
+                "ScheduleConfiguration": {
+                  "ScheduleExpression": "rate(10 minutes)",
+                  "StartTimeOffset": 600
+                },
+                "ScheduledQueryRoleARN": "{{role_arn}}"
+              },
+              "StateReason": "Unchecked: Initial alarm creation",
+              "StateTransitionedTimestamp": "<shaped-not-asserted>",
+              "StateUpdatedTimestamp": "<shaped-not-asserted>",
+              "StateValue": "INSUFFICIENT_DATA",
+              "Threshold": 25.0,
+              "TreatMissingData": "notBreaching"
+            }
+          ],
+          "MetricAlarms": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.LogAlarms[0].AlarmConfigurationUpdatedTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LogAlarms[0].StateTransitionedTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LogAlarms[0].StateUpdatedTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LogAlarms[0].StateValue",
+            "policy": "shape:regex:^(OK|ALARM|INSUFFICIENT_DATA)$"
+          },
+          {
+            "path": "$.LogAlarms[0].CreationId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9]{13}$"
+          }
+        ],
+        "ignore": [
+          "$.LogAlarms[0].StateReason"
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "DeleteAlarms",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.DeleteAlarms",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmNames": [
+            "{{alarm_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "monitoring",
+      "operation": "DescribeAlarms",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.DescribeAlarms",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmNames": [
+            "{{alarm_name}}"
+          ],
+          "AlarmTypes": [
+            "LogAlarm"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompositeAlarms": [],
+          "LogAlarms": [],
+          "MetricAlarms": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.LogAlarms",
+        "until_count": 0,
+        "max_attempts": 20,
+        "delay": 3
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "logs",
+      "operation": "GetScheduledQuery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.GetScheduledQuery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "identifier": "{{query_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Scheduled query with identifier {{query_arn}} not found"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "monitoring",
+      "operation": "DeleteAlarms",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "GraniteServiceVersion20100801.DeleteAlarms",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "AlarmNames": [
+            "{{alarm_name}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "scheduled-query-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "{{log_group}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

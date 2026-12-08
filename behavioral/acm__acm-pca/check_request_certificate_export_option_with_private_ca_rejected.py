@@ -178,6 +178,7 @@ def run(ctx) -> None:
     control_domain = f"{ctx.unique_name('sim2real-acmexpctl-').lower()}.example.com"
     control_arn = acm.request_certificate(
         DomainName=control_domain,
+        ValidationMethod="DNS",
         CertificateAuthorityArn=ca_arn,
         Tags=[{"Key": "sim2real", "Value": CHECK}],
     )["CertificateArn"]
@@ -194,6 +195,7 @@ def run(ctx) -> None:
     _expect_error(
         lambda: acm.request_certificate(
             DomainName=rejected_domain,
+            ValidationMethod="DNS",
             CertificateAuthorityArn=ca_arn,
             Options={"Export": "ENABLED"},
             Tags=[{"Key": "sim2real", "Value": CHECK}],

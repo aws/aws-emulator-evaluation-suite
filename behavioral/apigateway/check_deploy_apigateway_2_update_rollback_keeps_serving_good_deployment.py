@@ -163,10 +163,10 @@ def run(ctx) -> None:
         f"after rollback the stage points at {stage['deploymentId']!r}, "
         f"expected the original deployment {good_deployment!r}"
     )
-    code = _error_code(lambda: ag.get_deployment(restApiId=api_id, deploymentId=v2_deployment))
-    assert code == "NotFoundException", (
-        f"GetDeployment on the rolled-back replacement {v2_deployment!r} returned {code!r}, "
-        f"expected NotFoundException"
+    gone = _error(lambda: ag.get_deployment(restApiId=api_id, deploymentId=v2_deployment))
+    want_gone = ("NotFoundException", "Invalid Deployment identifier specified")
+    assert gone == want_gone, (
+        f"GetDeployment on the rolled-back replacement returned {gone!r}, expected {want_gone!r}"
     )
     ir = ag.get_integration_response(restApiId=api_id, resourceId=resource_id,
                                      httpMethod="GET", statusCode="200")
@@ -189,19 +189,13 @@ def run(ctx) -> None:
     )
 
 
-class _Succeeded:
-    """Sentinel for a call expected to fail that did not; never equal to an error code."""
-
-    def __repr__(self) -> str:
-        return "<call unexpectedly succeeded>"
-
-
-def _error_code(fn):
+def _error(fn):
+    """(code, message) of the ClientError fn raises; a success raises AssertionError."""
     try:
         fn()
     except ClientError as exc:
-        return exc.response["Error"]["Code"]
-    return _Succeeded()
+        return exc.response["Error"]["Code"], exc.response["Error"].get("Message")
+    raise AssertionError("the call succeeded; expected it to be refused")
 
 
 def _marker(text):
@@ -218,8 +212,7 @@ def _physical_id(cfn, stack_id: str, logical_id: str) -> str:
 
 
 def _apigw_url(ctx, api_id, stage, path=""):
-    """Invoke URL for a deployed stage: the real-AWS execute-api vhost, or the
-    emulator's /_aws/execute-api/<id>/<stage>/ route."""
+    """Invoke URL for a deployed stage, as the target publishes it."""
     return f"{ctx.rest_api_url(api_id, stage)}/{path.lstrip('/')}"
 
 

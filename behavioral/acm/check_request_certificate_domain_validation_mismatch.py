@@ -44,7 +44,7 @@ def run(ctx) -> None:
     control_resp = _retry_throttle(lambda: acm.request_certificate(
         DomainName=control_domain,
         DomainValidationOptions=[{'DomainName': control_domain, 'ValidationDomain': control_domain}],
-        ValidationMethod='EMAIL',
+        ValidationMethod='DNS',
         Tags=[{"Key": "sim2real-owner", "Value": CHECK}],
     ))
     control_arn = control_resp["CertificateArn"]
@@ -59,7 +59,7 @@ def run(ctx) -> None:
         result = acm.request_certificate(
             DomainName=neg_domain,
             DomainValidationOptions=[{'DomainName': other_domain, 'ValidationDomain': other_domain}],
-            ValidationMethod='EMAIL',
+            ValidationMethod='DNS',
         )
     except ClientError as _e:
         code = _e.response.get("Error", {}).get("Code")

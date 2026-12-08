@@ -1,0 +1,879 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "acm-pca-audit-report-delivered-to-own-bucket",
+  "scenario": "audit-report-delivered-to-own-bucket",
+  "task": "An ACTIVE CA writes a JSON audit report of its issuances into a bucket whose policy admits only that CA: the report id and key are returned at once, the report reaches SUCCESS naming the same bucket and key, the object is listed under the CA's prefix, and an unknown report id is not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "acm-pca",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.acmpca"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "ca_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-pca-",
+      "suffix_length": 10
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-pca-audit-",
+      "suffix_length": 10
+    },
+    {
+      "name": "absent_report_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "00000000-0000-4000-8000-",
+      "suffix_length": 12
+    },
+    {
+      "name": "ca_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CertificateAuthorityArn"
+      }
+    },
+    {
+      "name": "ca_csr_b64",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.Csr"
+      },
+      "transform": {
+        "op": "base64"
+      }
+    },
+    {
+      "name": "ca_cert_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.CertificateArn"
+      }
+    },
+    {
+      "name": "ca_cert_b64",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.Certificate"
+      },
+      "transform": {
+        "op": "base64"
+      }
+    },
+    {
+      "name": "ca_cert_pem",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.Certificate"
+      }
+    },
+    {
+      "name": "ca_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CertificateAuthorityArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    },
+    {
+      "name": "report_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 9,
+        "path": "$.AuditReportId"
+      }
+    },
+    {
+      "name": "report_key",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 9,
+        "path": "$.S3Key"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "phase": "setup",
+      "service": "acm-pca",
+      "operation": "CreateCertificateAuthority",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.CreateCertificateAuthority",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityConfiguration": {
+            "KeyAlgorithm": "RSA_2048",
+            "SigningAlgorithm": "SHA256WITHRSA",
+            "Subject": {
+              "CommonName": "{{ca_name}}",
+              "Organization": "Example Corp"
+            }
+          },
+          "CertificateAuthorityType": "ROOT",
+          "KeyStorageSecurityStandard": "FIPS_140_2_LEVEL_3_OR_HIGHER",
+          "UsageMode": "SHORT_LIVED_CERTIFICATE",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "{{ca_name}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CertificateAuthorityArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CertificateAuthorityArn",
+            "policy": "shape:regex:^arn:aws:acm-pca:{{region}}:{{account}}:certificate-authority/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 1,
+      "grade_body": true
+    },
+    {
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 2
+    },
+    {
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "PrivateCaAuditReportWrite",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "acm-pca.amazonaws.com"
+              },
+              "Action": [
+                "s3:PutObject",
+                "s3:PutObjectAcl",
+                "s3:GetBucketAcl",
+                "s3:GetBucketLocation"
+              ],
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}/*",
+                "arn:aws:s3:::{{bucket}}"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": "{{account}}",
+                  "aws:SourceArn": "{{ca_arn}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 3,
+      "expect_status": 204
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "GetCertificateAuthorityCsr",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.GetCertificateAuthorityCsr",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Csr": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Csr",
+            "policy": "shape:regex:^-----BEGIN CERTIFICATE REQUEST-----\\n[A-Za-z0-9+/=\\n]+-----END CERTIFICATE REQUEST-----\\n?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Csr",
+        "until_present": true,
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "index": 4
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "IssueCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.IssueCertificate",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "Csr": "{{ca_csr_b64}}",
+          "SigningAlgorithm": "SHA256WITHRSA",
+          "TemplateArn": "arn:aws:acm-pca:::template/RootCACertificate/V1",
+          "Validity": {
+            "Value": 3,
+            "Type": "DAYS"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CertificateArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CertificateArn",
+            "policy": "shape:regex:^{{ca_arn}}/certificate/[0-9a-f]{32}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 5
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "GetCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.GetCertificate",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "CertificateArn": "{{ca_cert_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Certificate": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Certificate",
+            "policy": "shape:regex:^-----BEGIN CERTIFICATE-----\\n[A-Za-z0-9+/=\\n]+-----END CERTIFICATE-----\\n?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Certificate",
+        "until_present": true,
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "index": 6
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "ImportCertificateAuthorityCertificate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.ImportCertificateAuthorityCertificate",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "Certificate": "{{ca_cert_b64}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 7
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "DescribeCertificateAuthority",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.DescribeCertificateAuthority",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CertificateAuthority": {
+            "Arn": "{{ca_arn}}",
+            "CertificateAuthorityConfiguration": {
+              "KeyAlgorithm": "RSA_2048",
+              "SigningAlgorithm": "SHA256WITHRSA",
+              "Subject": {
+                "CommonName": "{{ca_name}}",
+                "Organization": "Example Corp"
+              }
+            },
+            "CreatedAt": "<shaped-not-asserted>",
+            "KeyStorageSecurityStandard": "FIPS_140_2_LEVEL_3_OR_HIGHER",
+            "LastStateChangeAt": "<shaped-not-asserted>",
+            "NotAfter": "<shaped-not-asserted>",
+            "NotBefore": "<shaped-not-asserted>",
+            "OwnerAccount": "{{account}}",
+            "RevocationConfiguration": {
+              "CrlConfiguration": {
+                "Enabled": false
+              },
+              "OcspConfiguration": {
+                "Enabled": false
+              }
+            },
+            "Serial": "<shaped-not-asserted>",
+            "Status": "ACTIVE",
+            "Type": "ROOT",
+            "UsageMode": "SHORT_LIVED_CERTIFICATE"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CertificateAuthority.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.CertificateAuthority.LastStateChangeAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.CertificateAuthority.NotAfter",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.CertificateAuthority.NotBefore",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.CertificateAuthority.Serial",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.CertificateAuthority.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "index": 8
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "CreateCertificateAuthorityAuditReport",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.CreateCertificateAuthorityAuditReport",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "S3BucketName": "{{bucket}}",
+          "AuditReportResponseFormat": "JSON"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AuditReportId": "<shaped-not-asserted>",
+          "S3Key": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AuditReportId",
+            "policy": "shape:regex:^[a-z0-9]{8}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{12}$"
+          },
+          {
+            "path": "$.S3Key",
+            "policy": "shape:regex:^audit-report/{{ca_id}}/[a-z0-9]{8}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{12}\\.json$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 9
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "DescribeCertificateAuthorityAuditReport",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.DescribeCertificateAuthorityAuditReport",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "AuditReportId": "{{report_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AuditReportStatus": "SUCCESS",
+          "CreatedAt": "<shaped-not-asserted>",
+          "S3BucketName": "{{bucket}}",
+          "S3Key": "{{report_key}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.AuditReportStatus",
+        "until": [
+          "SUCCESS"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "index": 10
+    },
+    {
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&prefix=audit-report%2F{{ca_id}}%2F",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "audit-report/{{ca_id}}/",
+            "KeyCount": "1",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": {
+              "Key": "{{report_key}}",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "<shaped-not-asserted>",
+              "ChecksumAlgorithm": "CRC64NVME",
+              "ChecksumType": "FULL_OBJECT",
+              "Size": "<shaped-not-asserted>",
+              "StorageClass": "STANDARD"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.ETag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents.Size",
+            "policy": "shape:regex:^[1-9][0-9]*$"
+          }
+        ],
+        "ignore": [
+          "$.ListBucketResult.Contents.ChecksumAlgorithm",
+          "$.ListBucketResult.Contents.ChecksumType"
+        ]
+      },
+      "index": 11
+    },
+    {
+      "phase": "task",
+      "service": "acm-pca",
+      "operation": "DescribeCertificateAuthorityAuditReport",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.DescribeCertificateAuthorityAuditReport",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "AuditReportId": "{{absent_report_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Could not find specified Audit Report."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "index": 12,
+      "expect_status": 400
+    },
+    {
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{report_key}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 13,
+      "expect_status": 204
+    },
+    {
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/acm-pca-permission-test-key-private",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 14,
+      "expect_status": 204
+    },
+    {
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "index": 15,
+      "expect_status": 204
+    },
+    {
+      "phase": "teardown",
+      "service": "acm-pca",
+      "operation": "UpdateCertificateAuthority",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.UpdateCertificateAuthority",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "Status": "DISABLED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "index": 16
+    },
+    {
+      "phase": "teardown",
+      "service": "acm-pca",
+      "operation": "DeleteCertificateAuthority",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "ACMPrivateCA.DeleteCertificateAuthority",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CertificateAuthorityArn": "{{ca_arn}}",
+          "PermanentDeletionTimeInDays": 7
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "index": 17
+    }
+  ]
+}

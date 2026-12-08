@@ -1,0 +1,876 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-delete-integration-removes-an-s3-flow-integration",
+  "scenario": "delete-integration-removes-an-s3-flow-integration",
+  "task": "Add an on-demand S3 flow integration to a new domain from a bucket and key the fixture owns, read it back and see the domain list it, delete it, and prove it is gone: a read names the URI as not found, the domain lists no integration and a second delete is refused.",
+  "metadata": {
+    "source": "aws",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpint-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpintb-",
+      "suffix_length": 8
+    },
+    {
+      "name": "flow_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpflow-",
+      "suffix_length": 8
+    },
+    {
+      "name": "object_type_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_roster_",
+      "suffix_length": 8
+    },
+    {
+      "name": "key_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.KeyMetadata.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kms",
+      "operation": "CreateKey",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.CreateKey",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Description": "sim2real flow encryption key",
+          "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"kms:*\",\"Resource\":\"*\"},{\"Effect\":\"Allow\",\"Principal\":{\"Service\":[\"profile.amazonaws.com\",\"appflow.amazonaws.com\"]},\"Action\":[\"kms:GenerateDataKey\",\"kms:Decrypt\",\"kms:CreateGrant\",\"kms:DescribeKey\"],\"Resource\":\"*\"}]}",
+          "Tags": [
+            {
+              "TagKey": "sim2real",
+              "TagValue": "delete-integration"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "KeyMetadata": {
+            "AWSAccountId": "{{account}}",
+            "Arn": "<shaped-not-asserted>",
+            "CreationDate": "<shaped-not-asserted>",
+            "CurrentKeyMaterialId": "<shaped-not-asserted>",
+            "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "Description": "sim2real flow encryption key",
+            "Enabled": true,
+            "EncryptionAlgorithms": [
+              "SYMMETRIC_DEFAULT"
+            ],
+            "KeyId": "<shaped-not-asserted>",
+            "KeyManager": "CUSTOMER",
+            "KeySpec": "SYMMETRIC_DEFAULT",
+            "KeyState": "Enabled",
+            "KeyUsage": "ENCRYPT_DECRYPT",
+            "MultiRegion": false,
+            "Origin": "AWS_KMS"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.KeyMetadata.Arn",
+            "policy": "shape:regex:^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.KeyMetadata.CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.KeyMetadata.CurrentKeyMaterialId",
+            "policy": "shape:regex:^[a-f0-9]{64}$"
+          },
+          {
+            "path": "$.KeyMetadata.KeyId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "appflow.amazonaws.com"
+              },
+              "Action": [
+                "s3:ListBucket",
+                "s3:GetObject"
+              ],
+              "Resource": [
+                "arn:aws:s3:::{{bucket}}",
+                "arn:aws:s3:::{{bucket}}/*"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": "{{account}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/members/roster.csv",
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "memberNo,tier\nM-100,bronze\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "db+ATA==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 14,
+          "Tags": {
+            "sim2real": "delete-integration"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "PutProfileObjectType",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/object-types/{{object_type_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "member roster rows",
+          "Fields": {
+            "memberNo": {
+              "Source": "_source.memberNo",
+              "Target": "_profile.AccountNumber",
+              "ContentType": "STRING"
+            },
+            "tier": {
+              "Source": "_source.tier",
+              "Target": "_profile.Attributes.tier",
+              "ContentType": "STRING"
+            }
+          },
+          "Keys": {
+            "_account": [
+              {
+                "StandardIdentifiers": [
+                  "PROFILE",
+                  "UNIQUE"
+                ],
+                "FieldNames": [
+                  "memberNo"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "PutIntegration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/integrations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ObjectTypeName": "{{object_type_name}}",
+          "Tags": {
+            "sim2real": "delete-integration"
+          },
+          "FlowDefinition": {
+            "FlowName": "{{flow_name}}",
+            "Description": "on demand roster import",
+            "KmsArn": "{{key_arn}}",
+            "SourceFlowConfig": {
+              "ConnectorType": "S3",
+              "SourceConnectorProperties": {
+                "S3": {
+                  "BucketName": "{{bucket}}",
+                  "BucketPrefix": "members"
+                }
+              }
+            },
+            "Tasks": [
+              {
+                "TaskType": "Filter",
+                "SourceFields": [
+                  "memberNo",
+                  "tier"
+                ],
+                "ConnectorOperator": {
+                  "S3": "PROJECTION"
+                }
+              },
+              {
+                "TaskType": "Map",
+                "SourceFields": [
+                  "memberNo"
+                ],
+                "DestinationField": "memberNo",
+                "ConnectorOperator": {
+                  "S3": "NO_OP"
+                }
+              },
+              {
+                "TaskType": "Map",
+                "SourceFields": [
+                  "tier"
+                ],
+                "DestinationField": "tier",
+                "ConnectorOperator": {
+                  "S3": "NO_OP"
+                }
+              }
+            ],
+            "TriggerConfig": {
+              "TriggerType": "OnDemand"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreatedAt": "<shaped-not-asserted>",
+          "DomainName": "{{domain_name}}",
+          "IsUnstructured": null,
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "ObjectTypeName": "{{object_type_name}}",
+          "ObjectTypeNames": null,
+          "Scope": "PROFILE",
+          "Tags": {
+            "sim2real": "delete-integration"
+          },
+          "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}",
+          "WorkflowId": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetIntegration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/integrations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CreatedAt": "<shaped-not-asserted>",
+          "DomainName": "{{domain_name}}",
+          "IsUnstructured": null,
+          "LastUpdatedAt": "<shaped-not-asserted>",
+          "ObjectTypeName": "{{object_type_name}}",
+          "ObjectTypeNames": null,
+          "Scope": "PROFILE",
+          "Stats": {
+            "PendingIngestionObjectCount": 0
+          },
+          "Tags": {
+            "sim2real": "delete-integration"
+          },
+          "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}",
+          "WorkflowId": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "ListIntegrations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/integrations"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "CreatedAt": "<shaped-not-asserted>",
+              "DomainName": "{{domain_name}}",
+              "IsUnstructured": null,
+              "LastUpdatedAt": "<shaped-not-asserted>",
+              "ObjectTypeName": "{{object_type_name}}",
+              "ObjectTypeNames": null,
+              "Scope": "PROFILE",
+              "Tags": {
+                "sim2real": "delete-integration"
+              },
+              "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}",
+              "WorkflowId": null
+            }
+          ],
+          "NextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Items[0].CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Items[0].LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "DeleteIntegration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/integrations/delete",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Message": "Deleted"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "GetIntegration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/integrations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Integration URI (arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}) not found for DomainName ({{domain_name}})"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "ListIntegrations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/integrations"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [],
+          "NextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "DeleteIntegration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/integrations/delete",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Uri": "arn:aws:appflow:{{region}}:{{account}}:flow/{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Integration not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "appflow",
+      "operation": "DeleteFlow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/delete-flow",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}",
+          "forceDelete": true
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "appflow",
+      "operation": "DescribeFlow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describe-flow",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "flowName": "{{flow_name}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/members/roster.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "kms",
+      "operation": "ScheduleKeyDeletion",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "TrentService.ScheduleKeyDeletion",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "KeyId": "{{key_arn}}",
+          "PendingWindowInDays": 7
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

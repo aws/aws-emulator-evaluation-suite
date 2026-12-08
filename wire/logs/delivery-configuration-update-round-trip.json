@@ -1,0 +1,817 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "logs-delivery-configuration-update-round-trip",
+  "scenario": "delivery-configuration-update-round-trip",
+  "task": "A delivery from an event bus's error logs to an S3 bucket starts with the log type's default record fields, delimiter and S3 suffix path; UpdateDeliveryConfiguration replaces the record fields, the delimiter and the S3 suffix path and Hive setting, and GetDelivery then reports the new values. An update naming a field the log type does not offer, or a delivery id that does not exist, is refused and leaves the delivery's configuration as it was, and a deleted delivery is no longer found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "logs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudwatchlogs"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dlvcfg-",
+      "suffix_length": 10
+    },
+    {
+      "name": "bus",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dlvbus-",
+      "suffix_length": 8
+    },
+    {
+      "name": "source",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dlvsrc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "destination",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-logs-dlvdst-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real",
+      "suffix_length": 16
+    },
+    {
+      "name": "bus_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.EventBusArn"
+      }
+    },
+    {
+      "name": "destination_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.deliveryDestination.arn"
+      }
+    },
+    {
+      "name": "delivery_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.delivery.id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "VendedLogWrite",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "delivery.logs.amazonaws.com"
+              },
+              "Action": "s3:PutObject",
+              "Resource": "arn:aws:s3:::{{bucket}}/*",
+              "Condition": {
+                "StringEquals": {
+                  "s3:x-amz-acl": "bucket-owner-full-control",
+                  "aws:SourceAccount": "{{account}}"
+                },
+                "ArnLike": {
+                  "aws:SourceArn": "arn:aws:logs:{{region}}:{{account}}:delivery-source:*"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "events",
+      "operation": "CreateEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.CreateEventBus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{bus}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "PutDeliverySource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDeliverySource",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "name": "{{source}}",
+          "resourceArn": "{{bus_arn}}",
+          "logType": "ERROR_LOGS"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "PutDeliveryDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.PutDeliveryDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "name": "{{destination}}",
+          "outputFormat": "plain",
+          "deliveryDestinationConfiguration": {
+            "destinationResourceArn": "arn:aws:s3:::{{bucket}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "logs",
+      "operation": "CreateDelivery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.CreateDelivery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "deliverySourceName": "{{source}}",
+          "deliveryDestinationArn": "{{destination_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "delivery": {
+            "arn": "<shaped-not-asserted>",
+            "deliveryDestinationArn": "{{destination_arn}}",
+            "deliveryDestinationType": "S3",
+            "deliverySourceName": "{{source}}",
+            "fieldDelimiter": "",
+            "id": "<shaped-not-asserted>",
+            "recordFields": [
+              "resource_arn",
+              "message_timestamp_ms",
+              "event_bus_name",
+              "request_id",
+              "event_id",
+              "invocation_id",
+              "message_type",
+              "log_level",
+              "details",
+              "error"
+            ],
+            "s3DeliveryConfiguration": {
+              "enableHiveCompatiblePath": false,
+              "suffixPath": "{region}/{yyyy}/{MM}/{dd}/{HH}/"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.delivery.id",
+            "policy": "shape:regex:^[0-9A-Za-z]{1,64}$"
+          },
+          {
+            "path": "$.delivery.arn",
+            "policy": "shape:regex:^arn:aws:logs:{{region}}:{{account}}:delivery:[0-9A-Za-z]{1,64}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "logs",
+      "operation": "UpdateDeliveryConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.UpdateDeliveryConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}",
+          "recordFields": [
+            "timestamp",
+            "event_bus_name",
+            "error"
+          ],
+          "fieldDelimiter": ",",
+          "s3DeliveryConfiguration": {
+            "suffixPath": "{event_bus_name}/{yyyy}/{MM}/",
+            "enableHiveCompatiblePath": true
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "logs",
+      "operation": "GetDelivery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.GetDelivery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "delivery": {
+            "arn": "arn:aws:logs:{{region}}:{{account}}:delivery:{{delivery_id}}",
+            "deliveryDestinationArn": "{{destination_arn}}",
+            "deliveryDestinationType": "S3",
+            "deliverySourceName": "{{source}}",
+            "fieldDelimiter": ",",
+            "id": "{{delivery_id}}",
+            "recordFields": [
+              "timestamp",
+              "event_bus_name",
+              "error"
+            ],
+            "s3DeliveryConfiguration": {
+              "enableHiveCompatiblePath": true,
+              "suffixPath": "{event_bus_name}/{yyyy}/{MM}/"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "logs",
+      "operation": "UpdateDeliveryConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.UpdateDeliveryConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}",
+          "recordFields": [
+            "timestamp",
+            "not_a_record_field"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "Provided invalid record fields"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "logs",
+      "operation": "UpdateDeliveryConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.UpdateDeliveryConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{missing_id}}",
+          "recordFields": [
+            "timestamp"
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Requested Delivery does not exist in this account."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "logs",
+      "operation": "GetDelivery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.GetDelivery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "delivery": {
+            "arn": "arn:aws:logs:{{region}}:{{account}}:delivery:{{delivery_id}}",
+            "deliveryDestinationArn": "{{destination_arn}}",
+            "deliveryDestinationType": "S3",
+            "deliverySourceName": "{{source}}",
+            "fieldDelimiter": ",",
+            "id": "{{delivery_id}}",
+            "recordFields": [
+              "timestamp",
+              "event_bus_name",
+              "error"
+            ],
+            "s3DeliveryConfiguration": {
+              "enableHiveCompatiblePath": true,
+              "suffixPath": "{event_bus_name}/{yyyy}/{MM}/"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "logs",
+      "operation": "DeleteDelivery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDelivery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "logs",
+      "operation": "GetDelivery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.GetDelivery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Requested Delivery does not exist in this account."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDelivery",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDelivery",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "id": "{{delivery_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDeliverySource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDeliverySource",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "name": "{{source}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteDeliveryDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteDeliveryDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "name": "{{destination}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "events",
+      "operation": "DeleteEventBus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSEvents.DeleteEventBus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{bus}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/AWSLogs/{{account}}/EventBusLogs/",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/AWSLogs/aws-account-id={{account}}/EventBusLogs/",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

@@ -34,7 +34,7 @@ def run(ctx) -> None:
     region = ctx.region
 
     api_id = apigw.create_rest_api(name=ctx.unique_name("sim2real-tagrace-"))["id"]
-    ctx.on_cleanup(lambda: apigw.delete_rest_api(restApiId=api_id))
+    ctx.on_cleanup(lambda: _drop_rest_api(apigw, api_id))
 
     resource_arn = f"arn:aws:apigateway:{region}::/restapis/{api_id}"
 
@@ -51,6 +51,23 @@ def run(ctx) -> None:
     tags = apigw.get_tags(resourceArn=resource_arn)["tags"]
     for key, value in pairs:
         assert tags.get(key) == value, f"expected tag {key}={value!r}, got tags={tags}"
+    api_tags = apigw.get_rest_api(restApiId=api_id).get("tags") or {}
+    merged = {key: api_tags.get(key) for key, _ in pairs}
+    assert merged == dict(pairs), (
+        f"GetRestApi must carry both concurrently written tags {dict(pairs)!r}, got {merged!r}"
+    )
+
+
+def _drop_rest_api(client, api_id: str) -> None:
+    """DeleteRestApi, retried a bounded number of times while the per-account delete quota throttles."""
+    for attempt in range(8):
+        try:
+            client.delete_rest_api(restApiId=api_id)
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "TooManyRequestsException" or attempt == 7:
+                raise
+            time.sleep(min(20.0, 2.0 * (attempt + 1)))
 
 
 if __name__ == "__main__":

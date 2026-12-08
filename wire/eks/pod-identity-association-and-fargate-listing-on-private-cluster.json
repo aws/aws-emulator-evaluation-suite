@@ -1,0 +1,1574 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "eks-pod-identity-association-and-fargate-listing-on-private-cluster",
+  "scenario": "pod-identity-association-and-fargate-listing-on-private-cluster",
+  "task": "On a new private-endpoint cluster a pod identity association is created with its namespace, service account, role and tags and a server-assigned id, read back and listed under its namespace; a second association for the same namespace and service account conflicts with the first; after deletion the association is not found. A Fargate profile is created with its execution role, subnets, selector and tags, reaches ACTIVE, and is the one name the cluster's profile list holds; after deletion it is not found and the list is empty.",
+  "metadata": {
+    "source": "aws",
+    "service": "eks",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.eks"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control",
+    "depends:aws-managed-policy:AmazonEKSClusterPolicy"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "cluster_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eks-ins-",
+      "suffix_length": 8
+    },
+    {
+      "name": "cluster_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eks-ctl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "pod_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eks-pod-",
+      "suffix_length": 8
+    },
+    {
+      "name": "fargate_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eks-fgx-",
+      "suffix_length": 8
+    },
+    {
+      "name": "fargate_profile",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eks-fgp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateVpcResponse.vpc.vpcId"
+      }
+    },
+    {
+      "name": "subnet_a",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CreateSubnetResponse.subnet.subnetId"
+      }
+    },
+    {
+      "name": "subnet_b",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.CreateSubnetResponse.subnet.subnetId"
+      }
+    },
+    {
+      "name": "cluster_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "pod_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "association_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 11,
+        "path": "$.association.associationId"
+      }
+    },
+    {
+      "name": "fargate_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 7,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "fargate_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 15,
+        "path": "$.fargateProfile.fargateProfileArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateVpc",
+          "Version": "2016-11-15",
+          "CidrBlock": "10.20.0.0/16",
+          "TagSpecification.1.ResourceType": "vpc",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{cluster_name}}",
+          "TagSpecification.1.Tag.2.Key": "sim2real",
+          "TagSpecification.1.Tag.2.Value": "eks-insights-pod-identity"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSubnet",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "CidrBlock": "10.20.1.0/24",
+          "AvailabilityZone": "{{region}}a",
+          "TagSpecification.1.ResourceType": "subnet",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{cluster_name}}-a",
+          "TagSpecification.1.Tag.2.Key": "sim2real",
+          "TagSpecification.1.Tag.2.Value": "eks-insights-pod-identity"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSubnet",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "CidrBlock": "10.20.2.0/24",
+          "AvailabilityZone": "{{region}}b",
+          "TagSpecification.1.ResourceType": "subnet",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{cluster_name}}-b",
+          "TagSpecification.1.Tag.2.Key": "sim2real",
+          "TagSpecification.1.Tag.2.Value": "eks-insights-pod-identity"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{cluster_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"eks.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "AttachRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AttachRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{cluster_role}}",
+          "PolicyArn": "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{pod_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"pods.eks.amazonaws.com\"}, \"Action\": [\"sts:AssumeRole\", \"sts:TagSession\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{fargate_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"eks-fargate-pods.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"ArnLike\": {\"aws:SourceArn\": \"arn:aws:eks:{{region}}:{{account}}:fargateprofile/{{cluster_name}}/*\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{fargate_role}}",
+          "PolicyName": "image-pull",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"ecr:GetAuthorizationToken\", \"ecr:BatchCheckLayerAvailability\", \"ecr:GetDownloadUrlForLayer\", \"ecr:BatchGetImage\"], \"Resource\": \"*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "setup",
+      "service": "eks",
+      "operation": "CreateCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/clusters",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{cluster_name}}",
+          "roleArn": "{{cluster_role_arn}}",
+          "resourcesVpcConfig": {
+            "subnetIds": [
+              "{{subnet_a}}",
+              "{{subnet_b}}"
+            ],
+            "endpointPublicAccess": false,
+            "endpointPrivateAccess": true
+          },
+          "tags": {
+            "sim2real": "eks-insights-pod-identity"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 10,
+      "phase": "setup",
+      "service": "eks",
+      "operation": "DescribeCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.cluster.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "eks",
+      "operation": "CreatePodIdentityAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "namespace": "reporting",
+          "serviceAccount": "report-writer",
+          "roleArn": "{{pod_role_arn}}",
+          "tags": {
+            "team": "reporting"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "association": {
+            "clusterName": "{{cluster_name}}",
+            "namespace": "reporting",
+            "serviceAccount": "report-writer",
+            "roleArn": "{{pod_role_arn}}",
+            "associationArn": "<shaped-not-asserted>",
+            "associationId": "<shaped-not-asserted>",
+            "tags": {
+              "team": "reporting"
+            },
+            "createdAt": "<shaped-not-asserted>",
+            "modifiedAt": "<shaped-not-asserted>",
+            "ownerArn": null,
+            "policy": null,
+            "disableSessionTags": false,
+            "targetRoleArn": null,
+            "externalId": null,
+            "workloadIdentityConfig": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.association.associationId",
+            "policy": "shape:regex:^a-[a-z0-9]{17}$"
+          },
+          {
+            "path": "$.association.associationArn",
+            "policy": "shape:regex:^arn:aws:eks:{{region}}:{{account}}:podidentityassociation/{{cluster_name}}/a-[a-z0-9]{17}$"
+          },
+          {
+            "path": "$.association.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.association.modifiedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "eks",
+      "operation": "DescribePodIdentityAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations/{{association_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "association": {
+            "clusterName": "{{cluster_name}}",
+            "namespace": "reporting",
+            "serviceAccount": "report-writer",
+            "roleArn": "{{pod_role_arn}}",
+            "associationArn": "arn:aws:eks:{{region}}:{{account}}:podidentityassociation/{{cluster_name}}/{{association_id}}",
+            "associationId": "{{association_id}}",
+            "tags": {
+              "team": "reporting"
+            },
+            "createdAt": "<shaped-not-asserted>",
+            "modifiedAt": "<shaped-not-asserted>",
+            "ownerArn": null,
+            "policy": null,
+            "disableSessionTags": false,
+            "targetRoleArn": null,
+            "externalId": null,
+            "workloadIdentityConfig": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.association.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.association.modifiedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "eks",
+      "operation": "ListPodIdentityAssociations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations?namespace=reporting",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "associations": [
+            {
+              "clusterName": "{{cluster_name}}",
+              "namespace": "reporting",
+              "serviceAccount": "report-writer",
+              "associationArn": "arn:aws:eks:{{region}}:{{account}}:podidentityassociation/{{cluster_name}}/{{association_id}}",
+              "associationId": "{{association_id}}",
+              "ownerArn": null,
+              "roleArn": "{{pod_role_arn}}"
+            }
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "eks",
+      "operation": "CreatePodIdentityAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "namespace": "reporting",
+          "serviceAccount": "report-writer",
+          "roleArn": "{{pod_role_arn}}"
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "clusterName": "{{cluster_name}}",
+          "nodegroupName": null,
+          "addonName": null,
+          "message": "Association already exists: {{association_id}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceInUseException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "eks",
+      "operation": "CreateFargateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "fargateProfileName": "{{fargate_profile}}",
+          "podExecutionRoleArn": "{{fargate_role_arn}}",
+          "subnets": [
+            "{{subnet_a}}",
+            "{{subnet_b}}"
+          ],
+          "selectors": [
+            {
+              "namespace": "batch-jobs",
+              "labels": {
+                "queue": "nightly"
+              }
+            }
+          ],
+          "tags": {
+            "owner": "batch"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fargateProfile": {
+            "fargateProfileName": "{{fargate_profile}}",
+            "fargateProfileArn": "<shaped-not-asserted>",
+            "clusterName": "{{cluster_name}}",
+            "createdAt": "<shaped-not-asserted>",
+            "podExecutionRoleArn": "{{fargate_role_arn}}",
+            "subnets": [
+              "{{subnet_a}}",
+              "{{subnet_b}}"
+            ],
+            "selectors": [
+              {
+                "namespace": "batch-jobs",
+                "labels": {
+                  "queue": "nightly"
+                }
+              }
+            ],
+            "status": "<shaped-not-asserted>",
+            "tags": {
+              "owner": "batch"
+            },
+            "health": {
+              "issues": []
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.fargateProfile.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.fargateProfile.fargateProfileArn",
+            "policy": "shape:regex:^arn:aws:eks:{{region}}:{{account}}:fargateprofile/{{cluster_name}}/{{fargate_profile}}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.fargateProfile.status",
+            "policy": "shape:regex:^(CREATING|ACTIVE)$"
+          },
+          {
+            "path": "$.fargateProfile.subnets",
+            "policy": "shape:array-unordered"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "eks",
+      "operation": "DescribeFargateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles/{{fargate_profile}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fargateProfile": {
+            "fargateProfileName": "{{fargate_profile}}",
+            "fargateProfileArn": "{{fargate_arn}}",
+            "clusterName": "{{cluster_name}}",
+            "createdAt": "<shaped-not-asserted>",
+            "podExecutionRoleArn": "{{fargate_role_arn}}",
+            "subnets": [
+              "{{subnet_a}}",
+              "{{subnet_b}}"
+            ],
+            "selectors": [
+              {
+                "namespace": "batch-jobs",
+                "labels": {
+                  "queue": "nightly"
+                }
+              }
+            ],
+            "status": "ACTIVE",
+            "tags": {
+              "owner": "batch"
+            },
+            "health": {
+              "issues": []
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.fargateProfile.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.fargateProfile.subnets",
+            "policy": "shape:array-unordered"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.fargateProfile.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 15
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "eks",
+      "operation": "ListFargateProfiles",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fargateProfileNames": [
+            "{{fargate_profile}}"
+          ],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "eks",
+      "operation": "DeletePodIdentityAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations/{{association_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "association": {
+            "clusterName": "{{cluster_name}}",
+            "namespace": "reporting",
+            "serviceAccount": "report-writer",
+            "roleArn": "{{pod_role_arn}}",
+            "associationArn": "arn:aws:eks:{{region}}:{{account}}:podidentityassociation/{{cluster_name}}/{{association_id}}",
+            "associationId": "{{association_id}}",
+            "tags": {
+              "team": "reporting"
+            },
+            "createdAt": "<shaped-not-asserted>",
+            "modifiedAt": "<shaped-not-asserted>",
+            "ownerArn": null,
+            "policy": null,
+            "disableSessionTags": false,
+            "targetRoleArn": null,
+            "externalId": null,
+            "workloadIdentityConfig": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.association.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.association.modifiedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "eks",
+      "operation": "DescribePodIdentityAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations/{{association_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "clusterName": "{{cluster_name}}",
+          "nodegroupName": null,
+          "fargateProfileName": null,
+          "addonName": null,
+          "subscriptionId": null,
+          "message": "No service account role association found for ID: {{association_id}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 20,
+      "phase": "task",
+      "service": "eks",
+      "operation": "DeleteFargateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles/{{fargate_profile}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fargateProfile": {
+            "fargateProfileName": "{{fargate_profile}}",
+            "fargateProfileArn": "{{fargate_arn}}",
+            "clusterName": "{{cluster_name}}",
+            "createdAt": "<shaped-not-asserted>",
+            "podExecutionRoleArn": "{{fargate_role_arn}}",
+            "subnets": [
+              "{{subnet_a}}",
+              "{{subnet_b}}"
+            ],
+            "selectors": [
+              {
+                "namespace": "batch-jobs",
+                "labels": {
+                  "queue": "nightly"
+                }
+              }
+            ],
+            "status": "DELETING",
+            "tags": {
+              "owner": "batch"
+            },
+            "health": {
+              "issues": []
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.fargateProfile.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.fargateProfile.subnets",
+            "policy": "shape:array-unordered"
+          }
+        ]
+      }
+    },
+    {
+      "index": 21,
+      "phase": "task",
+      "service": "eks",
+      "operation": "DescribeFargateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles/{{fargate_profile}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "clusterName": null,
+          "nodegroupName": null,
+          "fargateProfileName": null,
+          "addonName": null,
+          "subscriptionId": null,
+          "message": "The requested resource does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 15
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 22,
+      "phase": "task",
+      "service": "eks",
+      "operation": "ListFargateProfiles",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "fargateProfileNames": [],
+          "nextToken": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "eks",
+      "operation": "DeletePodIdentityAssociation",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/clusters/{{cluster_name}}/pod-identity-associations/{{association_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "only_if_minted": [
+        "association_id"
+      ],
+      "expect_status": 404
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "eks",
+      "operation": "DeleteFargateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles/{{fargate_profile}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "eks",
+      "operation": "DescribeFargateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}/fargate-profiles/{{fargate_profile}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 15
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "eks",
+      "operation": "DeleteCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/clusters/{{cluster_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "eks",
+      "operation": "DescribeCluster",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/clusters/{{cluster_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 120,
+        "delay": 10
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 28,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DescribeNetworkInterfaces",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeNetworkInterfaces",
+          "Version": "2016-11-15",
+          "Filter.1.Name": "vpc-id",
+          "Filter.1.Value.1": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.DescribeNetworkInterfacesResponse.networkInterfaceSet.item",
+        "until_count": 0,
+        "max_attempts": 60,
+        "delay": 10
+      }
+    },
+    {
+      "index": 29,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSubnet",
+          "Version": "2016-11-15",
+          "SubnetId": "{{subnet_a}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 30,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSubnet",
+          "Version": "2016-11-15",
+          "SubnetId": "{{subnet_b}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 31,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteVpc",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 32,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{pod_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 33,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{fargate_role}}",
+          "PolicyName": "image-pull"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 34,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{fargate_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 35,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DetachRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DetachRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{cluster_role}}",
+          "PolicyArn": "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 36,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{cluster_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

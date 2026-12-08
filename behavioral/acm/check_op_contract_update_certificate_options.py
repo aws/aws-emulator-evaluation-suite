@@ -20,7 +20,7 @@ def run(ctx) -> None:
 
     arn = acm.request_certificate(
         DomainName=domain,
-        ValidationMethod="EMAIL",
+        ValidationMethod="DNS",
         Options={"CertificateTransparencyLoggingPreference": "ENABLED"},
         Tags=[{"Key": "sim2real", "Value": CHECK}],
     )["CertificateArn"]
@@ -28,15 +28,15 @@ def run(ctx) -> None:
 
     before = _wait_fully_populated(acm, arn)
     assert before["Status"] == "PENDING_VALIDATION", f"expected PENDING_VALIDATION, got {before['Status']}"
-    assert before["DomainValidationOptions"][0]["ValidationMethod"] == "EMAIL", (
-        f"expected EMAIL, got {before['DomainValidationOptions'][0]['ValidationMethod']}"
+    assert before["DomainValidationOptions"][0]["ValidationMethod"] == "DNS", (
+        f"expected DNS, got {before['DomainValidationOptions'][0]['ValidationMethod']}"
     )
     export_before = before["Options"].get("Export", "DISABLED")
 
     # boundary 1: cannot migrate the (renewal) validation method before the
     # certificate has been issued
     code_validation_method, message_validation_method = _error(
-        lambda: acm.update_certificate_options(CertificateArn=arn, Options={"ValidationMethod": "DNS"})
+        lambda: acm.update_certificate_options(CertificateArn=arn, Options={"ValidationMethod": "EMAIL"})
     )
     assert code_validation_method == "ValidationException", (
         f"expected ValidationException, got {code_validation_method}"
@@ -57,8 +57,8 @@ def run(ctx) -> None:
     # the forbidden effects did not happen: still pending, method/options unchanged
     still = acm.describe_certificate(CertificateArn=arn)["Certificate"]
     assert still["Status"] == "PENDING_VALIDATION", f"expected PENDING_VALIDATION, got {still['Status']}"
-    assert still["DomainValidationOptions"][0]["ValidationMethod"] == "EMAIL", (
-        f"expected EMAIL, got {still['DomainValidationOptions'][0]['ValidationMethod']}"
+    assert still["DomainValidationOptions"][0]["ValidationMethod"] == "DNS", (
+        f"expected DNS, got {still['DomainValidationOptions'][0]['ValidationMethod']}"
     )
     export_after = still["Options"].get("Export", "DISABLED")
     assert export_after == export_before, f"expected Export unchanged at {export_before}, got {export_after}"

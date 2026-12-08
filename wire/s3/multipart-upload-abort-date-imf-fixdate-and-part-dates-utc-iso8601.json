@@ -1,0 +1,581 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-multipart-upload-abort-date-imf-fixdate-and-part-dates-utc-iso8601",
+  "scenario": "multipart-upload-abort-date-imf-fixdate-and-part-dates-utc-iso8601",
+  "task": "A bucket carries one lifecycle rule that aborts incomplete multipart uploads one day after initiation, transitions objects to STANDARD_IA at one future UTC midnight and expires them at a later one. An upload started under the rule gets one part copied from a small object and is then aborted. The x-amz-abort-date header on CreateMultipartUpload and ListParts is an IMF-fixdate HTTP date in GMT, and the lifecycle Transition Date and Expiration Date, the copied part's LastModified, the upload's Initiated and the listed part's LastModified are UTC ISO 8601 date-times ending in Z with at most millisecond precision.",
+  "metadata": {
+    "source": "recorded",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-mpu-",
+      "suffix_length": 8
+    },
+    {
+      "name": "upload_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.InitiateMultipartUploadResult.UploadId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/source/part-seed.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "bytes copied into the first part"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "PmxWpQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?lifecycle",
+        "headers": {},
+        "body": "<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>abort-staging-uploads</ID><Filter><Prefix>staging/</Prefix></Filter><Status>Enabled</Status><Expiration><Date>2031-01-01T00:00:00Z</Date></Expiration><Transition><Date>2030-01-01T00:00:00Z</Date><StorageClass>STANDARD_IA</StorageClass></Transition><AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketLifecycleConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?lifecycle",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "LifecycleConfiguration": {
+            "Rule": {
+              "ID": "abort-staging-uploads",
+              "Filter": {
+                "Prefix": "staging/"
+              },
+              "Status": "Enabled",
+              "Transition": {
+                "Date": "<shaped-not-asserted>",
+                "StorageClass": "STANDARD_IA"
+              },
+              "Expiration": {
+                "Date": "<shaped-not-asserted>"
+              },
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": "1"
+              }
+            }
+          }
+        },
+        "headers": {
+          "x-amz-transition-default-minimum-object-size": "all_storage_classes_128K",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$headers.content-length"
+        ],
+        "overrides": [
+          {
+            "path": "$.LifecycleConfiguration.Rule.Expiration.Date",
+            "policy": "shape:regex:^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$"
+          },
+          {
+            "path": "$.LifecycleConfiguration.Rule.Transition.Date",
+            "policy": "shape:regex:^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CreateMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}/staging/assembled.bin?uploads",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "InitiateMultipartUploadResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "staging/assembled.bin",
+            "UploadId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-abort-date": "<shaped-not-asserted>",
+          "x-amz-abort-rule-id": "abort-staging-uploads",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.InitiateMultipartUploadResult.UploadId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-abort-date",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPartCopy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/staging/assembled.bin?partNumber=1&uploadId={{upload_id}}",
+        "headers": {
+          "x-amz-copy-source": "/{{bucket}}/source/part-seed.txt"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyPartResult": {
+            "LastModified": "<shaped-not-asserted>",
+            "ETag": "\"50a1ce14c96bea92250b101877e0c7df\""
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata",
+          "$headers.content-length"
+        ],
+        "overrides": [
+          {
+            "path": "$.CopyPartResult.LastModified",
+            "policy": "shape:regex:^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListMultipartUploads",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?uploads&prefix=staging/",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListMultipartUploadsResult": {
+            "Bucket": "{{bucket}}",
+            "KeyMarker": "",
+            "UploadIdMarker": "",
+            "NextKeyMarker": "staging/assembled.bin",
+            "NextUploadIdMarker": "{{upload_id}}",
+            "Prefix": "staging/",
+            "MaxUploads": "1000",
+            "IsTruncated": "false",
+            "Upload": {
+              "Key": "staging/assembled.bin",
+              "UploadId": "{{upload_id}}",
+              "Initiator": {
+                "ID": "<shaped-not-asserted>",
+                "DisplayName": "<shaped-not-asserted>"
+              },
+              "Owner": {
+                "ID": "<shaped-not-asserted>"
+              },
+              "StorageClass": "STANDARD",
+              "Initiated": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Initiator.ID",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::[0-9]{12}:[a-z-]+/.+$"
+          },
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Initiator.DisplayName",
+            "policy": "shape:regex:^[\\w+=,.@/-]+$"
+          },
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Initiated",
+            "policy": "shape:regex:^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/staging/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "staging/assembled.bin",
+            "UploadId": "{{upload_id}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "0",
+            "NextPartNumberMarker": "1",
+            "MaxParts": "1000",
+            "IsTruncated": "false",
+            "Part": {
+              "PartNumber": "1",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "\"50a1ce14c96bea92250b101877e0c7df\"",
+              "Size": "32"
+            }
+          }
+        },
+        "headers": {
+          "x-amz-abort-date": "<shaped-not-asserted>",
+          "x-amz-abort-rule-id": "abort-staging-uploads",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Initiator.ID",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::[0-9]{12}:[a-z-]+/.+$"
+          },
+          {
+            "path": "$.ListPartsResult.Initiator.DisplayName",
+            "policy": "shape:regex:^[\\w+=,.@/-]+$"
+          },
+          {
+            "path": "$.ListPartsResult.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListPartsResult.Part.LastModified",
+            "policy": "shape:regex:^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,3})?Z$"
+          },
+          {
+            "path": "$headers.x-amz-abort-date",
+            "policy": "shape:regex:^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "AbortMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/staging/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/staging/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchUpload",
+            "Message": "The specified upload does not exist. The upload ID may be invalid, or the upload may have been aborted or completed.",
+            "UploadId": "{{upload_id}}",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "AbortMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/staging/assembled.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "optional": true,
+      "only_if_minted": [
+        "upload_id"
+      ],
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/source/part-seed.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    }
+  ]
+}

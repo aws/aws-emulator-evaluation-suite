@@ -1,0 +1,463 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "route53resolver-query-log-config-resource-policy-put-and-read-back",
+  "scenario": "query-log-config-resource-policy-put-and-read-back",
+  "task": "A query logging configuration that writes to its own S3 bucket stores a resource policy granting the owning account the shareable actions on that configuration and returns it, in AWS's normalised form, from GetResolverQueryLogConfigPolicy; a second Put replaces the stored statement, which the next read returns.",
+  "metadata": {
+    "source": "aws",
+    "service": "route53resolver",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.route53resolver"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "log_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-r53r-qlogs-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qlc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-r53r-qlc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qlc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.ResolverQueryLogConfig.Id"
+      }
+    },
+    {
+      "name": "qlc_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.ResolverQueryLogConfig.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{log_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{log_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{log_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "route53resolver",
+      "operation": "CreateResolverQueryLogConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.CreateResolverQueryLogConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{qlc_name}}",
+          "DestinationArn": "arn:aws:s3:::{{log_bucket}}",
+          "CreatorRequestId": "{{$generated_uuid}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "wire-route53resolver-qlc-policy"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResolverQueryLogConfig": {
+            "Arn": "<shaped-not-asserted>",
+            "AssociationCount": 0,
+            "CreationTime": "<shaped-not-asserted>",
+            "CreatorRequestId": "<shaped-not-asserted>",
+            "DestinationArn": "arn:aws:s3:::{{log_bucket}}",
+            "Id": "<shaped-not-asserted>",
+            "Name": "{{qlc_name}}",
+            "OwnerId": "{{account}}",
+            "ShareStatus": "NOT_SHARED",
+            "Status": "CREATING"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ResolverQueryLogConfig.Id",
+            "policy": "shape:regex:^rqlc-[0-9a-z]+$"
+          },
+          {
+            "path": "$.ResolverQueryLogConfig.CreatorRequestId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.ResolverQueryLogConfig.Arn",
+            "policy": "shape:regex:^arn:aws:route53resolver:{{region}}:{{account}}:resolver-query-log-config/rqlc-[0-9a-z]+$"
+          },
+          {
+            "path": "$.ResolverQueryLogConfig.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "route53resolver",
+      "operation": "GetResolverQueryLogConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.GetResolverQueryLogConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResolverQueryLogConfigId": "{{qlc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.ResolverQueryLogConfig.Status",
+        "until": [
+          "CREATED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "PutResolverQueryLogConfigPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.PutResolverQueryLogConfigPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{qlc_arn}}",
+          "ResolverQueryLogConfigPolicy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"OwnerAssociate\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": [\"arn:aws:iam::{{account}}:root\"]}, \"Action\": [\"route53resolver:AssociateResolverQueryLogConfig\", \"route53resolver:DisassociateResolverQueryLogConfig\", \"route53resolver:ListResolverQueryLogConfigs\"], \"Resource\": [\"{{qlc_arn}}\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ReturnValue": true
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "GetResolverQueryLogConfigPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.GetResolverQueryLogConfigPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{qlc_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResolverQueryLogConfigPolicy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"OwnerAssociate\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":[\"route53resolver:AssociateResolverQueryLogConfig\",\"route53resolver:DisassociateResolverQueryLogConfig\",\"route53resolver:ListResolverQueryLogConfigs\"],\"Resource\":\"{{qlc_arn}}\"}]}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "PutResolverQueryLogConfigPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.PutResolverQueryLogConfigPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{qlc_arn}}",
+          "ResolverQueryLogConfigPolicy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"OwnerListOnly\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": [\"arn:aws:iam::{{account}}:root\"]}, \"Action\": [\"route53resolver:ListResolverQueryLogConfigs\"], \"Resource\": [\"{{qlc_arn}}\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ReturnValue": true
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "GetResolverQueryLogConfigPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.GetResolverQueryLogConfigPolicy",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Arn": "{{qlc_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResolverQueryLogConfigPolicy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"OwnerListOnly\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::{{account}}:root\"},\"Action\":\"route53resolver:ListResolverQueryLogConfigs\",\"Resource\":\"{{qlc_arn}}\"}]}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "route53resolver",
+      "operation": "DeleteResolverQueryLogConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.DeleteResolverQueryLogConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResolverQueryLogConfigId": "{{qlc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "route53resolver",
+      "operation": "GetResolverQueryLogConfig",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.GetResolverQueryLogConfig",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "ResolverQueryLogConfigId": "{{qlc_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{log_bucket}}/AWSLogs/{{account}}/",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{log_bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

@@ -1,0 +1,429 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "medialive-stop-multiplex-that-never-started",
+  "scenario": "stop-multiplex-that-never-started",
+  "task": "StopMultiplex on an idle multiplex that was never started has no effect: it answers 202 with the multiplex still IDLE and no running pipeline, a later read agrees, and the multiplex then deletes to DELETED.",
+  "metadata": {
+    "source": "aws",
+    "service": "medialive",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.medialive"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c4",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "mux_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-medialive-mux-",
+      "suffix_length": 8
+    },
+    {
+      "name": "multiplex_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.multiplex.id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "medialive",
+      "operation": "CreateMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/prod/multiplexes",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{mux_name}}",
+          "availabilityZones": [
+            "{{region}}a",
+            "{{region}}b"
+          ],
+          "requestId": "{{$generated_uuid}}",
+          "multiplexSettings": {
+            "transportStreamBitrate": 1000000,
+            "transportStreamId": 7
+          },
+          "tags": {
+            "sim2real": "stop-multiplex-that-never-started"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "medialive",
+      "operation": "DescribeMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prod/multiplexes/{{multiplex_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.state",
+        "until": [
+          "IDLE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "StopMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/prod/multiplexes/{{multiplex_id}}/stop",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "name": "{{mux_name}}",
+          "id": "{{multiplex_id}}",
+          "arn": "arn:aws:medialive:{{region}}:{{account}}:multiplex:{{multiplex_id}}",
+          "availabilityZones": [
+            "{{az}}",
+            "{{region}}b"
+          ],
+          "state": "IDLE",
+          "pipelinesRunningCount": 0,
+          "multiplexSettings": {
+            "transportStreamId": 7,
+            "transportStreamBitrate": 1000000
+          },
+          "tags": {
+            "sim2real": "stop-multiplex-that-never-started"
+          },
+          "programCount": 0,
+          "destinations": [
+            {
+              "mediaConnectSettings": {
+                "entitlementArn": "arn:aws:mediaconnect:{{region}}:{{account}}:entitlement:1-WgwFAQEIBVpTXgtT-c6fcaf6278bc:Multiplex-{{multiplex_id}}-pipeline-0"
+              }
+            },
+            {
+              "mediaConnectSettings": {
+                "entitlementArn": "arn:aws:mediaconnect:{{region}}:{{account}}:entitlement:1-BV1WW1NaAFtSVgsH-9d2743bd6271:Multiplex-{{multiplex_id}}-pipeline-1"
+              }
+            }
+          ],
+          "passthroughInterfaces": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.destinations[0].mediaConnectSettings.entitlementArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:mediaconnect:{{region}}:{{account}}:entitlement:1-[A-Za-z0-9]+-[0-9a-f]+:Multiplex-{{multiplex_id}}-pipeline-0$"
+          },
+          {
+            "path": "$.destinations[1].mediaConnectSettings.entitlementArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:mediaconnect:{{region}}:{{account}}:entitlement:1-[A-Za-z0-9]+-[0-9a-f]+:Multiplex-{{multiplex_id}}-pipeline-1$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "DescribeMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prod/multiplexes/{{multiplex_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "name": "{{mux_name}}",
+          "id": "{{multiplex_id}}",
+          "arn": "arn:aws:medialive:{{region}}:{{account}}:multiplex:{{multiplex_id}}",
+          "availabilityZones": [
+            "{{az}}",
+            "{{region}}b"
+          ],
+          "state": "IDLE",
+          "pipelinesRunningCount": 0,
+          "multiplexSettings": {
+            "transportStreamId": 7,
+            "transportStreamBitrate": 1000000
+          },
+          "tags": {
+            "sim2real": "stop-multiplex-that-never-started"
+          },
+          "programCount": 0,
+          "destinations": [
+            {
+              "mediaConnectSettings": {
+                "entitlementArn": "arn:aws:mediaconnect:{{region}}:{{account}}:entitlement:1-WgwFAQEIBVpTXgtT-c6fcaf6278bc:Multiplex-{{multiplex_id}}-pipeline-0"
+              }
+            },
+            {
+              "mediaConnectSettings": {
+                "entitlementArn": "arn:aws:mediaconnect:{{region}}:{{account}}:entitlement:1-BV1WW1NaAFtSVgsH-9d2743bd6271:Multiplex-{{multiplex_id}}-pipeline-1"
+              }
+            }
+          ],
+          "passthroughInterfaces": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.destinations[0].mediaConnectSettings.entitlementArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:mediaconnect:{{region}}:{{account}}:entitlement:1-[A-Za-z0-9]+-[0-9a-f]+:Multiplex-{{multiplex_id}}-pipeline-0$"
+          },
+          {
+            "path": "$.destinations[1].mediaConnectSettings.entitlementArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:mediaconnect:{{region}}:{{account}}:entitlement:1-[A-Za-z0-9]+-[0-9a-f]+:Multiplex-{{multiplex_id}}-pipeline-1$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.state",
+        "until": [
+          "IDLE"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "DeleteMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/prod/multiplexes/{{multiplex_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 202,
+        "body": {
+          "name": "{{mux_name}}",
+          "id": "{{multiplex_id}}",
+          "arn": "arn:aws:medialive:{{region}}:{{account}}:multiplex:{{multiplex_id}}",
+          "availabilityZones": [
+            "{{az}}",
+            "{{region}}b"
+          ],
+          "state": "DELETING",
+          "pipelinesRunningCount": 0,
+          "multiplexSettings": {
+            "transportStreamId": 7,
+            "transportStreamBitrate": 1000000
+          },
+          "tags": {
+            "sim2real": "stop-multiplex-that-never-started"
+          },
+          "programCount": 0,
+          "destinations": [
+            {
+              "mediaConnectSettings": {
+                "entitlementArn": "arn:aws:mediaconnect:{{region}}:{{account}}:entitlement:1-WgwFAQEIBVpTXgtT-c6fcaf6278bc:Multiplex-{{multiplex_id}}-pipeline-0"
+              }
+            },
+            {
+              "mediaConnectSettings": {
+                "entitlementArn": "arn:aws:mediaconnect:{{region}}:{{account}}:entitlement:1-BV1WW1NaAFtSVgsH-9d2743bd6271:Multiplex-{{multiplex_id}}-pipeline-1"
+              }
+            }
+          ],
+          "passthroughInterfaces": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.destinations[0].mediaConnectSettings.entitlementArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:mediaconnect:{{region}}:{{account}}:entitlement:1-[A-Za-z0-9]+-[0-9a-f]+:Multiplex-{{multiplex_id}}-pipeline-0$"
+          },
+          {
+            "path": "$.destinations[1].mediaConnectSettings.entitlementArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:mediaconnect:{{region}}:{{account}}:entitlement:1-[A-Za-z0-9]+-[0-9a-f]+:Multiplex-{{multiplex_id}}-pipeline-1$"
+          }
+        ]
+      },
+      "expect_status": 202
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "medialive",
+      "operation": "DescribeMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/prod/multiplexes/{{multiplex_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "name": "{{mux_name}}",
+          "id": "{{multiplex_id}}",
+          "arn": "arn:aws:medialive:{{region}}:{{account}}:multiplex:{{multiplex_id}}",
+          "availabilityZones": [
+            "{{az}}",
+            "{{region}}b"
+          ],
+          "state": "DELETED",
+          "pipelinesRunningCount": 0,
+          "multiplexSettings": {
+            "transportStreamId": 7,
+            "transportStreamBitrate": 1000000
+          },
+          "tags": {
+            "sim2real": "stop-multiplex-that-never-started"
+          },
+          "programCount": 0,
+          "destinations": [],
+          "passthroughInterfaces": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.state",
+        "until": [
+          "DELETED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "medialive",
+      "operation": "DeleteMultiplex",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/prod/multiplexes/{{multiplex_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 202,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 202
+    }
+  ]
+}

@@ -55,6 +55,7 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
     resp = _retry_throttle(
         lambda: acm.request_certificate(
             DomainName=domain,
+            ValidationMethod="DNS",
             Tags=[{"Key": "Name", "Value": domain}, {"Key": "sim2real", "Value": CHECK}],
             **kwargs,
         )
@@ -98,7 +99,7 @@ def run(ctx) -> None:
     enters validation instead of being ISSUED, and publishes a CNAME validation record while it is
     PENDING_VALIDATION."""
     acm = ctx.client("acm")
-    arn, domain = _request_cert(ctx, acm, ValidationMethod="DNS")
+    arn, domain = _request_cert(ctx, acm)
     arn_prefix = f"arn:aws:acm:{ctx.region}:{ctx.account}:certificate/"
     assert arn.startswith(arn_prefix), f"expected the certificate ARN to start with {arn_prefix!r}, got {arn!r}"
 

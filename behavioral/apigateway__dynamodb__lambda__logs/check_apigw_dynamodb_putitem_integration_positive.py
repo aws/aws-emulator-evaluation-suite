@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any
 
+import requests
+
 from behavioral_harness import tags
 
 CHECK = "apigw-dynamodb-putitem-integration-positive"
@@ -20,7 +22,7 @@ _REQUEST_TEMPLATE_PUT = """{
 }"""
 
 
-@tags("axis:happy-path", "cap:c2", "concern:data-plane", "concern:e2e", "dp:api", "plane:data")
+@tags("axis:happy-path", "cap:c2", "concern:data-plane", "concern:e2e", "dp:api", "dp:endpoint", "plane:data")
 def run(ctx) -> None:
     """AWS-integration PutItem writes an item visible via a direct GetItem call."""
     table = _create_table(
@@ -41,16 +43,28 @@ def run(ctx) -> None:
 
     result = _poll_until(
         lambda: _invoke(ctx, api_id, resource_id, "POST", body),
-        lambda r: r["status"] == 200,
-        timeout_s=60.0,
+        # The one default integration response maps any DynamoDB answer to 200; a just-created
+        # role's refusal only shows in the body.
+        lambda r: r["status"] == 200 and _error_type(r["body"]) is None,
+        timeout_s=120.0,
         interval_s=3.0,
     )
     assert result["status"] == 200, result["body"]
 
     ddb = ctx.client("dynamodb")
-    got = ddb.get_item(TableName=table["name"], Key={"id": {"S": item_id}})
+    got = ddb.get_item(TableName=table["name"], Key={"id": {"S": item_id}}, ConsistentRead=True)
     assert "Item" in got, "item was not written by the API Gateway integration"
     assert got["Item"]["value"]["S"] == "hello-from-apigw", got["Item"]
+
+    stage_url = _deploy_stage(ctx, api_id)
+    stage_id = ctx.unique_name("sim2real-stage-item-")
+    served = _stage_post(ctx, f"{stage_url}/items",
+                         json.dumps({"id": stage_id, "value": "via-stage"}), want=200)
+    assert json.loads(served[1]) == {}, f"the stage's PutItem answer was {served!r}, expected 200 {{}}"
+    got_stage = ddb.get_item(TableName=table["name"], Key={"id": {"S": stage_id}}, ConsistentRead=True)
+    assert got_stage.get("Item", {}).get("value", {}).get("S") == "via-stage", (
+        f"the item written through the deployed stage was not stored: {got_stage!r}"
+    )
 
 
 def _uname(ctx: Any, kind: str) -> str:
@@ -173,6 +187,40 @@ def _poll_until(probe, predicate, timeout_s: float = 60.0, interval_s: float = 3
             return last
         time.sleep(interval_s)
     raise AssertionError(f"condition not met within {timeout_s}s; last={last!r}")
+
+
+def _error_type(body: str) -> str | None:
+    """The ``__type`` of a DynamoDB error body, or None for a body that is not one."""
+    try:
+        return json.loads(body).get("__type")
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _deploy_stage(ctx, api_id: str) -> str:
+    """Deploy the API to a stage and return its invoke URL."""
+    apigw = ctx.client("apigateway")
+    apigw.create_deployment(restApiId=api_id, stageName="live")
+    ctx.on_cleanup(lambda: apigw.delete_stage(restApiId=api_id, stageName="live"))
+    return ctx.api_url(api_id, "live")
+
+
+def _stage_post(ctx, url: str, body: str, want: int, timeout_s: float = 120.0) -> tuple[int, str]:
+    """POST body to the deployed stage until it answers ``want``; a new stage answers 403 or 404 first."""
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while True:
+        try:
+            resp = requests.post(url, data=body, headers={"Content-Type": "application/json"},
+                                 timeout=20, verify=ctx.http_verify)
+            last = (resp.status_code, resp.text)
+        except requests.ConnectionError as exc:
+            last = (None, repr(exc))
+        if last[0] == want:
+            return last
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"POST {url} never answered {want} within {timeout_s}s; last={last!r}")
+        time.sleep(2.0)
 
 
 if __name__ == "__main__":

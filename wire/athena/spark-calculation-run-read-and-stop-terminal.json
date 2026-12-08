@@ -1,0 +1,956 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-spark-calculation-run-read-and-stop-terminal",
+  "scenario": "spark-calculation-run-read-and-stop-terminal",
+  "task": "A PySpark calculation submitted to an idle session of the fixture's own Spark workgroup completes; its status, its full description with the S3 result locations, its code block and its listing under a COMPLETED state filter all report it, a CANCELED filter lists nothing, and stopping the completed calculation succeeds without changing its state.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "athena",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.athena"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "cap:c4",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-spark-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-calc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "workgroup_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-spark-wg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "session_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.SessionId"
+      }
+    },
+    {
+      "name": "calc_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.CalculationExecutionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"athena.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "spark-calculation"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "spark-session-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\", \"s3:ListBucket\", \"s3:GetBucketLocation\"], \"Resource\": [\"arn:aws:s3:::{{bucket_name}}\", \"arn:aws:s3:::{{bucket_name}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"athena:GetWorkGroup\", \"athena:GetSession\", \"athena:GetSessionStatus\", \"athena:TerminateSession\", \"athena:StartCalculationExecution\", \"athena:GetCalculationExecution\", \"athena:GetCalculationExecutionStatus\", \"athena:GetCalculationExecutionCode\", \"athena:ListCalculationExecutions\", \"athena:StopCalculationExecution\", \"athena:ListExecutors\"], \"Resource\": \"arn:aws:athena:{{region}}:{{account}}:workgroup/{{workgroup_name}}\"}, {\"Effect\": \"Allow\", \"Action\": \"cloudwatch:PutMetricData\", \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"cloudwatch:namespace\": \"AmazonAthenaForApacheSpark\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.CreateWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{workgroup_name}}",
+          "Description": "Spark workgroup for one calculation",
+          "Configuration": {
+            "EngineVersion": {
+              "SelectedEngineVersion": "PySpark engine version 3"
+            },
+            "ExecutionRole": "{{role_arn}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bucket_name}}/calc/"
+            }
+          },
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "spark-calculation"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "StartSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup_name}}",
+          "Description": "session for one calculation",
+          "EngineConfiguration": {
+            "CoordinatorDpuSize": 1,
+            "MaxConcurrentDpus": 2,
+            "DefaultExecutorDpuSize": 1
+          },
+          "SessionIdleTimeoutInMinutes": 15,
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "GetSessionStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetSessionStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "poll": {
+        "path": "$.Status.State",
+        "until": [
+          "IDLE"
+        ],
+        "fail_on": [
+          "FAILED",
+          "TERMINATED",
+          "DEGRADED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartCalculationExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartCalculationExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}",
+          "Description": "sum of the first seven squares",
+          "CodeBlock": "squares = [n * n for n in range(1, 8)]\nprint(sum(squares))",
+          "ClientRequestToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CalculationExecutionId": "<shaped-not-asserted>",
+          "State": "CREATED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CalculationExecutionId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.State",
+            "policy": "shape:regex:^(CREATING|CREATED|QUEUED|RUNNING|COMPLETED)$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetCalculationExecutionStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetCalculationExecutionStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CalculationExecutionId": "{{calc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Statistics": {
+            "DpuExecutionInMillis": 1,
+            "Progress": "0.0"
+          },
+          "Status": {
+            "CompletionDateTime": "<shaped-not-asserted>",
+            "State": "COMPLETED",
+            "SubmissionDateTime": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Statistics.DpuExecutionInMillis",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.Status.State",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELED"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetCalculationExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetCalculationExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CalculationExecutionId": "{{calc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CalculationExecutionId": "{{calc_id}}",
+          "Description": "sum of the first seven squares",
+          "Result": {
+            "ResultS3Uri": "s3://{{bucket_name}}/calc/session/{{session_id}}/{{calc_id}}/results",
+            "ResultType": "application/vnd.aws.athena.v1+json",
+            "StdErrorS3Uri": "s3://{{bucket_name}}/calc/session/{{session_id}}/{{calc_id}}/stderr",
+            "StdOutS3Uri": "s3://{{bucket_name}}/calc/session/{{session_id}}/{{calc_id}}/stdout"
+          },
+          "SessionId": "{{session_id}}",
+          "Statistics": {
+            "DpuExecutionInMillis": 1,
+            "Progress": "0.0"
+          },
+          "Status": {
+            "CompletionDateTime": "<shaped-not-asserted>",
+            "State": "COMPLETED",
+            "SubmissionDateTime": "<shaped-not-asserted>"
+          },
+          "WorkingDirectory": "s3://{{bucket_name}}/calc/"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Statistics.DpuExecutionInMillis",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket_name}}/calc/session/{{session_id}}/{{calc_id}}/stdout",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": 140,
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc64nvme": "VDfwaVmhxaA=",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "application/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetCalculationExecutionCode",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetCalculationExecutionCode",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CalculationExecutionId": "{{calc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CodeBlock": "squares = [n * n for n in range(1, 8)]\nprint(sum(squares))"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListCalculationExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListCalculationExecutions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}",
+          "StateFilter": "COMPLETED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Calculations": [
+            {
+              "CalculationExecutionId": "{{calc_id}}",
+              "Description": "sum of the first seven squares",
+              "Status": {
+                "CompletionDateTime": "<shaped-not-asserted>",
+                "State": "COMPLETED",
+                "SubmissionDateTime": "<shaped-not-asserted>"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Calculations[0].Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Calculations[0].Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "athena",
+      "operation": "ListCalculationExecutions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.ListCalculationExecutions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}",
+          "StateFilter": "CANCELED"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Calculations": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StopCalculationExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StopCalculationExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CalculationExecutionId": "{{calc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "State": "COMPLETED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetCalculationExecutionStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetCalculationExecutionStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CalculationExecutionId": "{{calc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Statistics": {
+            "DpuExecutionInMillis": 1,
+            "Progress": "0.0"
+          },
+          "Status": {
+            "CompletionDateTime": "<shaped-not-asserted>",
+            "State": "COMPLETED",
+            "SubmissionDateTime": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Statistics.DpuExecutionInMillis",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "TerminateSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.TerminateSession",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "GetSessionStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetSessionStatus",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "SessionId": "{{session_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "poll": {
+        "path": "$.Status.State",
+        "until": [
+          "TERMINATED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{workgroup_name}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket_name}}?delete",
+        "headers": {},
+        "body": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Quiet>true</Quiet><Object><Key>calc/session/{{session_id}}/{{calc_id}}/stdout</Key></Object><Object><Key>calc/session/{{session_id}}/{{calc_id}}/stderr</Key></Object><Object><Key>calc/session/{{session_id}}/{{calc_id}}/results</Key></Object></Delete>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "spark-session-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    }
+  ]
+}

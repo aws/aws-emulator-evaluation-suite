@@ -1,0 +1,810 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lightsail-disk-snapshot-restore-lifecycle",
+  "scenario": "disk-snapshot-restore-lifecycle",
+  "task": "A block storage disk is read back once available, snapshotted, and the completed snapshot names its source disk and size; a restore to a valid disk size smaller than the snapshot is refused while a larger restore yields a new disk of the requested size; the deleted snapshot then reads as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "lightsail",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lightsail"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "source_disk",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lightsail-disk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "restored_disk",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lightsail-rdisk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "undersized_disk",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lightsail-sdisk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "snapshot",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lightsail-dsnap-",
+      "suffix_length": 8
+    },
+    {
+      "name": "source_disk_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.disk.arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "lightsail",
+      "operation": "CreateDisk",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.CreateDisk",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{source_disk}}",
+          "availabilityZone": "{{az}}",
+          "sizeInGb": 16,
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "disk-snapshot-restore-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetDisk",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetDisk",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{source_disk}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "disk": {
+            "arn": "<shaped-not-asserted>",
+            "attachmentState": "detached",
+            "createdAt": "<shaped-not-asserted>",
+            "iops": 100,
+            "isAttached": false,
+            "isSystemDisk": false,
+            "location": {
+              "availabilityZone": "{{az}}",
+              "regionName": "{{region}}"
+            },
+            "name": "{{source_disk}}",
+            "resourceType": "Disk",
+            "sizeInGb": 16,
+            "state": "available",
+            "supportCode": "<shaped-not-asserted>",
+            "tags": [
+              {
+                "key": "sim2real",
+                "value": "disk-snapshot-restore-lifecycle"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.disk.arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:lightsail:[a-z0-9-]+:[0-9]{12}:Disk/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.disk.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.disk.supportCode",
+            "policy": "shape:regex:^[0-9]{12}/(vol|snap)-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.disk.state",
+        "until": [
+          "available"
+        ],
+        "fail_on": [
+          "error"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "CreateDiskSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.CreateDiskSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{source_disk}}",
+          "diskSnapshotName": "{{snapshot}}",
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "disk-snapshot-restore-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "operations": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "id": "<shaped-not-asserted>",
+              "isTerminal": false,
+              "location": {
+                "availabilityZone": "all",
+                "regionName": "{{region}}"
+              },
+              "operationDetails": "{{source_disk}}",
+              "operationType": "CreateDiskSnapshot",
+              "resourceName": "{{snapshot}}",
+              "resourceType": "DiskSnapshot",
+              "status": "Started",
+              "statusChangedAt": "<shaped-not-asserted>"
+            },
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "id": "<shaped-not-asserted>",
+              "isTerminal": false,
+              "location": {
+                "availabilityZone": "{{az}}",
+                "regionName": "{{region}}"
+              },
+              "operationDetails": "{{snapshot}}",
+              "operationType": "CreateDiskSnapshot",
+              "resourceName": "{{source_disk}}",
+              "resourceType": "Disk",
+              "status": "Started",
+              "statusChangedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.operations[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.operations[0].id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.operations[0].statusChangedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.operations[1].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.operations[1].id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.operations[1].statusChangedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetDiskSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetDiskSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskSnapshotName": "{{snapshot}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "diskSnapshot": {
+            "arn": "<shaped-not-asserted>",
+            "createdAt": "<shaped-not-asserted>",
+            "fromDiskArn": "{{source_disk_arn}}",
+            "fromDiskName": "{{source_disk}}",
+            "isFromAutoSnapshot": false,
+            "location": {
+              "availabilityZone": "all",
+              "regionName": "{{region}}"
+            },
+            "name": "{{snapshot}}",
+            "progress": "100%",
+            "resourceType": "DiskSnapshot",
+            "sizeInGb": 16,
+            "state": "completed",
+            "supportCode": "<shaped-not-asserted>",
+            "tags": [
+              {
+                "key": "sim2real",
+                "value": "disk-snapshot-restore-lifecycle"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.diskSnapshot.arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:lightsail:[a-z0-9-]+:[0-9]{12}:DiskSnapshot/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.diskSnapshot.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.diskSnapshot.supportCode",
+            "policy": "shape:regex:^[0-9]{12}/(vol|snap)-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.diskSnapshot.state",
+        "until": [
+          "completed"
+        ],
+        "fail_on": [
+          "error"
+        ],
+        "max_attempts": 120,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "CreateDiskFromSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.CreateDiskFromSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{undersized_disk}}",
+          "diskSnapshotName": "{{snapshot}}",
+          "availabilityZone": "{{az}}",
+          "sizeInGb": 8,
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "disk-snapshot-restore-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidInputException",
+          "code": "InvalidParams",
+          "message": "You can't create a new disk that's smaller than the source disk snapshot."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "CreateDiskFromSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.CreateDiskFromSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{restored_disk}}",
+          "diskSnapshotName": "{{snapshot}}",
+          "availabilityZone": "{{az}}",
+          "sizeInGb": 32,
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "disk-snapshot-restore-lifecycle"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "operations": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "id": "<shaped-not-asserted>",
+              "isTerminal": false,
+              "location": {
+                "availabilityZone": "{{az}}",
+                "regionName": "{{region}}"
+              },
+              "operationType": "CreateDiskFromSnapshot",
+              "resourceName": "{{restored_disk}}",
+              "resourceType": "Disk",
+              "status": "Started",
+              "statusChangedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.operations[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.operations[0].id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.operations[0].statusChangedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetDisk",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetDisk",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{restored_disk}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "disk": {
+            "arn": "<shaped-not-asserted>",
+            "attachmentState": "detached",
+            "createdAt": "<shaped-not-asserted>",
+            "iops": 100,
+            "isAttached": false,
+            "isSystemDisk": false,
+            "location": {
+              "availabilityZone": "{{az}}",
+              "regionName": "{{region}}"
+            },
+            "name": "{{restored_disk}}",
+            "resourceType": "Disk",
+            "sizeInGb": 32,
+            "state": "available",
+            "supportCode": "<shaped-not-asserted>",
+            "tags": [
+              {
+                "key": "sim2real",
+                "value": "disk-snapshot-restore-lifecycle"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.disk.arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:lightsail:[a-z0-9-]+:[0-9]{12}:Disk/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.disk.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.disk.supportCode",
+            "policy": "shape:regex:^[0-9]{12}/(vol|snap)-[0-9a-f]{8,17}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.disk.state",
+        "until": [
+          "available"
+        ],
+        "fail_on": [
+          "error"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "DeleteDiskSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteDiskSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskSnapshotName": "{{snapshot}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "operations": [
+            {
+              "createdAt": "<shaped-not-asserted>",
+              "id": "<shaped-not-asserted>",
+              "isTerminal": true,
+              "location": {
+                "availabilityZone": "all",
+                "regionName": "{{region}}"
+              },
+              "operationDetails": "",
+              "operationType": "DeleteDiskSnapshot",
+              "resourceName": "{{snapshot}}",
+              "resourceType": "DiskSnapshot",
+              "status": "Succeeded",
+              "statusChangedAt": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.operations[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.operations[0].id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.operations[0].statusChangedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "lightsail",
+      "operation": "GetDiskSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.GetDiskSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskSnapshotName": "{{snapshot}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "NotFoundException",
+          "code": "DoesNotExist",
+          "message": "The DiskSnapshot does not exist: {{snapshot}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "NotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "lightsail",
+      "operation": "DeleteDisk",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteDisk",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{restored_disk}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "lightsail",
+      "operation": "DeleteDisk",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteDisk",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{source_disk}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "lightsail",
+      "operation": "DeleteDisk",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteDisk",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskName": "{{undersized_disk}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "lightsail",
+      "operation": "DeleteDiskSnapshot",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Lightsail_20161128.DeleteDiskSnapshot",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "diskSnapshotName": "{{snapshot}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    }
+  ]
+}

@@ -1,0 +1,479 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "customer-profiles-batch-get-calculated-attribute-for-profile-values-and-errors",
+  "scenario": "batch-get-calculated-attribute-for-profile-values-and-errors",
+  "task": "Define a MAXIMUM calculated attribute over a custom object type, ingest two visits for one profile, and read the attribute in one batch for that profile and an id the domain never held: the profile gets the larger value and the unknown id an error entry; a batch read of an attribute the domain never defined is refused.",
+  "metadata": {
+    "source": "aws",
+    "service": "customer-profiles",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.customerprofiles"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cpcalc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "attr_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_longest_",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_attr",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_undefined_",
+      "suffix_length": 8
+    },
+    {
+      "name": "card",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "card-",
+      "suffix_length": 10
+    },
+    {
+      "name": "never_profile",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "0",
+      "suffix_length": 31
+    },
+    {
+      "name": "profile_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 5,
+        "path": "$.ProfileId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DefaultExpirationDays": 9,
+          "Tags": {
+            "sim2real": "batch-get-calculated-attribute"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "PutProfileObjectType",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/object-types/Visit",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "store visits with minutes spent",
+          "Fields": {
+            "card": {
+              "Source": "_source.card",
+              "Target": "_profile.AccountNumber",
+              "ContentType": "STRING"
+            },
+            "visitId": {
+              "Source": "_source.visitId",
+              "Target": "_profile.Attributes.visitId",
+              "ContentType": "STRING"
+            },
+            "minutes": {
+              "Source": "_source.minutes",
+              "Target": "_profile.Attributes.minutes",
+              "ContentType": "NUMBER"
+            }
+          },
+          "Keys": {
+            "_account": [
+              {
+                "StandardIdentifiers": [
+                  "PROFILE"
+                ],
+                "FieldNames": [
+                  "card"
+                ]
+              }
+            ],
+            "visitKey": [
+              {
+                "StandardIdentifiers": [
+                  "UNIQUE"
+                ],
+                "FieldNames": [
+                  "visitId"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/calculated-attributes/{{attr_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "DisplayName": "longest visit",
+          "AttributeDetails": {
+            "Attributes": [
+              {
+                "Name": "minutes"
+              }
+            ],
+            "Expression": "{Visit.minutes}"
+          },
+          "Statistic": "MAXIMUM"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "GetCalculatedAttributeDefinition",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domains/{{domain_name}}/calculated-attributes/{{attr_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "CreateProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/profiles",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "AccountNumber": "{{card}}",
+          "FirstName": "Martha"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ProfileId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ProfileId",
+            "policy": "shape:regex:^[a-f0-9]{32}$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "PutProfileObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/profiles/objects",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ObjectTypeName": "Visit",
+          "Object": "{\"card\": \"{{card}}\", \"visitId\": \"v-1\", \"minutes\": 25}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "customer-profiles",
+      "operation": "PutProfileObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/domains/{{domain_name}}/profiles/objects",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ObjectTypeName": "Visit",
+          "Object": "{\"card\": \"{{card}}\", \"visitId\": \"v-2\", \"minutes\": 40}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "BatchGetCalculatedAttributeForProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/calculated-attributes/{{attr_name}}/batch-get-for-profiles",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ProfileIds": [
+            "{{profile_id}}",
+            "{{never_profile}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CalculatedAttributeValues": [
+            {
+              "CalculatedAttributeName": "{{attr_name}}",
+              "DisplayName": "longest visit",
+              "IsDataPartial": "false",
+              "LastObjectTimestamp": "<shaped-not-asserted>",
+              "ProfileId": "{{profile_id}}",
+              "Value": "40"
+            }
+          ],
+          "ConditionOverrides": null,
+          "Errors": [
+            {
+              "Code": "404",
+              "Message": "Profile was not found in domain",
+              "ProfileId": "{{never_profile}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.CalculatedAttributeValues[0].LastObjectTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.CalculatedAttributeValues[0].Value",
+        "max_attempts": 90,
+        "delay": 3,
+        "until": [
+          "40"
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "customer-profiles",
+      "operation": "BatchGetCalculatedAttributeForProfile",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domains/{{domain_name}}/calculated-attributes/{{missing_attr}}/batch-get-for-profiles",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ProfileIds": [
+            "{{profile_id}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Calculated attribute definition with name {{missing_attr}} not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "customer-profiles",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domains/{{domain_name}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

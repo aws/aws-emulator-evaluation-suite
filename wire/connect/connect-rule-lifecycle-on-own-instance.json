@@ -1,0 +1,779 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "connect-rule-lifecycle-on-own-instance",
+  "scenario": "rule-lifecycle",
+  "task": "On a new instance, a real-time call analysis rule whose only action is an EventBridge event is refused, and so is one whose function's top-level operator is a comparison rather than AND or OR; the draft rule with both fixed is created, read back with its function and actions, listed under its event source and draft status but not under published, refused a second time under the same name, then deleted, after which reading, listing and deleting it again find nothing.",
+  "metadata": {
+    "source": "aws",
+    "service": "connect",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.connect"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "instance_alias",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-connect-rule-",
+      "suffix_length": 8
+    },
+    {
+      "name": "rule_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rule-",
+      "suffix_length": 8
+    },
+    {
+      "name": "event_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-event-",
+      "suffix_length": 8
+    },
+    {
+      "name": "instance_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.Id"
+      }
+    },
+    {
+      "name": "rule_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.RuleId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "agent-sequence"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "CreateInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/instance",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "IdentityManagementType": "CONNECT_MANAGED",
+          "InstanceAlias": "{{instance_alias}}",
+          "InboundCallsEnabled": false,
+          "OutboundCallsEnabled": false,
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Instance.InstanceStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATION_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreateRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/rules/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{rule_name}}",
+          "TriggerEventSource": {
+            "EventSourceName": "OnRealTimeCallAnalysisAvailable"
+          },
+          "Function": "{\"Version\": \"2022-11-25\", \"RuleFunction\": {\"Operator\": \"AND\", \"Operands\": [{\"Operator\": \"CONTAINS_ANY\", \"Operands\": [\"cancel\"], \"ComparisonValue\": \"$.ContactLens.RealTimeCall.ExactMatch.Transcript\", \"FilterClause\": {\"LogicOperator\": \"AND\", \"Filters\": [{\"Type\": \"ParticipantRole\", \"Data\": \"CUSTOMER\"}]}, \"Negate\": false}]}}",
+          "Actions": [
+            {
+              "ActionType": "GENERATE_EVENTBRIDGE_EVENT",
+              "EventBridgeAction": {
+                "Name": "{{event_name}}"
+              }
+            }
+          ],
+          "PublishStatus": "DRAFT",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Assign Contact Category Action is required for a Contact Lens Rule",
+          "statusCode": 400,
+          "type": "InvalidRequestException"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreateRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/rules/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{rule_name}}",
+          "TriggerEventSource": {
+            "EventSourceName": "OnRealTimeCallAnalysisAvailable"
+          },
+          "Function": "{\"Version\": \"2022-11-25\", \"RuleFunction\": {\"Operator\": \"CONTAINS_ANY\", \"Operands\": [\"cancel\"], \"ComparisonValue\": \"$.ContactLens.RealTimeCall.ExactMatch.Transcript\", \"FilterClause\": {\"LogicOperator\": \"AND\", \"Filters\": [{\"Type\": \"ParticipantRole\", \"Data\": \"CUSTOMER\"}]}, \"Negate\": false}}",
+          "Actions": [
+            {
+              "ActionType": "ASSIGN_CONTACT_CATEGORY",
+              "AssignContactCategoryAction": {}
+            },
+            {
+              "ActionType": "GENERATE_EVENTBRIDGE_EVENT",
+              "EventBridgeAction": {
+                "Name": "{{event_name}}"
+              }
+            }
+          ],
+          "PublishStatus": "DRAFT",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "\"Operator\" must be one of &#x5b;OR, AND&#x5d;",
+          "statusCode": 400,
+          "type": "InvalidRequestException"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreateRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/rules/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{rule_name}}",
+          "TriggerEventSource": {
+            "EventSourceName": "OnRealTimeCallAnalysisAvailable"
+          },
+          "Function": "{\"Version\": \"2022-11-25\", \"RuleFunction\": {\"Operator\": \"AND\", \"Operands\": [{\"Operator\": \"CONTAINS_ANY\", \"Operands\": [\"cancel\"], \"ComparisonValue\": \"$.ContactLens.RealTimeCall.ExactMatch.Transcript\", \"FilterClause\": {\"LogicOperator\": \"AND\", \"Filters\": [{\"Type\": \"ParticipantRole\", \"Data\": \"CUSTOMER\"}]}, \"Negate\": false}]}}",
+          "Actions": [
+            {
+              "ActionType": "ASSIGN_CONTACT_CATEGORY",
+              "AssignContactCategoryAction": {}
+            },
+            {
+              "ActionType": "GENERATE_EVENTBRIDGE_EVENT",
+              "EventBridgeAction": {
+                "Name": "{{event_name}}"
+              }
+            }
+          ],
+          "PublishStatus": "DRAFT",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuleId": "<shaped-not-asserted>",
+          "RuleArn": "arn:aws:connect:{{region}}:{{account}}:instance/{{instance_id}}/rule/c530686f-5bee-45f1-b95a-0f9e5b4adc48"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.RuleId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.RuleArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:connect:[a-z0-9-]+:[0-9]{12}:instance/[0-9a-f-]{36}/rule/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribeRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/rules/{{instance_id}}/{{rule_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Rule": {
+            "Name": "{{rule_name}}",
+            "RuleId": "{{rule_id}}",
+            "RuleArn": "arn:aws:connect:{{region}}:{{account}}:instance/{{instance_id}}/rule/{{rule_id}}",
+            "TriggerEventSource": {
+              "EventSourceName": "OnRealTimeCallAnalysisAvailable"
+            },
+            "PublishStatus": "DRAFT",
+            "Function": "{\"Version\": \"2022-11-25\", \"RuleFunction\": {\"Operator\": \"AND\", \"Operands\": [{\"Operator\": \"CONTAINS_ANY\", \"Operands\": [\"cancel\"], \"ComparisonValue\": \"$.ContactLens.RealTimeCall.ExactMatch.Transcript\", \"FilterClause\": {\"LogicOperator\": \"AND\", \"Filters\": [{\"Type\": \"ParticipantRole\", \"Data\": \"CUSTOMER\"}]}, \"Negate\": false}]}}",
+            "Actions": [
+              {
+                "ActionType": "ASSIGN_CONTACT_CATEGORY",
+                "AssignContactCategoryAction": {}
+              },
+              {
+                "ActionType": "GENERATE_EVENTBRIDGE_EVENT",
+                "EventBridgeAction": {
+                  "Name": "{{event_name}}"
+                }
+              }
+            ],
+            "CreatedTime": "<shaped-not-asserted>",
+            "LastUpdatedTime": "<shaped-not-asserted>",
+            "LastModifiedTime": 1796267875.815,
+            "LastModifiedRegion": "{{region}}",
+            "LastUpdatedBy": "<shaped-not-asserted>",
+            "RuleCapabilityTiers": [],
+            "Tags": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Rule.LastUpdatedBy",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:[a-z-]+/.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Rule.CreatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Rule.LastUpdatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Rule.LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/rules/{{instance_id}}?eventSourceName=OnRealTimeCallAnalysisAvailable&publishStatus=DRAFT"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuleSummaryList": [
+            {
+              "Name": "{{rule_name}}",
+              "RuleId": "{{rule_id}}",
+              "RuleArn": "arn:aws:connect:{{region}}:{{account}}:instance/{{instance_id}}/rule/{{rule_id}}",
+              "EventSourceName": "OnRealTimeCallAnalysisAvailable",
+              "PublishStatus": "DRAFT",
+              "ActionSummaries": [
+                {
+                  "ActionType": "ASSIGN_CONTACT_CATEGORY"
+                },
+                {
+                  "ActionType": "GENERATE_EVENTBRIDGE_EVENT"
+                }
+              ],
+              "CreatedTime": "<shaped-not-asserted>",
+              "LastUpdatedTime": "<shaped-not-asserted>",
+              "LastModifiedTime": 1796267875.815,
+              "LastModifiedRegion": "{{region}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RuleSummaryList[0].CreatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.RuleSummaryList[0].LastUpdatedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.RuleSummaryList[0].LastModifiedTime",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/rules/{{instance_id}}?eventSourceName=OnRealTimeCallAnalysisAvailable&publishStatus=PUBLISHED"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuleSummaryList": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "connect",
+      "operation": "CreateRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/rules/{{instance_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{rule_name}}",
+          "TriggerEventSource": {
+            "EventSourceName": "OnRealTimeCallAnalysisAvailable"
+          },
+          "Function": "{\"Version\": \"2022-11-25\", \"RuleFunction\": {\"Operator\": \"AND\", \"Operands\": [{\"Operator\": \"CONTAINS_ANY\", \"Operands\": [\"cancel\"], \"ComparisonValue\": \"$.ContactLens.RealTimeCall.ExactMatch.Transcript\", \"FilterClause\": {\"LogicOperator\": \"AND\", \"Filters\": [{\"Type\": \"ParticipantRole\", \"Data\": \"CUSTOMER\"}]}, \"Negate\": false}]}}",
+          "Actions": [
+            {
+              "ActionType": "ASSIGN_CONTACT_CATEGORY",
+              "AssignContactCategoryAction": {}
+            },
+            {
+              "ActionType": "GENERATE_EVENTBRIDGE_EVENT",
+              "EventBridgeAction": {
+                "Name": "{{event_name}}"
+              }
+            }
+          ],
+          "PublishStatus": "DRAFT",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "Message": "Resource already exist",
+          "statusCode": 409,
+          "type": "ResourceConflictException"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceConflictException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DeleteRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/rules/{{instance_id}}/{{rule_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DescribeRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/rules/{{instance_id}}/{{rule_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Resource not found",
+          "statusCode": 404,
+          "type": "ResourceNotFoundException"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "connect",
+      "operation": "ListRules",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/rules/{{instance_id}}?eventSourceName=OnRealTimeCallAnalysisAvailable"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RuleSummaryList": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "connect",
+      "operation": "DeleteRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/rules/{{instance_id}}/{{rule_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Resource not found",
+          "statusCode": 404,
+          "type": "ResourceNotFoundException"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DeleteRule",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/rules/{{instance_id}}/{{rule_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DeleteInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "connect",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/instance/{{instance_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 40,
+        "delay": 5
+      },
+      "expect_status": 404
+    }
+  ]
+}

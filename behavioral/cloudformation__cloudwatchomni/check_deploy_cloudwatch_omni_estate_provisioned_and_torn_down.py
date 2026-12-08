@@ -141,6 +141,8 @@ def _update_stack(cf, stack_id: str, template: dict, drop: tuple[str, ...]) -> N
     "concern:representation",
     "plane:control",
     "resource:account-singleton:cloudwatch-domain",
+    "resource:account-singleton:cloudwatch-aws-integration",
+    "resource:account-singleton:cloudwatch-config-slrec-integration",
 )
 def run(ctx) -> None:
     """A CFN stack provisions a Domain, Space, AccessProfile, AccessGrant, Integration and

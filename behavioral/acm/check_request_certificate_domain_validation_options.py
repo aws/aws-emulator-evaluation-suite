@@ -45,7 +45,7 @@ def _request_cert(ctx, acm, domain=None, **kwargs):
     """Request a new AMAZON_ISSUED certificate. Returns (arn, domain)."""
     domain = domain or ctx.unique_name("sim2real-behav-req-").rstrip("-") + ".example.com"
     resp = _retry_throttle(lambda: acm.request_certificate(
-        DomainName=domain, Tags=[{"Key": "sim2real", "Value": CHECK}], **kwargs
+        DomainName=domain, ValidationMethod="DNS", Tags=[{"Key": "sim2real", "Value": CHECK}], **kwargs
     ))
     arn = resp["CertificateArn"]
     ctx.on_cleanup(
@@ -61,7 +61,7 @@ def run(ctx) -> None:
     (a CNAME under the domain while pending, or FAILED), and a certificate for the unvalidated
     domain is never ISSUED."""
     acm = ctx.client("acm")
-    arn, domain = _request_cert(ctx, acm, ValidationMethod="DNS")
+    arn, domain = _request_cert(ctx, acm)
 
     def _dvos():
         desc = acm.describe_certificate(CertificateArn=arn)["Certificate"]
