@@ -39,8 +39,12 @@ _SUBNET_PREFIX = 20
 _PRIVATE_BASE = 128
 #: The name prefix of the runner's security group.
 RUNNER_GROUP_PREFIX = "sim2real-runner-"
-#: How long a teardown retries a component the emulator still holds.
-TEARDOWN_TIMEOUT_S = 30.0
+#: How long a teardown retries a component the emulator still holds (ENIs a deleted resource
+#: frees); the test's teardown budget caps it. A network the emulator frees at once is deleted at
+#: once.
+TEARDOWN_TIMEOUT_S = 900.0
+#: How long undoing a partly created network retries: nothing ran in it, so nothing holds it.
+_UNDO_TIMEOUT_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -148,7 +152,7 @@ def create_network(ec2: Any, owner: str, region: str = "") -> tuple[Network, dic
         )["SecurityGroups"][0]["GroupId"]
     except Exception:
         try:
-            delete_network(ec2, created, timeout_s=TEARDOWN_TIMEOUT_S)
+            delete_network(ec2, created, timeout_s=_UNDO_TIMEOUT_S)
         except Exception:  # the creation failure is the one to report
             logger.warning("could not undo a partial network %s", created, exc_info=True)
         raise
@@ -288,13 +292,17 @@ class Networks:
                 )
             return parts["runner_security_group"]
 
-    def teardown(self) -> list[str]:
-        """Delete every network created here; return one message per failure."""
+    def teardown(self, budget_s: float | None = None) -> list[str]:
+        """Delete every network created here; return one message per failure.
+
+        Each deletion retries for ``TEARDOWN_TIMEOUT_S``, or ``budget_s`` when that is shorter.
+        """
+        timeout = TEARDOWN_TIMEOUT_S if budget_s is None else min(TEARDOWN_TIMEOUT_S, budget_s)
         failures = []
         with self._lock:
             for region, (network, parts, ec2_factory) in list(self._created.items()):
                 try:
-                    delete_network(ec2_factory(), parts, timeout_s=TEARDOWN_TIMEOUT_S)
+                    delete_network(ec2_factory(), parts, timeout_s=timeout)
                 except Exception as exc:  # report every region's failure
                     failures.append(f"{region} {network.vpc_id}: {type(exc).__name__}: {exc}")
                 self._created.pop(region)

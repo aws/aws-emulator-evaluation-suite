@@ -1,0 +1,631 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-notification-documents",
+  "scenario": "notification-documents",
+  "task": "Send PutBucketNotificationConfiguration requests with refused documents and the empty document, and GetBucketNotificationConfiguration read-backs. Every bucket the fixture creates is emptied and deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.s3",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3fix-ntf-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "HeadBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-region": "{{region}}",
+          "x-amz-access-point-alias": "false",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutPublicAccessBlock",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?publicAccessBlock",
+        "headers": {},
+        "body": "<PublicAccessBlockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NotificationConfiguration": ""
+        }
+      },
+      "match": {
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><QueueConfiguration><Id>q1</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectCreated:*</Event></QueueConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Unable to validate the following destination configurations",
+            "ArgumentName1": "arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}",
+            "ArgumentValue1": "The destination queue does not exist",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><TopicConfiguration><Id>t1</Id><Topic>arn:aws:sns:{{region}}:{{account}}:none-{{bucket}}</Topic><Event>s3:ObjectRemoved:*</Event></TopicConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Unable to validate the following destination configurations",
+            "ArgumentName1": "arn:aws:sns:{{region}}:{{account}}:none-{{bucket}}",
+            "ArgumentValue1": "Permissions on the destination topic do not allow S3 to publish notifications from this bucket",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><CloudFunctionConfiguration><Id>l1</Id><CloudFunction>arn:aws:lambda:{{region}}:{{account}}:function:none-{{bucket}}</CloudFunction><Event>s3:ObjectCreated:Put</Event></CloudFunctionConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Unable to validate the following destination configurations",
+            "ArgumentName1": "arn:aws:lambda:{{region}}:{{account}}:function:none-{{bucket}}, null",
+            "ArgumentValue1": "Not authorized to invoke function [arn:aws:lambda:{{region}}:{{account}}:function:none-{{bucket}}]",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><QueueConfiguration><Id>q1</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectBogus:*</Event></QueueConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "The event is not supported for notifications",
+            "ArgumentName": "Event",
+            "ArgumentValue": "s3:ObjectBogus:*",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><QueueConfiguration><Id>q1</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectCreated:*</Event><Filter><S3Key><FilterRule><Name>prefix</Name><Value>img/</Value></FilterRule></S3Key></Filter></QueueConfiguration><QueueConfiguration><Id>q2</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectCreated:Put</Event><Filter><S3Key><FilterRule><Name>prefix</Name><Value>img/a</Value></FilterRule></S3Key></Filter></QueueConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Configuration is ambiguously defined. Cannot have overlapping suffixes in two rules if the prefixes are overlapping for the same event type.",
+            "ArgumentName": "FilterRule",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><QueueConfiguration><Id>q1</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectCreated:*</Event><Filter><S3Key><FilterRule><Name>middle</Name><Value>x</Value></FilterRule></S3Key></Filter></QueueConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "filter rule name must be either prefix or suffix",
+            "ArgumentName": "FilterRule.Name",
+            "ArgumentValue": "middle",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><QueueConfiguration><Id>q1</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectCreated:*</Event></QueueConfiguration><Bogus>1</Bogus></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "MalformedXML",
+            "Message": "The XML you provided was not well-formed or did not validate against our published schema",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><QueueConfiguration><Id>q1</Id><Queue>arn:aws:sqs:{{region}}:{{account}}:none-{{bucket}}</Queue><Event>s3:ObjectCreated:*</Event><Filter><S3Key><FilterRule><Name>prefix</Name><Value>a/</Value></FilterRule><FilterRule><Name>prefix</Name><Value>b/</Value></FilterRule></S3Key></Filter></QueueConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Cannot specify more than one prefix rule in a filter.",
+            "ArgumentName": "FilterRule.Name",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><TopicConfiguration><Id>t1</Id><Topic>arn:aws:sns:{{region}}:{{account}}:none-{{bucket}}</Topic><Event>s3:Bogus</Event></TopicConfiguration></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "The event is not supported for notifications",
+            "ArgumentName": "Event",
+            "ArgumentValue": "s3:Bogus",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NotificationConfiguration": ""
+        }
+      },
+      "match": {
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "PutBucketNotificationConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?notification",
+        "headers": {},
+        "body": "<NotificationConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"></NotificationConfiguration>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ]
+}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -55,29 +56,30 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix)
     ctx.on_cleanup(_teardown(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                              "ResourceNotFoundException", "InvalidParameterException"))
-    token_url = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com/oauth2/token"
+    token_url = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token"})["token_endpoint"]
+    tls = _tls(ctx.http_verify)
     grant = {"grant_type": "client_credentials", "scope": scope}
 
     # Positive control, which also waits until the new hostname serves.
-    status, body = _until_served(ctx, lambda: _token(token_url, grant, basic=(client_id, secret)),
+    status, body = _until_served(ctx, lambda: _token(tls, token_url, grant, basic=(client_id, secret)),
                                  want_status=200)
     assert isinstance(body.get("access_token"), str), (
         f"the real secret was granted HTTP 200 without an access_token; members {sorted(body)!r}"
     )
 
-    status, body = _token(token_url, grant, basic=(client_id, wrong))
+    status, body = _token(tls, token_url, grant, basic=(client_id, wrong))
     assert (status, body) == (400, REFUSED), (
         f"a wrong secret in Basic authorization returned HTTP {status!r} with members "
         f"{body!r}, expected 400 {REFUSED!r}"
     )
-    status, body = _token(token_url, {**grant, "client_id": client_id, "client_secret": wrong})
+    status, body = _token(tls, token_url, {**grant, "client_id": client_id, "client_secret": wrong})
     assert (status, body) == (400, REFUSED), (
         f"a wrong client_secret in the form body returned HTTP {status!r} with members "
         f"{body!r}, expected 400 {REFUSED!r}"
     )
 
     # The client is unchanged by the refusals: the real secret still authenticates, in the body too.
-    status, body = _token(token_url, {**grant, "client_id": client_id, "client_secret": secret})
+    status, body = _token(tls, token_url, {**grant, "client_id": client_id, "client_secret": secret})
     assert status == 200, f"the real client_secret in the form body returned HTTP {status!r}: {body!r}"
     claims = _claims(body["access_token"])
     assert (claims.get("client_id"), claims.get("scope"), claims.get("token_use")) == (
@@ -89,16 +91,16 @@ def run(ctx) -> None:
     assert described["ClientSecret"] == secret, "DescribeUserPoolClient no longer reports the issued secret"
 
 
-def _token(url: str, form: dict, *, basic: tuple[str, str] | None = None) -> tuple[int, dict]:
+def _token(tls, url: str, form: dict, *, basic: tuple[str, str] | None = None) -> tuple[int, dict]:
     """POST a form to the token endpoint; returns the status and the parsed JSON body."""
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if basic:
         pair = f"{basic[0]}:{basic[1]}".encode()
         headers["Authorization"] = "Basic " + base64.b64encode(pair).decode()
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(),  # customer-built AWS host
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(),
                                  headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=tls) as resp:
             return resp.status, _parse(resp.read())
     except urllib.error.HTTPError as err:
         return err.code, _parse(err.read())
@@ -149,6 +151,31 @@ def _teardown(undo, *not_found: str):
             raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

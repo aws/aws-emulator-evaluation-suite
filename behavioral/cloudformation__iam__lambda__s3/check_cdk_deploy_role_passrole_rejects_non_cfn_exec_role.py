@@ -139,7 +139,7 @@ def run(ctx) -> None:
             f"User: {caller_arn} is not authorized to perform: sts:AssumeRole on resource: "
             f"{deploy_arn}",
             "the trust policy's `Null: {sts:ExternalId: true}` condition must deny an assume that "
-            "supplies an ExternalId")
+            "supplies an ExternalId", iam_api=True)
         deploy_creds = _assume(sts, deploy_arn, "sim2real-deploy")
         deploy_cfn = ctx.client("cloudformation", creds=deploy_creds)
         deploy_s3 = ctx.client("s3", creds=deploy_creds)
@@ -293,7 +293,8 @@ def _expected_denial(message, head):
 def _expect(fn, code: str, message: str, why: str, *, iam_api: bool = False) -> None:
     """Assert fn() is refused with exactly this code and message; raise if the call succeeds.
 
-    An ``iam_api`` refusal ends with IAM's authorization-details pointer, graded as well."""
+    An ``iam_api`` refusal (IAM, and STS AssumeRole) ends with IAM's authorization-details pointer,
+    graded as well."""
     try:
         fn()
     except ClientError as exc:
@@ -335,6 +336,13 @@ def _schedule_key_deletion(ctx, key_id: str) -> None:
     try:
         ctx.client("kms").schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+            try:
+                _key_state = ctx.client("kms").describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+            except Exception:
+                raise exc
+            if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                raise
         if exc.response["Error"]["Code"] not in ("KMSInvalidStateException", "NotFoundException"):
             raise
 

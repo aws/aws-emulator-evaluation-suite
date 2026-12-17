@@ -57,6 +57,22 @@ def _drain_and_drop(s3, name: str) -> None:
     s3.delete_bucket(Bucket=name)
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _key(ctx, kms, role_arn: str) -> str:
     """A symmetric key the channel role may use; scheduled for deletion after everything else."""
     policy = {
@@ -85,8 +101,8 @@ def _key(ctx, kms, role_arn: str) -> str:
             time.sleep(min(2 ** attempt, 15))
     key_id = meta["KeyId"]
     ctx.on_cleanup(_teardown(
-        lambda: kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7),
-        "NotFoundException", "KMSInvalidStateException",
+        lambda: _schedule_key_deletion_checked(kms, KeyId=key_id, PendingWindowInDays=7),
+        "NotFoundException",
     ))
     return meta["Arn"]
 

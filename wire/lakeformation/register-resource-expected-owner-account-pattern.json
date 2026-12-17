@@ -1,0 +1,436 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lakeformation-register-resource-expected-owner-account-pattern",
+  "scenario": "register-resource-expected-owner-account-pattern",
+  "task": "Register an S3 bucket with an expected resource owner account of eleven digits and show the request is refused as invalid input and nothing is registered, then register it with the caller's own twelve-digit account and read the registration back naming that owner.",
+  "metadata": {
+    "source": "recorded",
+    "service": "lakeformation",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lakeformation"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lf-owner-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lf-owner-role-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"lakeformation.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real-probe role Lake Formation uses to reach one bucket",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "RoleName": "{{role}}",
+          "PolicyName": "sim2real-probe-bucket-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:ListBucket\"], \"Resource\": [\"arn:aws:s3:::{{bucket}}\", \"arn:aws:s3:::{{bucket}}/*\"]}]}",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "RegisterResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/RegisterResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:s3:::{{bucket}}",
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+          "ExpectedResourceOwnerAccount": "12345678901"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "ExpectedResourceOwnerAccount must be a valid 12-digit AWS account ID"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidInputException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "DescribeResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DescribeResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Entity not found"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^EntityNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "RegisterResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/RegisterResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:s3:::{{bucket}}",
+          "RoleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+          "ExpectedResourceOwnerAccount": "{{account}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      },
+      "delay_before": 20.0
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "DescribeResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DescribeResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ResourceInfo": {
+            "ExpectedResourceOwnerAccount": "{{account}}",
+            "HybridAccessEnabled": false,
+            "LastModified": null,
+            "ResourceArn": null,
+            "RoleArn": "arn:aws:iam::{{account}}:role/{{role}}",
+            "VerificationStatus": "VERIFIED",
+            "WithFederation": null,
+            "WithPrivilegedAccess": false
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": []
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "lakeformation",
+      "operation": "DeregisterResource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeregisterResource",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ResourceArn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "RoleName": "{{role}}",
+          "PolicyName": "sim2real-probe-bucket-access",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "RoleName": "{{role}}",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": []
+      },
+      "expect_status": 204
+    }
+  ]
+}

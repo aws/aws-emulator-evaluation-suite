@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -46,8 +47,8 @@ def run(ctx) -> None:
     c.create_user_pool_domain(Domain=domain, UserPoolId=pool_id)
     ctx.on_cleanup(_teardown(lambda: c.delete_user_pool_domain(Domain=domain, UserPoolId=pool_id),
                              "ResourceNotFoundException", "InvalidParameterException"))
-    base_url, route_headers = f"https://{domain}.auth.{ctx.region}.amazoncognito.com", {}
-    token_url = f"{base_url}/oauth2/token"
+    token_url = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token"})["token_endpoint"]
+    route_headers, tls = {}, _tls(ctx.http_verify)
 
     username = ctx.unique_name("sim2real-behav-rtgrant-user-")
     c.admin_create_user(UserPoolId=pool_id, Username=username, MessageAction="SUPPRESS")
@@ -61,23 +62,23 @@ def run(ctx) -> None:
     )["AuthenticationResult"]
 
     # A garbage refresh token is refused; polling it doubles as the readiness wait.
-    status, _, body = _poll_ready(token_url, route_headers, {"grant_type": "refresh_token",
+    status, _, body = _poll_ready(token_url, route_headers, tls, {"grant_type": "refresh_token",
                                               "client_id": client_id, "refresh_token": "garbage"})
     assert (status, _json(body)) == (400, {"error": "invalid_grant"}), (
         f"a garbage refresh token returned HTTP {status!r} {body[:200]!r}"
     )
-    status, _, body = _post(token_url, route_headers, {"grant_type": "refresh_token", "client_id": "1" * 26,
+    status, _, body = _post(token_url, route_headers, tls, {"grant_type": "refresh_token", "client_id": "1" * 26,
                                         "refresh_token": first["RefreshToken"]})
     assert (status, _json(body)) == (400, {"error": "invalid_client"}), (
         f"an unknown client_id returned HTTP {status!r} {body[:200]!r}"
     )
-    status, _, body = _post(token_url, route_headers, {"grant_type": "refresh_token", "client_id": client_id})
+    status, _, body = _post(token_url, route_headers, tls, {"grant_type": "refresh_token", "client_id": client_id})
     assert (status, _json(body)) == (400, {"error": "invalid_request",
                                            "error_description": "invalid_refresh_token"}), (
         f"a refresh grant with no refresh_token returned HTTP {status!r} {body[:200]!r}"
     )
 
-    status, headers, body = _post(token_url, route_headers, {"grant_type": "refresh_token", "client_id": client_id,
+    status, headers, body = _post(token_url, route_headers, tls, {"grant_type": "refresh_token", "client_id": client_id,
                                               "refresh_token": first["RefreshToken"]})
     assert status == 200, f"the refresh grant returned HTTP {status!r} {body[:200]!r}"
     assert headers.get("Content-Type") == "application/json;charset=UTF-8", (
@@ -120,26 +121,26 @@ def run(ctx) -> None:
     )
 
 
-def _post(url: str, route_headers: dict, form: dict) -> tuple[int, dict, bytes]:
-    req = urllib.request.Request(  # customer-built AWS host
+def _post(url: str, route_headers: dict, tls, form: dict) -> tuple[int, dict, bytes]:
+    req = urllib.request.Request(
         url, method="POST", data=urllib.parse.urlencode(form).encode(),
         headers={**route_headers, "Content-Type": "application/x-www-form-urlencoded"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=20, context=tls) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers), exc.read()
 
 
-def _poll_ready(url: str, route_headers: dict, form: dict) -> tuple[int, dict, bytes]:
+def _poll_ready(url: str, route_headers: dict, tls, form: dict) -> tuple[int, dict, bytes]:
     """Poll a refused grant until the hosted domain answers with a 4xx a live endpoint gives.
     Transport errors (the name not yet resolvable) and 5xx warm-up answers retry."""
     deadline = time.monotonic() + ENDPOINT_READY_TIMEOUT_S
     last = None
     while time.monotonic() < deadline:
         try:
-            status, headers, body = _post(url, route_headers, form)
+            status, headers, body = _post(url, route_headers, tls, form)
             last = (status, body[:200])
             if 400 <= status < 500:
                 return status, headers, body
@@ -176,6 +177,31 @@ def _teardown(undo, *not_found: str):
             raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

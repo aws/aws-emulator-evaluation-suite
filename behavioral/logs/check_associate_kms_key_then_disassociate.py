@@ -67,8 +67,22 @@ def run(ctx) -> None:
     key_arn = key["Arn"]
 
     def _cleanup_key():
+        from botocore.exceptions import ClientError
+
         _ignore_not_found(lambda: kms.disable_key(KeyId=key_id))
-        _ignore_not_found(lambda: kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7))
+        try:
+            kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+                try:
+                    _key_state = kms.describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+                except Exception:
+                    raise exc
+                if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                    raise
+            code = exc.response.get("Error", {}).get("Code")
+            if code not in ("ResourceNotFoundException", "NotFoundException", "KMSInvalidStateException"):
+                raise
 
     ctx.on_cleanup(_cleanup_key)
 

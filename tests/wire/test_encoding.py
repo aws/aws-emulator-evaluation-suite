@@ -1,17 +1,21 @@
 """Request encoding, response decoding and XML parsing.
 
-Binary, event-stream and CBOR bodies, and real-AWS endpoint discovery.
+Binary, event-stream and CBOR bodies, and real-AWS endpoint discovery. A CBOR request body goes
+out typed by the operation's input shape, as botocore sends it.
 """
 
 import base64
+import datetime as dt
 import gzip
 import hashlib
 import json
 import struct
 import zlib
 
+import botocore.session
 import cbor2
 import pytest
+from botocore.serialize import create_serializer
 
 from fidelity_tests_runner.wire import encoding as encoding_module
 from fidelity_tests_runner.wire.encoding import (
@@ -368,3 +372,117 @@ def test_a_binary_body_grades_by_sha256_and_length():
     replay = parse_response_body(raw, {"content-type": "application/octet-stream"})
     assert replay[WIRE_SHA256] == hashlib.sha256(raw).hexdigest()
     assert replay[WIRE_LENGTH] == len(raw)
+
+
+CBOR_HEADERS = {"Content-Type": "application/cbor", "Smithy-Protocol": "rpc-v2-cbor"}
+YAML = b"static_resources:\n  listeners: []\n"
+ARCHIVE = bytes(range(256))
+ROLE = "arn:aws:iam::123456789012:role/proxy"
+
+
+def _op(service: str, operation: str):
+    return botocore.session.get_session().get_service_model(service).operation_model(operation)
+
+
+def _botocore_body(op, params: dict) -> bytes:
+    """The request body botocore's own rpcv2Cbor serializer writes for ``params``."""
+    return create_serializer("smithy-rpc-v2-cbor").serialize_to_request(params, op)["body"]
+
+
+CREATE_PROXY = {
+    "name": "sim2real-px",
+    "type": "envoy",
+    "proxyVersion": "1.0",
+    "roleArn": ROLE,
+    "configuration": {
+        "configurationFile": {"configurationBytes": YAML},
+        "configurationArchive": {"configurationBytes": ARCHIVE},
+    },
+    "networkConfiguration": {
+        "ipConfiguration": {
+            "ipAddressingConfiguration": {
+                "ipv4Addressability": "internal",
+                "ipv6Addressability": "off",
+            }
+        },
+        "vpcConfiguration": {
+            "subnets": [{"subnetId": "subnet-1"}, {"subnetId": "subnet-2"}],
+            "securityGroups": [{"securityGroupId": "sg-1"}],
+        },
+    },
+    "tags": {"k": "v"},
+}
+
+
+@pytest.mark.parametrize(
+    "service,operation,params",
+    [
+        ("elb-proxy", "CreateProxy", CREATE_PROXY),
+        (
+            "elb-proxy",
+            "UpdateProxyConfiguration",
+            {"proxyIdentifier": "arn:p", "configurationFile": {"configurationBytes": YAML}},
+        ),
+        (
+            "partnercentral-marketing",
+            "UpdateCampaignAsset",
+            {
+                "Catalog": "Sandbox",
+                "CampaignIdentifier": "camp-0123456789abc",
+                "CampaignAssetIdentifier": "ast-0123456789abc",
+                "ScheduledSendAt": dt.datetime(2026, 12, 24, 9, 30, tzinfo=dt.UTC),
+            },
+        ),
+        (
+            "partnercentral-marketing",
+            "UpdateCampaignAsset",
+            {
+                "Catalog": "Sandbox",
+                "CampaignIdentifier": "camp-0123456789abc",
+                "CampaignAssetIdentifier": "ast-0123456789abc",
+                "ScheduledSendAt": dt.datetime(2026, 12, 24, 9, 30, 0, 250000, tzinfo=dt.UTC),
+            },
+        ),
+    ],
+    ids=["create-proxy", "update-proxy-configuration", "scheduled-send", "fractional-send"],
+)
+def test_a_recorded_body_encodes_to_what_botocore_sent(service, operation, params):
+    op = _op(service, operation)
+    sent = _botocore_body(op, params)
+    recorded = decode_cbor(sent)  # the JSON-shaped body a fixture records
+    ours = encode_request_body(recorded, CBOR_HEADERS, service, "POST", shape=op.input_shape)
+    assert ours == sent
+    assert cbor2.loads(encode_cbor(recorded)) != cbor2.loads(sent)  # untyped, it differs
+
+
+def test_blobs_are_byte_strings_and_timestamps_are_tag_1():
+    blob = _op("elb-proxy", "UpdateProxyConfiguration").input_shape
+    body = {"configurationFile": {"configurationBytes": base64.b64encode(YAML).decode()}}
+    assert cbor2.loads(encode_cbor(body, blob))["configurationFile"]["configurationBytes"] == YAML
+    stamp = _op("partnercentral-marketing", "UpdateCampaignAsset").input_shape
+    cases = [
+        (1798104600, 1798104600),
+        (1798104600.0, 1798104600),
+        (1798104600.25, 1798104600.25),
+        ("2026-12-24T09:30:00Z", 1798104600),
+        ("2026-12-24T09:30:00", 1798104600),
+    ]
+    for value, epoch in cases:
+        expected = cbor2.dumps({"ScheduledSendAt": cbor2.CBORTag(1, epoch)})
+        assert encode_cbor({"ScheduledSendAt": value}, stamp) == expected, value
+
+
+def test_a_value_its_type_cannot_hold_and_an_unmodelled_member_go_as_written():
+    shape = _op("elb-proxy", "UpdateProxyConfiguration").input_shape
+    body = {"configurationFile": {"configurationBytes": "not base64!"}, "extra": "x"}
+    assert cbor2.loads(encode_cbor(body, shape)) == body
+    stamp = _op("partnercentral-marketing", "UpdateCampaignAsset").input_shape
+    assert cbor2.loads(encode_cbor({"ScheduledSendAt": "tomorrow"}, stamp)) == {
+        "ScheduledSendAt": "tomorrow"
+    }
+    assert cbor2.loads(encode_cbor({"ScheduledSendAt": True}, stamp)) == {"ScheduledSendAt": True}
+
+
+def test_without_a_shape_the_body_is_encoded_as_written():
+    body = {"configurationBytes": base64.b64encode(YAML).decode(), "at": 1}
+    assert cbor2.loads(encode_cbor(body)) == body

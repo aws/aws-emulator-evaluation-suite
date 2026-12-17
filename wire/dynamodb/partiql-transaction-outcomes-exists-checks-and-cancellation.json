@@ -1,0 +1,764 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-partiql-transaction-outcomes-exists-checks-and-cancellation",
+  "scenario": "partiql-transaction-outcomes-exists-checks-and-cancellation",
+  "task": "Sends ExecuteTransaction write and read transactions and GetItem; checks a successful multi-statement write, an EXISTS condition, and cancellation with CancellationReasons for a failed condition, a duplicate insert, two statements on one item, and refusal of a mixed read/write transaction. Every table the fixture creates is deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.dynamodb",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "t",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddb-txn-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "delay": 2,
+        "max_attempts": 60
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "x1"
+            },
+            "n": {
+              "N": "1"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "x2"
+            },
+            "n": {
+              "N": "2"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "INSERT INTO \"{{t}}\" VALUE {'pk': 'x3', 'n': 3}"
+            },
+            {
+              "Statement": "UPDATE \"{{t}}\" SET n = n + 10 WHERE pk = 'x1'"
+            },
+            {
+              "Statement": "DELETE FROM \"{{t}}\" WHERE pk = 'x2'"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Key": {
+            "pk": {
+              "S": "x1"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Item": {
+            "n": {
+              "N": "11"
+            },
+            "pk": {
+              "S": "x1"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "UPDATE \"{{t}}\" SET n = 0 WHERE pk = 'x1' AND n = 99"
+            },
+            {
+              "Statement": "INSERT INTO \"{{t}}\" VALUE {'pk': 'x4'}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#TransactionCanceledException",
+          "CancellationReasons": [
+            {
+              "Code": "ConditionalCheckFailed",
+              "Message": "The conditional request failed"
+            },
+            {
+              "Code": "None"
+            }
+          ],
+          "Message": "Transaction cancelled, please refer cancellation reasons for specific reasons [ConditionalCheckFailed, None]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "GetItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.GetItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Key": {
+            "pk": {
+              "S": "x4"
+            }
+          },
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "INSERT INTO \"{{t}}\" VALUE {'pk': 'x5'}"
+            },
+            {
+              "Statement": "INSERT INTO \"{{t}}\" VALUE {'pk': 'x3'}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#TransactionCanceledException",
+          "CancellationReasons": [
+            {
+              "Code": "None"
+            },
+            {
+              "Code": "DuplicateItem",
+              "Message": "Duplicate primary key exists in table"
+            }
+          ],
+          "Message": "Transaction cancelled, please refer cancellation reasons for specific reasons [None, DuplicateItem]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "UPDATE \"{{t}}\" SET n = 1 WHERE pk = 'x1'"
+            },
+            {
+              "Statement": "UPDATE \"{{t}}\" SET n = 2 WHERE pk = 'x1'"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Transaction request cannot include multiple operations on one item"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "EXISTS(SELECT * FROM \"{{t}}\" WHERE pk = 'x3' AND n = 3)"
+            },
+            {
+              "Statement": "UPDATE \"{{t}}\" SET flag = true WHERE pk = 'x1'"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "EXISTS(SELECT * FROM \"{{t}}\" WHERE pk = 'x3' AND n = 99)"
+            },
+            {
+              "Statement": "UPDATE \"{{t}}\" SET flag = false WHERE pk = 'x1'"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazonaws.dynamodb.v20120810#TransactionCanceledException",
+          "CancellationReasons": [
+            {
+              "Code": "ConditionalCheckFailed",
+              "Message": "The conditional request failed"
+            },
+            {
+              "Code": "None"
+            }
+          ],
+          "Message": "Transaction cancelled, please refer cancellation reasons for specific reasons [ConditionalCheckFailed, None]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'x1'"
+            },
+            {
+              "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'absent'"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Responses": [
+            {
+              "Item": {
+                "pk": {
+                  "S": "x1"
+                },
+                "n": {
+                  "N": "11"
+                },
+                "flag": {
+                  "BOOL": true
+                }
+              }
+            },
+            {}
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteTransaction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteTransaction",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TransactStatements": [
+            {
+              "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'x1'"
+            },
+            {
+              "Statement": "UPDATE \"{{t}}\" SET n = 5 WHERE pk = 'x3'"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "ExecuteTransaction API does not support both read and write operations in the same request."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "optional": true,
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "delay": 3,
+        "max_attempts": 60
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 400
+    }
+  ]
+}

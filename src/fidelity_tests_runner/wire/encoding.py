@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import zlib
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 
@@ -57,8 +57,13 @@ def _form_items(body: dict) -> list[tuple[str, object]]:
     return [(k, ("true" if v else "false") if isinstance(v, bool) else v) for k, v in body.items()]
 
 
-def encode_request_body(body, headers: dict, service: str = "", method: str = "") -> bytes:
-    """Encode a request body based on Content-Type, method, and service conventions."""
+def encode_request_body(
+    body, headers: dict, service: str = "", method: str = "", shape=None
+) -> bytes:
+    """Encode a request body based on Content-Type, method, and service conventions.
+
+    ``shape``, the operation's input shape, types a CBOR body's blob and timestamp members.
+    """
     content_type = ""
     for k, v in headers.items():
         if k.lower() == "content-type":
@@ -69,7 +74,7 @@ def encode_request_body(body, headers: dict, service: str = "", method: str = ""
         # Binary request replayed byte-exact from the captured payload.
         return base64.b64decode(body[WIRE_BINARY_B64].encode("ascii"))
     if _CBOR_CT in content_type and isinstance(body, dict):
-        return encode_cbor(body)
+        return encode_cbor(body, shape)
     if "x-www-form-urlencoded" in content_type and isinstance(body, dict):
         return urlencode(sorted(_form_items(body)), doseq=True).encode()
     elif isinstance(body, dict):
@@ -259,8 +264,48 @@ def decode_cbor(raw: bytes):
     return _json_shaped(cbor2.loads(raw))
 
 
-def encode_cbor(value) -> bytes:
-    return cbor2.dumps(value)
+def encode_cbor(value, shape=None) -> bytes:
+    """CBOR for a JSON-shaped body, its blob and timestamp members typed by ``shape``."""
+    return cbor2.dumps(_cbor_typed(value, shape))
+
+
+def _cbor_typed(value, shape):
+    """``value`` with each blob member a byte string and each timestamp member tag 1, by shape.
+
+    A blob that is not base64 or a timestamp that is no epoch or ISO 8601 date goes as written.
+    """
+    if shape is None or value is None:
+        return value
+    kind = shape.type_name
+    if kind == "blob" and isinstance(value, str):
+        try:
+            return base64.b64decode(value, validate=True)
+        except ValueError:
+            return value
+    if kind == "timestamp":
+        return _epoch_tag(value)
+    if kind == "structure" and isinstance(value, dict):
+        return {k: _cbor_typed(v, shape.members.get(k)) for k, v in value.items()}
+    if kind == "list" and isinstance(value, list):
+        return [_cbor_typed(v, shape.member) for v in value]
+    if kind == "map" and isinstance(value, dict):
+        return {k: _cbor_typed(v, shape.value) for k, v in value.items()}
+    return value
+
+
+def _epoch_tag(value):
+    """A timestamp as CBOR tag 1 over epoch seconds, an integer when it has no fraction."""
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+        value = (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return cbor2.CBORTag(1, value)
 
 
 def _json_shaped(value):

@@ -56,6 +56,33 @@ def _sender_role(ctx, iam, queue_arns: list[str]) -> str:
     return arn
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 def _create_rule(ctx, iot, rule: str, payload: dict) -> None:
     """CreateTopicRule, retried while IoT cannot yet assume a role created moments ago."""
     for attempt in range(10):
@@ -69,8 +96,8 @@ def _create_rule(ctx, iot, rule: str, payload: dict) -> None:
             if attempt == 9:
                 raise
             time.sleep(min(2 ** attempt, 15))
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule),
-                             "ResourceNotFoundException", "UnauthorizedException"))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule),
+                             "ResourceNotFoundException"))
 
 
 def _data_client(ctx, iot):

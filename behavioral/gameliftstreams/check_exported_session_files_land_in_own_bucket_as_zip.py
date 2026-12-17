@@ -89,9 +89,9 @@ def _stop_session(gls, group_arn, session_arn, budget_s):
 
 async def _webrtc_offer() -> str:
     """A receive-only audio/video WebRTC offer whose ICE candidates are fully gathered."""
-    from aiortc import RTCPeerConnection
+    from aiortc import RTCConfiguration, RTCPeerConnection
 
-    peer = RTCPeerConnection()
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     try:
         peer.createDataChannel("input")
         peer.addTransceiver("video", direction="recvonly")
@@ -143,7 +143,7 @@ def run(ctx) -> None:
 
     s3 = ctx.client("s3")
     gls = ctx.client("gameliftstreams")
-    budget = ctx.time_left()
+    budget = ctx.time_left() or 900.0
     token = ctx.unique_name("marker-")
 
     bucket = ctx.unique_name("sim2real-behav-glsexport-")
@@ -239,7 +239,8 @@ def run(ctx) -> None:
     )
 
     gls.terminate_stream_session(Identifier=group_arn, StreamSessionIdentifier=session_arn)
-    settled = _export_settled(gls, group_arn, session_arn, min(600, ctx.time_left() * 0.5))
+    left = ctx.time_left() or 900.0
+    settled = _export_settled(gls, group_arn, session_arn, min(600, left * 0.5))
     metadata = settled["ExportFilesMetadata"]
     assert metadata["Status"] == "SUCCEEDED", f"export ended {metadata!r}"
     assert metadata["OutputUri"] == export_uri, f"export URI became {metadata.get('OutputUri')!r}"

@@ -10,7 +10,8 @@ GROUP = "overly-permissive"
 SERVICES = ["marketplace-reporting"]
 
 
-@tags("axis:rejection", "cap:c7", "concern:negative-classes", "plane:control")
+# sweep:never — every real-AWS run writes a CloudTrail event whose resource account id is not 12 digits, which CloudTrail flags as invalid and pages the service owner
+@tags("axis:rejection", "cap:c7", "concern:negative-classes", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """For an unentitled caller, GetBuyerDashboard answers UnauthorizedException 'Unauthorized' both for
     the 12-digit account ARN and for one with an 11-digit account id: authorization runs before the

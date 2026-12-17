@@ -48,20 +48,23 @@ def run(ctx) -> None:
         f"expected 1, got {len(sm.list_secret_version_ids(SecretId=secret)['Versions'])!r}")
 
     kms.cancel_key_deletion(KeyId=key["KeyId"])
-    state = kms.describe_key(KeyId=key["KeyId"])["KeyMetadata"]["KeyState"]
+    # DescribeKey, and Secrets Manager's own KMS calls, read the cancelled state after a delay.
+    state = _poll(lambda: kms.describe_key(KeyId=key["KeyId"])["KeyMetadata"]["KeyState"],
+                  lambda s: s != "PendingDeletion", description="DescribeKey after CancelKeyDeletion")
     assert state == "Disabled", f"CancelKeyDeletion must leave the key Disabled, got {state!r}"
-    code, message = _refusal(lambda: sm.get_secret_value(SecretId=secret))
+    code, message = _poll(lambda: _refusal(lambda: sm.get_secret_value(SecretId=secret)),
+                          lambda r: _PENDING[1] not in r[1],
+                          description="GetSecretValue no longer reporting the key pending deletion")
     expected = _relayed_kms_message("decrypt", key["Arn"], _DISABLED, message)
     assert (code, message) == ("DecryptionFailure", expected), (
         f"under a Disabled key the read must be DecryptionFailure {expected!r}, got {code!r}: "
         f"{message!r}")
 
     kms.enable_key(KeyId=key["KeyId"])
-    back = _poll(lambda: _outcome(lambda: sm.get_secret_value(SecretId=secret)),
-                 lambda o: o == "OK", description="GetSecretValue after EnableKey")
-    assert back == "OK", f"after EnableKey the read must succeed, got {back!r}"
-    assert sm.get_secret_value(SecretId=secret)["SecretString"] == "survives", (
-        f"expected 'survives', got {sm.get_secret_value(SecretId=secret)['SecretString']!r}")
+    back = _poll(lambda: _secret_or_code(sm, secret), lambda o: o[0] == "OK",
+                 description="GetSecretValue after EnableKey")
+    assert back[0] == "OK", f"after EnableKey the read must succeed, got {back!r}"
+    assert back[1] == "survives", f"expected 'survives', got {back[1]!r}"
 
 
 #: (KMS error code, how Secrets Manager names the key state) for the two refusing states.
@@ -108,6 +111,13 @@ def _schedule_deletion(ctx, key_id: str) -> None:
     try:
         ctx.client("kms").schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+            try:
+                _key_state = ctx.client("kms").describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+            except Exception:
+                raise exc
+            if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                raise
         if exc.response["Error"]["Code"] != "KMSInvalidStateException":
             raise RuntimeError(f"schedule_key_deletion({key_id}) failed: {exc}") from exc
 
@@ -188,14 +198,13 @@ def _assume(ctx, role_arn: str) -> dict:
             time.sleep(3)
 
 
-def _outcome(fn) -> str:
-    """"OK" on success, else the AWS error code. "OK" is no AWS code, and every caller compares it
-    against an exact expected value or feeds it to _poll, which raises on timeout."""
+def _secret_or_code(sm, arn: str) -> tuple[str, str | None]:
+    """("OK", the secret string) from one GetSecretValue, else (the AWS error code, None). Grade the
+    value this read returned: a second read can still meet the key as it was before the change."""
     try:
-        fn()
+        return "OK", sm.get_secret_value(SecretId=arn)["SecretString"]
     except ClientError as exc:
-        return exc.response["Error"]["Code"]
-    return "OK"
+        return exc.response["Error"]["Code"], None
 
 
 def _refusal(fn) -> tuple[str, str]:

@@ -1,0 +1,391 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "ec2-describe-addresses-domain-filter",
+  "scenario": "describe-addresses-domain-filter",
+  "task": "DescribeAddresses filtered by domain=vpc and the own Elastic IP's allocation-id returns that address with Domain vpc; the same allocation-id with domain=standard returns an empty set, and neither filter is refused; once released the allocation id answers InvalidAllocationID.NotFound.",
+  "metadata": {
+    "source": "recorded",
+    "service": "ec2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.ec2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "run_tag",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ec2-eip-",
+      "suffix_length": 8
+    },
+    {
+      "name": "allocation_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.AllocateAddressResponse.allocationId"
+      }
+    },
+    {
+      "name": "public_ip",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.AllocateAddressResponse.publicIp"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "AllocateAddress",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "AllocateAddress",
+          "Version": "2016-11-15",
+          "Domain": "vpc",
+          "TagSpecification.1.ResourceType": "elastic-ip",
+          "TagSpecification.1.Tag.1.Key": "sim2real",
+          "TagSpecification.1.Tag.1.Value": "{{run_tag}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AllocateAddressResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "publicIp": "<shaped-not-asserted>",
+            "domain": "vpc",
+            "allocationId": "<shaped-not-asserted>",
+            "publicIpv4Pool": "amazon",
+            "networkBorderGroup": "{{region}}"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.AllocateAddressResponse.allocationId",
+            "policy": "shape:regex:^eipalloc-[0-9a-f]{17}$"
+          },
+          {
+            "path": "$.AllocateAddressResponse.publicIp",
+            "policy": "shape:regex:^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.AllocateAddressResponse.requestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DescribeAddresses",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeAddresses",
+          "Version": "2016-11-15",
+          "Filter.1.Name": "domain",
+          "Filter.1.Value.1": "vpc",
+          "Filter.2.Name": "allocation-id",
+          "Filter.2.Value.1": "{{allocation_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeAddressesResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "addressesSet": {
+              "item": {
+                "publicIp": "{{public_ip}}",
+                "allocationId": "{{allocation_id}}",
+                "domain": "vpc",
+                "tagSet": {
+                  "item": {
+                    "key": "sim2real",
+                    "value": "{{run_tag}}"
+                  }
+                },
+                "publicIpv4Pool": "amazon",
+                "networkBorderGroup": "{{region}}"
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeAddressesResponse.requestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "path": "$.DescribeAddressesResponse.addressesSet.item",
+        "until_count": 1,
+        "max_attempts": 20,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DescribeAddresses",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeAddresses",
+          "Version": "2016-11-15",
+          "Filter.1.Name": "domain",
+          "Filter.1.Value.1": "standard",
+          "Filter.2.Name": "allocation-id",
+          "Filter.2.Value.1": "{{allocation_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeAddressesResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "addressesSet": ""
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeAddressesResponse.requestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "ReleaseAddress",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ReleaseAddress",
+          "Version": "2016-11-15",
+          "AllocationId": "{{allocation_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ReleaseAddressResponse": {
+            "requestId": "<shaped-not-asserted>",
+            "return": "true"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ReleaseAddressResponse.requestId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "ec2",
+      "operation": "DescribeAddresses",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeAddresses",
+          "Version": "2016-11-15",
+          "AllocationId.1": "{{allocation_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Response": {
+            "Errors": {
+              "Error": {
+                "Code": "InvalidAllocationID.NotFound",
+                "Message": "The allocation ID '{{allocation_id}}' does not exist"
+              }
+            },
+            "RequestID": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Response.RequestID",
+            "policy": "shape:uuid"
+          }
+        ],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "InvalidAllocationID.NotFound"
+        ],
+        "max_attempts": 20,
+        "delay": 2
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "ReleaseAddress",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "ReleaseAddress",
+          "Version": "2016-11-15",
+          "AllocationId": "{{allocation_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [],
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      },
+      "optional": true,
+      "skip_if_unminted": true,
+      "expect_status": 400
+    }
+  ]
+}

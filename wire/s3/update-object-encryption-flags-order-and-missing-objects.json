@@ -1,0 +1,1151 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-update-object-encryption-flags-order-and-missing-objects",
+  "scenario": "update-object-encryption-flags-order-and-missing-objects",
+  "task": "An object of an own bucket (S3-managed encryption) gets UpdateObjectEncryption documents with invalid S3 Bucket Key flags, with a malformed key ARN and an invalid flag together, on missing keys with valid and malformed key ARNs, with version ids that do not exist, and with key ARNs of another Region, account or partition that name no key. Each is refused; the object and bucket are deleted. Every bucket the fixture creates is emptied and deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.s3",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3fixt-uof-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "HeadBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-region": "{{region}}",
+          "x-amz-access-point-alias": "false",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutPublicAccessBlock",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?publicAccessBlock",
+        "headers": {},
+        "body": "<PublicAccessBlockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "update-encryption-object"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "P88PoQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn><BucketKeyEnabled>yes</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "BucketKeyEnabled must be 'true' or 'false'. Invalid value: yes",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn><BucketKeyEnabled>1</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "BucketKeyEnabled must be 'true' or 'false'. Invalid value: 1",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn><BucketKeyEnabled>TRUE</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "KMS.NotFoundException",
+            "Message": "Key 'arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5' does not exist",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn><BucketKeyEnabled>on</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "BucketKeyEnabled must be 'true' or 'false'. Invalid value: on",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>not-an-arn</KMSKeyArn><BucketKeyEnabled>maybe</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "Requests modifying object encryption configuration to SSE-KMS require a valid target kms key arn: Malformed ARN - doesn't start with 'arn:'",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:alias/sim2real-absent</KMSKeyArn><BucketKeyEnabled>maybe</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "Invalid KMS Key ARN format. You must provide the full KMS Key ARN to make an UpdateObjectEncryption request",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/absent.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn><BucketKeyEnabled>maybe</BucketKeyEnabled></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "{{bucket}}/absent.txt",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/absent.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>not-an-arn</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "Requests modifying object encryption configuration to SSE-KMS require a valid target kms key arn: Malformed ARN - doesn't start with 'arn:'",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/dir/absent-2.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "{{bucket}}/dir/absent-2.txt",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/absent-3.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "{{bucket}}/absent-3.txt",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption&versionId=null",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "KMS.NotFoundException",
+            "Message": "Key 'arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5' does not exist",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption&versionId=3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>not-an-arn</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Invalid version id specified",
+            "ArgumentName": "versionId",
+            "ArgumentValue": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:us-east-1:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "KMS.NotFoundException",
+            "Message": "Invalid arn us-east-1",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:111122223333:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "The KMS key must be from the same account as the bucket",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws-cn:kms:cn-north-1:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "KMS.NotFoundException",
+            "Message": "Invalid arn aws-cn",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 20,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/not-a-key-id</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "KMS.NotFoundException",
+            "Message": "Invalid keyId not-a-key-id",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 21,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {},
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "KMS.NotFoundException",
+            "Message": "Key 'arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5' does not exist",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 22,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {
+          "Content-MD5": "d1yxkkrOSv8UUGtZN6o/FA=="
+        },
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:111122223333:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn><BucketKeyEnabled>maybe</BucketKeyEnabled></SSE-KMS></ObjectEncryption>"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "BucketKeyEnabled must be 'true' or 'false'. Invalid value: maybe",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 23,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption",
+        "headers": {
+          "Content-MD5": "xmj8zcHofOeeSGv755/E5w=="
+        },
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:111122223333:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "AccessDenied",
+            "Message": "The KMS key must be from the same account as the bucket",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 24,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/obj.txt?encryption&versionId=null",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "CRC32"
+        },
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>not-an-arn</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidRequest",
+            "Message": "Requests modifying object encryption configuration to SSE-KMS require a valid target kms key arn: Malformed ARN - doesn't start with 'arn:'",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 25,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UpdateObjectEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/absent-4.txt?encryption&versionId=3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "CRC32"
+        },
+        "body": "<ObjectEncryption xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><SSE-KMS><KMSKeyArn>arn:aws:kms:{{region}}:{{account}}:key/5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5</KMSKeyArn></SSE-KMS></ObjectEncryption>",
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Invalid version id specified",
+            "ArgumentName": "versionId",
+            "ArgumentValue": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/obj.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ]
+}

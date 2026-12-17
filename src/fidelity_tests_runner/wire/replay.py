@@ -9,6 +9,7 @@ import math
 import re
 import secrets
 import time
+import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -91,7 +92,7 @@ def is_streaming_placeholder(value) -> bool:
 #: S3 UploadPart rejects parts under 5 MiB, so a placeholder part body is replaced by one that size.
 _MIN_UPLOAD_PART = b"\x00" * (5 * 1024 * 1024 + 1)
 
-_GENERATORS = ("name", "epoch")
+_GENERATORS = ("name", "epoch", "uuid")
 _EPOCH_UNITS = {"s": 1, "ms": 1000}
 _EPOCH_FORMATS = ("number", "iso8601", "date", "year-month")
 #: ``strftime`` for the epoch formats that render a UTC calendar date, not an instant.
@@ -212,7 +213,7 @@ def _check_generated(fixture_id: str, b: dict) -> None:
         length = b.get("suffix_length", 8)
         if not isinstance(length, int) or isinstance(length, bool) or not 1 <= length <= 64:
             raise bad(f"'suffix_length' must be an int in 1..64, got {length!r}")
-    else:
+    elif generator == "epoch":
         offset = b.get("offset_seconds")
         if not isinstance(offset, int) or isinstance(offset, bool):
             raise bad(f"generator 'epoch' requires an int 'offset_seconds', got {offset!r}")
@@ -242,12 +243,15 @@ def _generate(fixture_id: str, b: dict) -> str | int:
     """A fresh value for a ``generated`` binding, drawn once per replay.
 
     ``name`` gives a unique resource name where a service remembers retired names; ``epoch`` gives
-    a timestamp near now (an int, so a body that is exactly ``"{{x}}"`` carries a JSON number).
+    a timestamp near now (an int, so a body that is exactly ``"{{x}}"`` carries a JSON number);
+    ``uuid`` gives a version-4 UUID a request sends and a golden may echo (an idempotency token).
     """
     _check_generated(fixture_id, b)
     if b["generator"] == "name":
         length = b.get("suffix_length", 8)
         return b["prefix"] + secrets.token_hex((length + 1) // 2)[:length]
+    if b["generator"] == "uuid":
+        return str(uuid.uuid4())
     return _epoch(b, time.time())
 
 
@@ -526,7 +530,8 @@ def _replay_steps(
     budget_s: float | None = None,
 ) -> list[StepVerdict]:
     """``replay_fixture`` after its account setup: every step, in phase order."""
-    deadline = None if budget_s is None else time.monotonic() + budget_s
+    started = time.monotonic()
+    deadline = None if budget_s is None else started + budget_s
     spent = False
     bindings = _initial_bindings(doc, account, region)
     mint_map = _mint_map(doc)
@@ -576,6 +581,7 @@ def _replay_steps(
                     json_typed,
                     deadline,
                     minted=_minted_values(bindings, declared_minted - fixture_minted),
+                    started=started,
                 )
             except _BudgetSpent:
                 spent = True
@@ -1244,6 +1250,7 @@ def _run_step(
     deadline: float | None = None,
     *,
     minted: frozenset[str] = frozenset(),
+    started: float | None = None,
 ) -> StepVerdict:
     """Fire one step and grade it.
 
@@ -1344,6 +1351,8 @@ def _run_step(
             lambda s, b: _fire(s, caller, b, fast, deadline),
         )
 
+    if started is not None:
+        v.elapsed_ms = round((time.monotonic() - started) * 1000)
     v.status = response.status
     v.error = response.transport_error
     v.request_body, v.request_path, v.request_headers = body, path, headers

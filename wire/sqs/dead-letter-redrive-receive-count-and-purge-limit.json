@@ -1,0 +1,686 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sqs-dead-letter-redrive-receive-count-and-purge-limit",
+  "scenario": "dead-letter-redrive-receive-count-and-purge-limit",
+  "task": "Setup: a dead-letter queue and a source queue redriving to it with maxReceiveCount 1 are created. Graded task: a message sent to the source is received once with ApproximateReceiveCount 1 and VisibilityTimeout 0; the second receive answers no message, and the dead-letter queue answers it with ApproximateReceiveCount 2 and DeadLetterQueueSourceArn naming the source; it is deleted. PurgeQueue on the source answers 200 and a second one at once 403 PurgeQueueInProgress; a receive right after the purge answers no message; a send after the purge is accepted; the dead-letter queue counts 0 visible and 0 in flight. Teardown: both queues are deleted.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sqs",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "qr_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-rdsrc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qq_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-rddlq-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qq_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "qr_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "hq",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.Messages[0].ReceiptHandle"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{qq_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{qr_name}}",
+          "Attributes": {
+            "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:{{region}}:{{account}}:{{qq_name}}\",\"maxReceiveCount\":1}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}",
+          "MessageBody": "to-dlq"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "c6f6273851318c5454d237adbc0479bb",
+          "MessageId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "mode": "golden"
+      },
+      "delay_before": 2
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}",
+          "WaitTimeSeconds": 5,
+          "VisibilityTimeout": 0,
+          "MessageSystemAttributeNames": [
+            "ApproximateReceiveCount"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "ApproximateReceiveCount": "1"
+              },
+              "Body": "to-dlq",
+              "MD5OfBody": "c6f6273851318c5454d237adbc0479bb",
+              "MessageId": "<shaped-not-asserted>",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}",
+          "WaitTimeSeconds": 2,
+          "VisibilityTimeout": 0
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qq_url}}",
+          "WaitTimeSeconds": 5,
+          "VisibilityTimeout": 30,
+          "MessageSystemAttributeNames": [
+            "ApproximateReceiveCount",
+            "DeadLetterQueueSourceArn"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "ApproximateReceiveCount": "2",
+                "DeadLetterQueueSourceArn": "arn:aws:sqs:{{region}}:{{account}}:{{qr_name}}"
+              },
+              "Body": "to-dlq",
+              "MD5OfBody": "c6f6273851318c5454d237adbc0479bb",
+              "MessageId": "<shaped-not-asserted>",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "DeleteMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qq_url}}",
+          "ReceiptHandle": "{{hq}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}",
+          "MessageBody": "purge-me"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "955611ac5c2b345a612aae2e0fd41914",
+          "MessageId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "PurgeQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.PurgeQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "PurgeQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.PurgeQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}"
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "__type": "com.amazonaws.sqs#PurgeQueueInProgress",
+          "message": "Only one PurgeQueue operation on {{qr_name}} is allowed every 60 seconds."
+        },
+        "headers": {
+          "x-amzn-query-error": "AWS.SimpleQueueService.PurgeQueueInProgress;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}",
+          "WaitTimeSeconds": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}",
+          "MessageBody": "after-purge"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "f35634d0dcd4ef21dcc11332cf37da39",
+          "MessageId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          }
+        ],
+        "mode": "golden"
+      },
+      "delay_before": 2
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "GetQueueAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.GetQueueAttributes",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qq_url}}",
+          "AttributeNames": [
+            "ApproximateNumberOfMessages",
+            "ApproximateNumberOfMessagesNotVisible"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Attributes": {
+            "ApproximateNumberOfMessages": "0",
+            "ApproximateNumberOfMessagesNotVisible": "0"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qr_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qq_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

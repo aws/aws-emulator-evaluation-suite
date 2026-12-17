@@ -1,0 +1,533 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "assurance-s3-evidence-connection-create-and-delete",
+  "scenario": "s3-evidence-connection-create-and-delete",
+  "task": "Connecting a prefix of a bucket in the same account and Region as a single-account environment answers ACTIVE; connecting the same prefix again answers ACTIVE without adding a second source, so the s3-filtered connection list holds exactly one s3 source with that URI; connecting a bucket that does not exist is refused naming the bucket; after the source is deleted by its URI the filtered list is empty.",
+  "metadata": {
+    "source": "aws",
+    "service": "assurance",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.assurance"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "env_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-assurance-env-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-assurance-src-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-assurance-none-",
+      "suffix_length": 8
+    },
+    {
+      "name": "environment_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.environmentArn"
+      }
+    },
+    {
+      "name": "environment_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.environmentArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": "/"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "CreateEnvironment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/CreateEnvironment",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentName": "{{env_name}}",
+          "description": "evidence source wiring",
+          "environmentScope": "SINGLE_ACCOUNT",
+          "regions": [
+            "{{region}}"
+          ],
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "assurance-s3-connection"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "environmentArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.environmentArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:assurance:[a-z0-9-]+:[0-9]{12}:environment/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "CreateEnvironmentConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/CreateEnvironmentConnection",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}",
+          "providerConfig": {
+            "s3": {
+              "sourceUri": "s3://{{bucket}}/evidence/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "status": "ACTIVE"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "CreateEnvironmentConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/CreateEnvironmentConnection",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}",
+          "providerConfig": {
+            "s3": {
+              "sourceUri": "s3://{{bucket}}/evidence/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "status": "ACTIVE"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "ListEnvironmentConnections",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/ListEnvironmentConnections",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}",
+          "filters": [
+            {
+              "name": "connection-type",
+              "values": [
+                "s3"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "connectionType": "s3",
+              "createdAt": "<shaped-not-asserted>",
+              "s3": {
+                "expectedBucketOwner": "{{account}}",
+                "sourceUri": "s3://{{bucket}}/evidence/"
+              },
+              "status": "ACTIVE"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.items[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "CreateEnvironmentConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/CreateEnvironmentConnection",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}",
+          "providerConfig": {
+            "s3": {
+              "sourceUri": "s3://{{missing_bucket}}/evidence/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.truenorthfrontendservice#ValidationException",
+          "message": "Bucket '{{missing_bucket}}' does not exist."
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "DeleteEnvironmentConnection",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/DeleteEnvironmentConnection",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}",
+          "providerConfig": {
+            "s3": {
+              "sourceUri": "s3://{{bucket}}/evidence/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "assurance",
+      "operation": "ListEnvironmentConnections",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/ListEnvironmentConnections",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}",
+          "filters": [
+            {
+              "name": "connection-type",
+              "values": [
+                "s3"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": []
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "assurance",
+      "operation": "DeleteEnvironment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/DeleteEnvironment",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "environmentArn": "{{environment_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "assurance",
+      "operation": "GetEnvironment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/Assurance/operation/GetEnvironment",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "lookup": {
+            "environmentArn": "{{environment_arn}}"
+          }
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 30,
+        "delay": 10
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

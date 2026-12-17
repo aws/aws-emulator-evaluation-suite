@@ -12,6 +12,33 @@ CHECK = "topic-rule-kinesis-action-partition-key-substitution-template-routes-by
 GROUP = "rule-actions"
 SERVICES = ['iot', 'kinesis']
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 @tags("axis:happy-path", "cap:c3", "concern:data-plane", "concern:eventing", "dp:api", "plane:data")
 def run(ctx) -> None:
     """A kinesis rule action whose partitionKey is the template ${topic(3)} writes each published
@@ -33,8 +60,8 @@ def run(ctx) -> None:
                                         "partitionKey": "${topic(3)}"}}]}
     _poll(lambda: _create_rule(iot, rule, payload), lambda ok: ok, timeout_s=90, interval_s=5,
           what="CreateTopicRule accepts the fresh role")
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule),
-                             "ResourceNotFoundException", "UnauthorizedException"))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule),
+                             "ResourceNotFoundException"))
     devices = ["device-a", "device-b"]
 
     def landed():

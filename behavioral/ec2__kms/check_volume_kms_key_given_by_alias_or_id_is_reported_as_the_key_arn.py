@@ -63,6 +63,22 @@ def _delete_volume_until_gone(ec2, vid: str) -> None:
     _poll(lambda: _volume_gone(ec2, vid), bool, what=f"{vid} deleted before its key")
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags('axis:happy-path', 'cap:c1', 'concern:representation', 'plane:control')
 def run(ctx) -> None:
     """A customer key named by alias or by key id on CreateVolume is echoed back as given, and
@@ -75,8 +91,8 @@ def run(ctx) -> None:
     zone = _zone(ec2)
     key = kms.create_key(Description=name, Tags=[{"TagKey": "Name", "TagValue": name}])["KeyMetadata"]
     key_id, key_arn = key["KeyId"], key["Arn"]
-    ctx.on_cleanup(_teardown(lambda: kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7),
-                             "NotFoundException", "KMSInvalidStateException"))
+    ctx.on_cleanup(_teardown(lambda: _schedule_key_deletion_checked(kms, KeyId=key_id, PendingWindowInDays=7),
+                             "NotFoundException"))
     alias = f"alias/{name}"
     kms.create_alias(AliasName=alias, TargetKeyId=key_id)
     ctx.on_cleanup(_teardown(lambda: kms.delete_alias(AliasName=alias), "NotFoundException"))

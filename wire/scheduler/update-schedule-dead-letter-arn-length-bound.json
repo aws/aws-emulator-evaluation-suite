@@ -1,0 +1,706 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "scheduler-update-schedule-dead-letter-arn-length-bound",
+  "scenario": "update-schedule-dead-letter-arn-length-bound",
+  "task": "UpdateSchedule checks a dead-letter queue ARN's 1,600-character length bound before it checks access to the queue: a pattern-valid queue ARN of 1,601 characters is refused with a length validation error, one of exactly 1,600 characters is refused only for access, the stored schedule gains no dead-letter queue, and an update naming the schedule's own queue stores it.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "scheduler",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.scheduler"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "exec_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sch-exec-",
+      "suffix_length": 8
+    },
+    {
+      "name": "target_q",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sch-target-q-",
+      "suffix_length": 8
+    },
+    {
+      "name": "target_q_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "dlq_q",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sch-dlq-q-",
+      "suffix_length": 8
+    },
+    {
+      "name": "dlq_q_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "sched_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sch-dlq-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{exec_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"SchedulerAssumesThisRole\", \"Effect\": \"Allow\", \"Principal\": {\"Service\": \"scheduler.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}",
+          "Description": "sim2real execution role for one schedule"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 1
+    },
+    {
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{target_q}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 2
+    },
+    {
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{dlq_q}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 3
+    },
+    {
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{exec_role}}",
+          "PolicyName": "deliver",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"DeliverToOwnQueues\", \"Effect\": \"Allow\", \"Action\": [\"sqs:SendMessage\"], \"Resource\": [\"arn:aws:sqs:{{region}}:{{account}}:{{target_q}}\", \"arn:aws:sqs:{{region}}:{{account}}:{{dlq_q}}\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 4
+    },
+    {
+      "phase": "setup",
+      "service": "scheduler",
+      "operation": "CreateSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/schedules/{{sched_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ScheduleExpression": "cron(30 4 ? * SUN *)",
+          "FlexibleTimeWindow": {
+            "Mode": "OFF"
+          },
+          "State": "DISABLED",
+          "Description": "no dead-letter queue yet",
+          "Target": {
+            "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{target_q}}",
+            "RoleArn": "{{role_arn}}"
+          },
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "delay_before": 12,
+      "index": 5
+    },
+    {
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "UpdateSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/schedules/{{sched_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ScheduleExpression": "cron(30 4 ? * SUN *)",
+          "FlexibleTimeWindow": {
+            "Mode": "OFF"
+          },
+          "State": "DISABLED",
+          "Description": "dlq arn over the bound",
+          "Target": {
+            "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{target_q}}",
+            "RoleArn": "{{role_arn}}",
+            "DeadLetterConfig": {
+              "Arn": "arn:aws:sqs:zz-none-1:{{account}}:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+          },
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "1 validation error detected: Value 'arn:aws:sqs:zz-none-1:{{account}}:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' at 'target.deadLetterConfig.arn' failed to satisfy constraint: Member must have length less than or equal to 1600"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "region_locked": true,
+      "index": 6,
+      "expect_status": 400
+    },
+    {
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "UpdateSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/schedules/{{sched_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ScheduleExpression": "cron(30 4 ? * SUN *)",
+          "FlexibleTimeWindow": {
+            "Mode": "OFF"
+          },
+          "State": "DISABLED",
+          "Description": "dlq arn at the bound",
+          "Target": {
+            "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{target_q}}",
+            "RoleArn": "{{role_arn}}",
+            "DeadLetterConfig": {
+              "Arn": "arn:aws:sqs:zz-none-1:{{account}}:ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+          },
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Access to the resource 'arn:aws:sqs:zz-none-1:{{account}}:ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' is denied. You must specify a dead-letter resource in the current region '{{region}}'."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "region_locked": true,
+      "index": 7,
+      "expect_status": 400
+    },
+    {
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "GetSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/schedules/{{sched_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ActionAfterCompletion": "NONE",
+          "Arn": "arn:aws:scheduler:{{region}}:{{account}}:schedule/default/{{sched_name}}",
+          "CreationDate": "<shaped-not-asserted>",
+          "Description": "no dead-letter queue yet",
+          "EndDate": null,
+          "FlexibleTimeWindow": {
+            "MaximumWindowInMinutes": null,
+            "Mode": "OFF"
+          },
+          "GroupName": "default",
+          "KmsKeyArn": null,
+          "LastModificationDate": "<shaped-not-asserted>",
+          "Name": "{{sched_name}}",
+          "ScheduleExpression": "cron(30 4 ? * SUN *)",
+          "ScheduleExpressionTimezone": "UTC",
+          "StartDate": null,
+          "State": "DISABLED",
+          "Target": {
+            "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{target_q}}",
+            "DeadLetterConfig": null,
+            "EcsParameters": null,
+            "EventBridgeParameters": null,
+            "EventBridgePutEventsV2Parameters": null,
+            "EventBridgePutRawEventsParameters": null,
+            "Input": null,
+            "KinesisParameters": null,
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 86400,
+              "MaximumRetryAttempts": 185
+            },
+            "RoleArn": "{{role_arn}}",
+            "SageMakerPipelineParameters": null,
+            "SqsParameters": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModificationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "region_locked": true,
+      "index": 8
+    },
+    {
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "UpdateSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/schedules/{{sched_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ScheduleExpression": "cron(30 4 ? * SUN *)",
+          "FlexibleTimeWindow": {
+            "Mode": "OFF"
+          },
+          "State": "DISABLED",
+          "Description": "dlq arn of a real queue",
+          "Target": {
+            "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{target_q}}",
+            "RoleArn": "{{role_arn}}",
+            "DeadLetterConfig": {
+              "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{dlq_q}}"
+            }
+          },
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ScheduleArn": "arn:aws:scheduler:{{region}}:{{account}}:schedule/default/{{sched_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "region_locked": true,
+      "index": 9
+    },
+    {
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "GetSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/schedules/{{sched_name}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ActionAfterCompletion": "NONE",
+          "Arn": "arn:aws:scheduler:{{region}}:{{account}}:schedule/default/{{sched_name}}",
+          "CreationDate": "<shaped-not-asserted>",
+          "Description": "dlq arn of a real queue",
+          "EndDate": null,
+          "FlexibleTimeWindow": {
+            "MaximumWindowInMinutes": null,
+            "Mode": "OFF"
+          },
+          "GroupName": "default",
+          "KmsKeyArn": null,
+          "LastModificationDate": "<shaped-not-asserted>",
+          "Name": "{{sched_name}}",
+          "ScheduleExpression": "cron(30 4 ? * SUN *)",
+          "ScheduleExpressionTimezone": "UTC",
+          "StartDate": null,
+          "State": "DISABLED",
+          "Target": {
+            "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{target_q}}",
+            "DeadLetterConfig": {
+              "Arn": "arn:aws:sqs:{{region}}:{{account}}:{{dlq_q}}"
+            },
+            "EcsParameters": null,
+            "EventBridgeParameters": null,
+            "EventBridgePutEventsV2Parameters": null,
+            "EventBridgePutRawEventsParameters": null,
+            "Input": null,
+            "KinesisParameters": null,
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 86400,
+              "MaximumRetryAttempts": 185
+            },
+            "RoleArn": "{{role_arn}}",
+            "SageMakerPipelineParameters": null,
+            "SqsParameters": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModificationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "region_locked": true,
+      "index": 10
+    },
+    {
+      "phase": "teardown",
+      "service": "scheduler",
+      "operation": "DeleteSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/schedules/{{sched_name}}?clientToken={{$generated_uuid}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 11
+    },
+    {
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{target_q_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 12
+    },
+    {
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{dlq_q_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 13
+    },
+    {
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{exec_role}}",
+          "PolicyName": "deliver"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 14
+    },
+    {
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{exec_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "region_locked": true,
+      "index": 15
+    }
+  ]
+}

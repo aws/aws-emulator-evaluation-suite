@@ -1,0 +1,416 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3vectors-put-vectors-index-arn-pattern-edge",
+  "scenario": "put-vectors-index-arn-pattern-edge",
+  "task": "PutVectors checks indexArn against the index ARN pattern: an ARN naming the s3 service instead of s3vectors and the index's own ARN with a trailing dot are refused with 400 ValidationException quoting the pattern and write nothing; the index's own ARN stores the vector, which reads back by that ARN.",
+  "metadata": {
+    "source": "aws",
+    "service": "s3vectors",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3vectors"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3v-parn-",
+      "suffix_length": 8
+    },
+    {
+      "name": "index",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-parn-idx-",
+      "suffix_length": 8
+    },
+    {
+      "name": "index_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.indexArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3vectors",
+      "operation": "CreateVectorBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateVectorBucket",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3vectors",
+      "operation": "CreateIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateIndex",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{bucket}}",
+          "indexName": "{{index}}",
+          "dataType": "float32",
+          "dimension": 3,
+          "distanceMetric": "euclidean"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "indexArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.indexArn",
+            "policy": "shape:regex:^arn:aws[-a-z0-9]*:s3vectors:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]/index/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "PutVectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/PutVectors",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "indexArn": "arn:aws:s3:{{region}}:{{account}}:bucket/{{bucket}}/index/{{index}}",
+          "vectors": [
+            {
+              "key": "wrong-service",
+              "data": {
+                "float32": [
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "fieldList": [
+            {
+              "path": "/indexArn",
+              "message": "Value at '/indexArn' failed to satisfy constraint: Member must satisfy regular expression pattern: ^arn:aws[-a-z0-9]*:s3vectors:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]/index/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]$"
+            }
+          ],
+          "message": "1 validation error detected. Value at '/indexArn' failed to satisfy constraint: Member must satisfy regular expression pattern: ^arn:aws[-a-z0-9]*:s3vectors:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]/index/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]$"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "PutVectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/PutVectors",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "indexArn": "{{index_arn}}.",
+          "vectors": [
+            {
+              "key": "trailing-dot",
+              "data": {
+                "float32": [
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "fieldList": [
+            {
+              "path": "/indexArn",
+              "message": "Value at '/indexArn' failed to satisfy constraint: Member must satisfy regular expression pattern: ^arn:aws[-a-z0-9]*:s3vectors:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]/index/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]$"
+            }
+          ],
+          "message": "1 validation error detected. Value at '/indexArn' failed to satisfy constraint: Member must satisfy regular expression pattern: ^arn:aws[-a-z0-9]*:s3vectors:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]/index/[a-z0-9][a-z0-9-.]{1,61}[a-z0-9]$"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "PutVectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/PutVectors",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "indexArn": "{{index_arn}}",
+          "vectors": [
+            {
+              "key": "by-arn",
+              "data": {
+                "float32": [
+                  2.0,
+                  0.5,
+                  -1.5
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "GetVectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/GetVectors",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "indexArn": "{{index_arn}}",
+          "keys": [
+            "by-arn",
+            "wrong-service",
+            "trailing-dot"
+          ],
+          "returnData": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "vectors": [
+            {
+              "key": "by-arn",
+              "data": {
+                "float32": [
+                  2.0,
+                  0.5,
+                  -1.5
+                ]
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "s3vectors",
+      "operation": "DeleteIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteIndex",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "indexArn": "{{index_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3vectors",
+      "operation": "DeleteVectorBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteVectorBucket",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

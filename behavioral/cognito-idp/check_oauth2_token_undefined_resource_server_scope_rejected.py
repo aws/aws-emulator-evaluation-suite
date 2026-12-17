@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -57,10 +58,11 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix)
     ctx.on_cleanup(_teardown(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                              "ResourceNotFoundException", "InvalidParameterException"))
-    token_url = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com/oauth2/token"
+    token_url = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token"})["token_endpoint"]
+    tls = _tls(ctx.http_verify)
 
     def ask(scope: str) -> tuple[int, dict]:
-        return _token(token_url, {"grant_type": "client_credentials", "scope": scope}, creds)
+        return _token(tls, token_url, {"grant_type": "client_credentials", "scope": scope}, creds)
 
     # Legal neighbour first; it also waits until the new hostname serves.
     status, body = _until_served(ctx, lambda: ask(defined), want_status=200)
@@ -87,15 +89,15 @@ def run(ctx) -> None:
     )
 
 
-def _token(url: str, form: dict, creds: tuple[str, str]) -> tuple[int, dict]:
+def _token(tls, url: str, form: dict, creds: tuple[str, str]) -> tuple[int, dict]:
     """POST a form with Basic client authentication; returns the status and the parsed body."""
     auth = base64.b64encode(f"{creds[0]}:{creds[1]}".encode()).decode()
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(),  # customer-built AWS host
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(),
                                  method="POST",
                                  headers={"Content-Type": "application/x-www-form-urlencoded",
                                           "Authorization": f"Basic {auth}"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=tls) as resp:
             return resp.status, _parse(resp.read())
     except urllib.error.HTTPError as err:
         return err.code, _parse(err.read())
@@ -146,6 +148,31 @@ def _teardown(undo, *not_found: str):
             raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 
 A fidelity test tagged ``requires:dns-baseline`` gets a tagged public hosted zone, an SES identity
 for its domain and the identity's DKIM records, as the account it was recorded in has. A wire
-fidelity test tagged ``phase:org`` gets an all-features organization trusting its
-``requires:trusted-access:`` principals. Other tags need no setup and are ignored here.
+fidelity test tagged ``phase:org`` gets its ``requires:trusted-access:`` principals trusted by the
+emulator's own all-features organization. Other tags need no setup and are ignored here.
 """
 
 import time
@@ -161,20 +161,21 @@ def declaration_defect(tags: Iterable[str]) -> str | None:
 def ensure_organization(
     client_factory: Callable[[str], Any], principals: Iterable[str] = ()
 ) -> dict[str, Any]:
-    """Make the caller manage an all-features organization trusting ``principals``; never deletes.
+    """Make the caller's all-features organization trust ``principals``; never creates or deletes.
 
-    Creates it on ``NOT_IN_USE``, then enables missing principals. Returns
-    ``{"created": bool, "enabled": [principal, ...]}``.
+    The emulator holds the organization; ``NOT_IN_USE`` raises. Enables missing principals and
+    returns ``{"enabled": [principal, ...]}``.
     """
     orgs = client_factory("organizations")
-    created = False
     try:
         org = orgs.describe_organization()["Organization"]
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") != NOT_IN_USE:
             raise
-        org = orgs.create_organization(FeatureSet="ALL")["Organization"]
-        created = True
+        raise RuntimeError(
+            "phase:org: the caller belongs to no organization; the runner creates none, so the "
+            "emulator must already hold an all-features organization"
+        ) from exc
     if org.get("FeatureSet") != "ALL":
         raise RuntimeError(
             f"phase:org: the organization's feature set is {org.get('FeatureSet')!r}, not 'ALL'; "
@@ -192,12 +193,12 @@ def ensure_organization(
             if principal not in trusted:
                 orgs.enable_aws_service_access(ServicePrincipal=principal)
                 enabled.append(principal)
-    return {"created": created, "enabled": enabled}
+    return {"enabled": enabled}
 
 
 @contextmanager
 def prepare_fixture(tags: Iterable[str], client_factory: Callable[[str], Any]) -> Iterator[None]:
-    """Set up a wire fidelity test's ``phase:org`` organization for the block; a bad tag raises.
+    """Enable a wire fidelity test's ``phase:org`` trusted access for the block; a bad tag raises.
 
     A wire fidelity test replays the requests it recorded, so it gets no DNS baseline.
     """

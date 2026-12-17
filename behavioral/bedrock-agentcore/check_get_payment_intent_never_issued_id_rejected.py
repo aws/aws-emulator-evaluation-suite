@@ -1,0 +1,221 @@
+"""get-payment-intent-never-issued-id-rejected."""
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from botocore.exceptions import ClientError
+
+from behavioral_harness import tags
+
+CHECK = "get-payment-intent-never-issued-id-rejected"
+GROUP = "payments"
+SERVICES = ["bedrock-agentcore"]
+
+_SESSION_ID = re.compile(r"payment-session-[0-9a-zA-Z-]{15}")
+
+_ROLE_TRUST = {
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Principal": {"Service": "bedrock-agentcore.amazonaws.com"},
+            "Action": "sts:AssumeRole",
+        }
+    ],
+}
+_ROLE_PERMISSIONS = {
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": [
+                "bedrock-agentcore:CreateWorkloadIdentity",
+                "bedrock-agentcore:GetWorkloadIdentity",
+                "bedrock-agentcore:TagResource",
+            ],
+            "Resource": "*",
+        }
+    ],
+}
+
+
+def _teardown(undo, *not_found: str):
+    """A cleanup that runs ``undo()``; only the named not-found codes count as already gone."""
+
+    def run_undo() -> None:
+        try:
+            undo()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in not_found:
+                return
+            raise
+
+    return run_undo
+
+
+def _refusal(fn):
+    """(code, message) of the ClientError ``fn`` raises; a success raises AssertionError."""
+    try:
+        result = fn()
+    except ClientError as exc:
+        return exc.response["Error"]["Code"], exc.response["Error"].get("Message")
+    raise AssertionError(f"expected a refusal, but the call succeeded and returned {result!r}")
+
+
+def _alnum(text: str, lead: str) -> str:
+    kept = "".join(c for c in text if c.isalnum())
+    return (lead + kept)[:48]
+
+
+def _manager_gone(control, manager_id: str) -> bool:
+    try:
+        control.get_payment_manager(paymentManagerId=manager_id)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+            return True
+        raise
+    return False
+
+
+def _service_role(ctx, control, users: list) -> str:
+    """A role for the manager; its teardown refuses to run while a manager in ``users`` remains."""
+    iam = ctx.client("iam")
+    role = ctx.unique_name("sim2real-pay-int-")[:64]
+    arn = iam.create_role(
+        RoleName=role,
+        AssumeRolePolicyDocument=json.dumps(_ROLE_TRUST),
+        Tags=[{"Key": "sim2real", "Value": CHECK}],
+    )["Role"]["Arn"]
+
+    def _delete_role() -> None:
+        remaining = [mid for mid in users if not _manager_gone(control, mid)]
+        if remaining:
+            raise AssertionError(f"role kept: {len(remaining)} payment manager(s) still deleting")
+        iam.delete_role(RoleName=role)
+
+    ctx.on_cleanup(_teardown(_delete_role, "NoSuchEntity"))
+    iam.put_role_policy(
+        RoleName=role, PolicyName="workload-identity", PolicyDocument=json.dumps(_ROLE_PERMISSIONS)
+    )
+    ctx.on_cleanup(
+        _teardown(
+            lambda: iam.delete_role_policy(RoleName=role, PolicyName="workload-identity"),
+            "NoSuchEntity",
+        )
+    )
+    return arn
+
+
+def _drop_manager(control, manager_id: str) -> None:
+    """Delete the manager and wait until it is gone, so its role outlives it."""
+    try:
+        control.delete_payment_manager(paymentManagerId=manager_id)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if _manager_gone(control, manager_id):
+            return
+        time.sleep(2)
+    raise AssertionError("payment manager still present 45 s after its delete")
+
+
+def _ready_manager(ctx, control, role_arn: str, users: list) -> str:
+    name = _alnum(ctx.unique_name("sim2realpayint"), "m")
+    created = None
+    for attempt in range(8):
+        try:
+            created = control.create_payment_manager(
+                name=name,
+                authorizerType="AWS_IAM",
+                roleArn=role_arn,
+                tags={"sim2real": CHECK},
+            )
+            break
+        except ClientError as exc:
+            # A freshly made role and its inline policy fail the service's permission check, as
+            # either code, until IAM propagates them.
+            err = exc.response["Error"]
+            text = err.get("Message", "")
+            propagating = (err["Code"] == "ValidationException" and "permission" in text) or (
+                err["Code"] == "AccessDeniedException" and "execution role" in text
+            )
+            if not propagating:
+                raise
+            time.sleep(min(2 ** attempt, 15))
+    assert created is not None, "CreatePaymentManager kept refusing the new role's permissions"
+    manager_id = created["paymentManagerId"]
+    users.append(manager_id)
+    ctx.on_cleanup(lambda mid=manager_id: _drop_manager(control, mid))
+    deadline = time.monotonic() + 120
+    while True:
+        state = control.get_payment_manager(paymentManagerId=manager_id)["status"]
+        if state == "READY":
+            return created["paymentManagerArn"]
+        assert state == "CREATING", f"payment manager reached {state!r} instead of READY"
+        assert time.monotonic() < deadline, "payment manager still CREATING after 120 s"
+        time.sleep(2)
+
+
+@tags(
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control",
+)
+def run(ctx) -> None:
+    """On a live payment manager, GetPaymentIntent of a well-formed intent id it never issued is
+    refused as not found, while an id of the same length that breaks the id pattern fails validation.
+    """
+    data = ctx.client("bedrock-agentcore")
+    control = ctx.client("bedrock-agentcore-control")
+    users: list = []
+    manager_arn = _ready_manager(ctx, control, _service_role(ctx, control, users), users)
+    user = ctx.unique_name("sim2real-buyer-")
+
+    session_id = data.create_payment_session(
+        paymentManagerArn=manager_arn, userId=user, expiryTimeInMinutes=30
+    )["paymentSession"]["paymentSessionId"]
+    assert _SESSION_ID.fullmatch(session_id), f"CreatePaymentSession returned id {session_id!r}"
+    ctx.on_cleanup(
+        _teardown(
+            lambda: data.delete_payment_session(
+                paymentManagerArn=manager_arn, paymentSessionId=session_id, userId=user
+            ),
+            "ResourceNotFoundException",
+        )
+    )
+    served = data.get_payment_session(
+        paymentManagerArn=manager_arn, paymentSessionId=session_id, userId=user
+    )["paymentSession"]
+    assert served["paymentSessionId"] == session_id, (
+        f"the manager served session {served['paymentSessionId']!r}, expected the one it created"
+    )
+
+    unissued = "payment-intent-" + "0" * 15
+    refused = _refusal(
+        lambda: data.get_payment_intent(
+            paymentManagerArn=manager_arn, paymentIntentId=unissued, userId=user
+        )
+    )
+    assert refused == ("ResourceNotFoundException", "Payment intent not found"), (
+        f"GetPaymentIntent of a never-issued intent id answered {refused!r}"
+    )
+
+    malformed = "payment-intent-" + "_" * 15
+    code = _refusal(
+        lambda: data.get_payment_intent(
+            paymentManagerArn=manager_arn, paymentIntentId=malformed, userId=user
+        )
+    )[0]
+    assert code == "ValidationException", (
+        f"GetPaymentIntent of an id outside the intent id pattern answered {code!r}"
+    )
+
+
+if __name__ == "__main__":
+    from fidelity_tests_runner import main
+    main(run)

@@ -93,6 +93,22 @@ def _receive(sqs, url: str) -> list:
     return got.get("Messages", [])
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags(
     "axis:rejection",
     "cap:c1",
@@ -125,9 +141,8 @@ def run(ctx) -> None:
     )["KeyMetadata"]["Arn"]
     ctx.on_cleanup(
         _teardown(
-            lambda: kms.schedule_key_deletion(KeyId=key_arn, PendingWindowInDays=7),
+            lambda: _schedule_key_deletion_checked(kms, KeyId=key_arn, PendingWindowInDays=7),
             "NotFoundException",
-            "KMSInvalidStateException",
         )
     )
 

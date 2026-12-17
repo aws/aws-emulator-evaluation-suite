@@ -80,6 +80,33 @@ def _create_with_retry(iot, name: str, payload: dict, budget_s: float) -> None:
         pause = min(pause * 2, 16.0)
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 @tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control")
 def run(ctx) -> None:
     """CreateTopicRule refuses a dynamoDB action whose hashKeyType is neither STRING nor NUMBER and
@@ -118,7 +145,7 @@ def run(ctx) -> None:
 
     rule = ctx.unique_name("sim2real_xsvc_ddb_keytype_").replace("-", "_")
     sql = f"SELECT * FROM 'sim2real/{rule}/+'"
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule), "UnauthorizedException"))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule)))
 
     got = _refused(lambda: unchecked_iot.create_topic_rule(
         ruleName=rule, topicRulePayload=_rule(sql, role_arn, table, "BOOLEAN")))

@@ -1,0 +1,627 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3vectors-text-search-configuration-add-and-remove",
+  "scenario": "text-search-configuration-add-and-remove",
+  "task": "A text search configuration set at index creation reads ACTIVE; UpdateMetadataConfiguration refuses adding a key that is already configured and a request naming both add and delete; deleting the key returns the index ARN, after which GetIndex carries no metadata configuration and a second delete of the key is refused; adding a new key returns the index ARN and a repeated add of that key is refused as already configured.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3vectors",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3vectors"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "vector_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3v-fts-",
+      "suffix_length": 8
+    },
+    {
+      "name": "index_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fts-idx-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3vectors",
+      "operation": "CreateVectorBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateVectorBucket",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3vectors",
+      "operation": "CreateIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/CreateIndex",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "dataType": "float32",
+          "dimension": 3,
+          "distanceMetric": "euclidean",
+          "metadataConfiguration": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "abstract",
+                "language": "fr"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "GetIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/GetIndex",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "index": {
+            "vectorBucketName": "{{vector_bucket}}",
+            "indexName": "{{index_name}}",
+            "indexArn": "arn:aws:s3vectors:{{region}}:{{account}}:bucket/{{vector_bucket}}/index/{{index_name}}",
+            "creationTime": "<shaped-not-asserted>",
+            "dataType": "float32",
+            "dimension": 3,
+            "distanceMetric": "euclidean",
+            "metadataConfiguration": {
+              "nonFilterableMetadataKeys": [],
+              "textSearchConfigurations": [
+                {
+                  "metadataKey": "abstract",
+                  "language": "fr",
+                  "status": "ACTIVE"
+                }
+              ]
+            },
+            "encryptionConfiguration": {
+              "sseType": "AES256"
+            },
+            "indexMode": "ENHANCED"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.index.creationTime",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.index.metadataConfiguration.textSearchConfigurations[0].status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "UpdateMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateMetadataConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "add": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "abstract"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "fieldList": [
+            {
+              "path": "add.textSearchConfigurations",
+              "message": "A text search configuration already exists for the specified metadataKey"
+            }
+          ],
+          "message": "A text search configuration already exists for the specified metadataKey"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "UpdateMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateMetadataConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "add": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "headline"
+              }
+            ]
+          },
+          "delete": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "abstract"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "fieldList": [
+            {
+              "path": "",
+              "message": "add and delete cannot both be specified"
+            }
+          ],
+          "message": "add and delete cannot both be specified"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "UpdateMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateMetadataConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "delete": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "abstract"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "indexArn": "arn:aws:s3vectors:{{region}}:{{account}}:bucket/{{vector_bucket}}/index/{{index_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "GetIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/GetIndex",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "index": {
+            "vectorBucketName": "{{vector_bucket}}",
+            "indexName": "{{index_name}}",
+            "indexArn": "arn:aws:s3vectors:{{region}}:{{account}}:bucket/{{vector_bucket}}/index/{{index_name}}",
+            "creationTime": "<shaped-not-asserted>",
+            "dataType": "float32",
+            "dimension": 3,
+            "distanceMetric": "euclidean",
+            "encryptionConfiguration": {
+              "sseType": "AES256"
+            },
+            "indexMode": "ENHANCED",
+            "metadataConfiguration": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.index.metadataConfiguration",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.index.creationTime",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "UpdateMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateMetadataConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "delete": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "abstract"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "fieldList": [
+            {
+              "path": "delete.textSearchConfigurations",
+              "message": "A text search configuration does not exist for the specified metadataKey"
+            }
+          ],
+          "message": "A text search configuration does not exist for the specified metadataKey"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "UpdateMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateMetadataConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "add": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "headline",
+                "language": "de"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "indexArn": "arn:aws:s3vectors:{{region}}:{{account}}:bucket/{{vector_bucket}}/index/{{index_name}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3vectors",
+      "operation": "UpdateMetadataConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/UpdateMetadataConfiguration",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}",
+          "add": {
+            "textSearchConfigurations": [
+              {
+                "metadataKey": "headline",
+                "language": "de"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "fieldList": [
+            {
+              "path": "add.textSearchConfigurations",
+              "message": "A text search configuration already exists for the specified metadataKey"
+            }
+          ],
+          "message": "A text search configuration already exists for the specified metadataKey"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3vectors",
+      "operation": "DeleteIndex",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteIndex",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}",
+          "indexName": "{{index_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3vectors",
+      "operation": "DeleteVectorBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/DeleteVectorBucket",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "vectorBucketName": "{{vector_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

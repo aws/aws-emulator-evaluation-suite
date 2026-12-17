@@ -1,0 +1,1021 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "firehose-update-destination-s3-backup-buffer-interval-bounds",
+  "scenario": "update-destination-s3-backup-buffer-interval-bounds",
+  "task": "On a stream with S3 backup enabled, UpdateDestination refuses a backup buffering interval of 901 or -1 seconds as invalid input and 0 or 59 seconds as below the backup destination's 60-second floor, accepts 900 and 60, and each accepted interval reads back on the backup destination.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "firehose",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.firehose"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "ds",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-bkint-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-bkint-",
+      "suffix_length": 10
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-bkint-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "v1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.DeliveryStreamDescription.VersionId"
+      }
+    },
+    {
+      "name": "dest_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.DeliveryStreamDescription.Destinations[0].DestinationId"
+      }
+    },
+    {
+      "name": "v2",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 11,
+        "path": "$.DeliveryStreamDescription.VersionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"firehose.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "stream-writes-own-bucket",
+          "PolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:AbortMultipartUpload\",\"s3:GetBucketLocation\",\"s3:GetObject\",\"s3:ListBucket\",\"s3:ListBucketMultipartUploads\",\"s3:PutObject\"],\"Resource\":[\"arn:aws:s3:::{{bucket}}\",\"arn:aws:s3:::{{bucket}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "CreateDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.CreateDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "DeliveryStreamType": "DirectPut",
+          "ExtendedS3DestinationConfiguration": {
+            "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "BucketARN": "arn:aws:s3:::{{bucket}}",
+            "Prefix": "primary/",
+            "BufferingHints": {
+              "IntervalInSeconds": 300,
+              "SizeInMBs": 5
+            },
+            "S3BackupMode": "Enabled",
+            "S3BackupConfiguration": {
+              "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+              "BucketARN": "arn:aws:s3:::{{bucket}}",
+              "Prefix": "backup/",
+              "BufferingHints": {
+                "IntervalInSeconds": 300,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": "<shaped-not-asserted>",
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}",
+            "DeliveryStreamEncryptionConfiguration": {
+              "Status": "DISABLED"
+            },
+            "DeliveryStreamName": "{{ds}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "DirectPut",
+            "Destinations": [
+              {
+                "DestinationId": "destinationId-000000000001",
+                "ExtendedS3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "Prefix": "primary/",
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                  "S3BackupDescription": {
+                    "BucketARN": "arn:aws:s3:::{{bucket}}",
+                    "BufferingHints": {
+                      "IntervalInSeconds": 300,
+                      "SizeInMBs": 5
+                    },
+                    "CloudWatchLoggingOptions": {
+                      "Enabled": false
+                    },
+                    "CompressionFormat": "UNCOMPRESSED",
+                    "EncryptionConfiguration": {
+                      "NoEncryptionConfig": "NoEncryption"
+                    },
+                    "Prefix": "backup/",
+                    "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                  },
+                  "S3BackupMode": "Enabled"
+                },
+                "S3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "Prefix": "primary/",
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "VersionId": "1"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.DeliveryStreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATING_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "{{v1}}",
+          "DestinationId": "{{dest_id}}",
+          "ExtendedS3DestinationUpdate": {
+            "S3BackupUpdate": {
+              "BufferingHints": {
+                "IntervalInSeconds": 901,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value at 'extendedS3DestinationUpdate.s3BackupUpdate.bufferingHints.intervalInSeconds' failed to satisfy constraint: Member must have value less than or equal to 900"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "{{v1}}",
+          "DestinationId": "{{dest_id}}",
+          "ExtendedS3DestinationUpdate": {
+            "S3BackupUpdate": {
+              "BufferingHints": {
+                "IntervalInSeconds": -1,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value at 'extendedS3DestinationUpdate.s3BackupUpdate.bufferingHints.intervalInSeconds' failed to satisfy constraint: Member must have value greater than or equal to 0"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "{{v1}}",
+          "DestinationId": "{{dest_id}}",
+          "ExtendedS3DestinationUpdate": {
+            "S3BackupUpdate": {
+              "BufferingHints": {
+                "IntervalInSeconds": 0,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "S3 Backup destination configuration only supports BufferingHints.IntervalInSeconds ranging from 60-900 seconds and BufferingHints.SizeInMBs ranging from 1-128 MB"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "{{v1}}",
+          "DestinationId": "{{dest_id}}",
+          "ExtendedS3DestinationUpdate": {
+            "S3BackupUpdate": {
+              "BufferingHints": {
+                "IntervalInSeconds": 59,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "S3 Backup destination configuration only supports BufferingHints.IntervalInSeconds ranging from 60-900 seconds and BufferingHints.SizeInMBs ranging from 1-128 MB"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "{{v1}}",
+          "DestinationId": "{{dest_id}}",
+          "ExtendedS3DestinationUpdate": {
+            "S3BackupUpdate": {
+              "BufferingHints": {
+                "IntervalInSeconds": 900,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": "<shaped-not-asserted>",
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}",
+            "DeliveryStreamEncryptionConfiguration": {
+              "Status": "DISABLED"
+            },
+            "DeliveryStreamName": "{{ds}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "DirectPut",
+            "Destinations": [
+              {
+                "DestinationId": "{{dest_id}}",
+                "ExtendedS3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "Prefix": "primary/",
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                  "S3BackupDescription": {
+                    "BucketARN": "arn:aws:s3:::{{bucket}}",
+                    "BufferingHints": {
+                      "IntervalInSeconds": 900,
+                      "SizeInMBs": 5
+                    },
+                    "CloudWatchLoggingOptions": {
+                      "Enabled": false
+                    },
+                    "CompressionFormat": "UNCOMPRESSED",
+                    "EncryptionConfiguration": {
+                      "NoEncryptionConfig": "NoEncryption"
+                    },
+                    "Prefix": "backup/",
+                    "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                  },
+                  "S3BackupMode": "Enabled"
+                },
+                "S3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "Prefix": "primary/",
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "LastUpdateTimestamp": "<shaped-not-asserted>",
+            "VersionId": "2"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.LastUpdateTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.Destinations[0].ExtendedS3DestinationDescription.S3BackupDescription.BufferingHints.IntervalInSeconds",
+        "until": [
+          900
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "UpdateDestination",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.UpdateDestination",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}",
+          "CurrentDeliveryStreamVersionId": "{{v2}}",
+          "DestinationId": "{{dest_id}}",
+          "ExtendedS3DestinationUpdate": {
+            "S3BackupUpdate": {
+              "BufferingHints": {
+                "IntervalInSeconds": 60,
+                "SizeInMBs": 5
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": "<shaped-not-asserted>",
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{ds}}",
+            "DeliveryStreamEncryptionConfiguration": {
+              "Status": "DISABLED"
+            },
+            "DeliveryStreamName": "{{ds}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "DirectPut",
+            "Destinations": [
+              {
+                "DestinationId": "{{dest_id}}",
+                "ExtendedS3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "Prefix": "primary/",
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                  "S3BackupDescription": {
+                    "BucketARN": "arn:aws:s3:::{{bucket}}",
+                    "BufferingHints": {
+                      "IntervalInSeconds": 60,
+                      "SizeInMBs": 5
+                    },
+                    "CloudWatchLoggingOptions": {
+                      "Enabled": false
+                    },
+                    "CompressionFormat": "UNCOMPRESSED",
+                    "EncryptionConfiguration": {
+                      "NoEncryptionConfig": "NoEncryption"
+                    },
+                    "Prefix": "backup/",
+                    "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                  },
+                  "S3BackupMode": "Enabled"
+                },
+                "S3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 5
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "Prefix": "primary/",
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "LastUpdateTimestamp": "<shaped-not-asserted>",
+            "VersionId": "3"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.LastUpdateTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.Destinations[0].ExtendedS3DestinationDescription.S3BackupDescription.BufferingHints.IntervalInSeconds",
+        "until": [
+          60
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DeleteDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DeleteDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{ds}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 90,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "stream-writes-own-bucket"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -69,6 +69,22 @@ def _refusal(fn) -> tuple[str, str]:
     raise AssertionError(f"expected a refusal, but the call succeeded: {result!r}")
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        _schedule_key_deletion(kms, **kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags("axis:rejection", "cap:c2", "concern:negative-classes", "concern:data-plane",
       "plane:data", "dp:api")
 def run(ctx) -> None:
@@ -86,8 +102,8 @@ def run(ctx) -> None:
         Tags=[{"TagKey": "sim2real", "TagValue": CHECK}],
     )["KeyMetadata"]["Arn"]
     _on_cleanup(ctx, _cleanup(
-        lambda: _schedule_key_deletion(kms, KeyId=key_arn, PendingWindowInDays=7),
-        "NotFoundException", "KMSInvalidStateException",
+        lambda: _schedule_key_deletion_checked(kms, KeyId=key_arn, PendingWindowInDays=7),
+        "NotFoundException",
     ))
 
     bucket = ctx.unique_name("sim2real-archrekey-")

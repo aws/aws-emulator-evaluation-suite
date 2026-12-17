@@ -35,14 +35,16 @@ home=$(mktemp -d); HOME=$home aws-emulator -p 4566 & pid=$!
 until curl -sk -o /dev/null https://127.0.0.1:4566; do sleep 1; done
 
 uv run fidelity-tests-runner run behavioral/dynamodb/check_update_item_set_list_preserves_element_order.py \
-    --endpoint https://127.0.0.1:4566 --emulator-home "$home" --report report.json
+    --endpoint https://127.0.0.1:4566 --emulator-home "$home" \
+    --execute-api-url '{endpoint}/_aws/execute-api/{api_id}/{stage}' --report report.json
 uv run fidelity-tests-runner run wire/dynamodb/attribute-names-are-case-sensitive.json \
     --endpoint https://127.0.0.1:4566 --emulator-home "$home"
 
 kill $pid; wait $pid
 ```
 
-`uv run fidelity-tests-runner run --help` lists every option. Some behavioral fidelity tests also
+`--execute-api-url` is the emulator's API Gateway invoke-URL template; the behavioral fidelity
+tests that call a deployed API need it. `uv run fidelity-tests-runner run --help` lists every option. Some behavioral fidelity tests also
 call command-line tools: `uv run fidelity-tests-runner requirements <files>` lists what they need.
 The tests that build Lambda functions also need `python3.13` on `PATH`. A wire fidelity test needs
 nothing beyond the runner.
@@ -58,7 +60,8 @@ for test in behavioral/*/check_*.py wire/*/*.json; do
   home=$(mktemp -d); HOME=$home aws-emulator -p 4566 & pid=$!
   until curl -sk -o /dev/null https://127.0.0.1:4566; do sleep 1; done
   uv run fidelity-tests-runner run "$test" --endpoint https://127.0.0.1:4566 \
-      --emulator-home "$home" --report "reports/$(echo "$test" | tr / _).json"
+      --emulator-home "$home" --execute-api-url '{endpoint}/_aws/execute-api/{api_id}/{stage}' \
+      --report "reports/$(echo "$test" | tr / _).json"
   kill $pid; wait $pid
 done
 uv run fidelity-tests-runner summarize reports --by-service
@@ -75,7 +78,9 @@ uv run fidelity-tests-runner summarize reports --by-service
 | | 13 | a teardown failed, under `--strict-cleanup` |
 
 A behavioral fidelity test's budget is 60 s, or 600 s for a long-running one; a wire fidelity test
-has 600 s for all its steps. `--timeout` sets another budget. `run` prints one line per test:
+has 600 s for all its steps. `--timeout` sets another budget. A behavioral fidelity test's teardown
+has up to 300 s, retrying a delete the emulator answers "in use"; `--cleanup-timeout` sets another.
+`run` prints one line per test:
 
 ```
 [expressions] update-item-set-list-preserves-element-order ... PASS (3093ms)

@@ -1,0 +1,482 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudtrail-advanced-field-selector-equals-needs-one-value",
+  "scenario": "advanced-field-selector-equals-needs-one-value",
+  "task": "An advanced event selector's field selector takes an Equals list of at least one value: PutEventSelectors with eventCategory Equals [] is refused and the trail keeps its default basic selector, while the same request with Equals [\"Management\"] is stored and GetEventSelectors returns it as advanced selectors in place of the basic one.",
+  "metadata": {
+    "source": "aws",
+    "service": "cloudtrail",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudtrail"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "fs_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ctfs-",
+      "suffix_length": 10
+    },
+    {
+      "name": "fs_trail",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ctfs-trail-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{fs_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{fs_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{fs_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{fs_bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TrailReadsBucketAcl",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "cloudtrail.amazonaws.com"
+              },
+              "Action": "s3:GetBucketAcl",
+              "Resource": "arn:aws:s3:::{{fs_bucket}}",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceArn": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{fs_trail}}"
+                }
+              }
+            },
+            {
+              "Sid": "TrailWritesLogObjects",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "cloudtrail.amazonaws.com"
+              },
+              "Action": "s3:PutObject",
+              "Resource": "arn:aws:s3:::{{fs_bucket}}/AWSLogs/{{account}}/*",
+              "Condition": {
+                "StringEquals": {
+                  "s3:x-amz-acl": "bucket-owner-full-control",
+                  "aws:SourceArn": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{fs_trail}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "cloudtrail",
+      "operation": "CreateTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.CreateTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{fs_trail}}",
+          "S3BucketName": "{{fs_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "PutEventSelectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.PutEventSelectors",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TrailName": "{{fs_trail}}",
+          "AdvancedEventSelectors": [
+            {
+              "Name": "write-management-only",
+              "FieldSelectors": [
+                {
+                  "Field": "eventCategory",
+                  "Equals": []
+                },
+                {
+                  "Field": "readOnly",
+                  "Equals": [
+                    "false"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidEventSelectorsException",
+          "Message": "One or more of the selectors for the eventCategory field is empty."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "GetEventSelectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.GetEventSelectors",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TrailName": "{{fs_trail}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EventSelectors": [
+            {
+              "DataResources": [],
+              "ExcludeManagementEventSources": [],
+              "IncludeManagementEvents": true,
+              "ReadWriteType": "All"
+            }
+          ],
+          "TrailARN": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{fs_trail}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "PutEventSelectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.PutEventSelectors",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TrailName": "{{fs_trail}}",
+          "AdvancedEventSelectors": [
+            {
+              "Name": "write-management-only",
+              "FieldSelectors": [
+                {
+                  "Field": "eventCategory",
+                  "Equals": [
+                    "Management"
+                  ]
+                },
+                {
+                  "Field": "readOnly",
+                  "Equals": [
+                    "false"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AdvancedEventSelectors": [
+            {
+              "FieldSelectors": [
+                {
+                  "Equals": [
+                    "Management"
+                  ],
+                  "Field": "eventCategory"
+                },
+                {
+                  "Equals": [
+                    "false"
+                  ],
+                  "Field": "readOnly"
+                }
+              ],
+              "Name": "write-management-only"
+            }
+          ],
+          "TrailARN": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{fs_trail}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudtrail",
+      "operation": "GetEventSelectors",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.GetEventSelectors",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "TrailName": "{{fs_trail}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AdvancedEventSelectors": [
+            {
+              "FieldSelectors": [
+                {
+                  "Equals": [
+                    "Management"
+                  ],
+                  "Field": "eventCategory"
+                },
+                {
+                  "Equals": [
+                    "false"
+                  ],
+                  "Field": "readOnly"
+                }
+              ],
+              "Name": "write-management-only"
+            }
+          ],
+          "TrailARN": "arn:aws:cloudtrail:{{region}}:{{account}}:trail/{{fs_trail}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "cloudtrail",
+      "operation": "DeleteTrail",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.DeleteTrail",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{fs_trail}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{fs_bucket}}/AWSLogs/{{account}}/CloudTrail/",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{fs_bucket}}/AWSLogs/{{account}}/",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{fs_bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

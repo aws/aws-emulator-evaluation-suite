@@ -87,6 +87,22 @@ def _bus_names(events, prefix):
         kwargs["NextToken"] = page["NextToken"]
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags("axis:rejection", "cap:c1", "concern:negative-classes", "plane:control")
 def run(ctx) -> None:
     """CreateEventBus refuses a KmsKeyIdentifier outside ^[a-zA-Z0-9_\\-/:]*$ and creates no bus,
@@ -105,8 +121,8 @@ def run(ctx) -> None:
     )["KeyMetadata"]["Arn"]
     # Registered first so it runs last, after the bus that uses the key is gone.
     ctx.on_cleanup(_guarded(
-        lambda k=key_arn: kms.schedule_key_deletion(KeyId=k, PendingWindowInDays=7),
-        "NotFoundException", "KMSInvalidStateException",
+        lambda k=key_arn: _schedule_key_deletion_checked(kms, KeyId=k, PendingWindowInDays=7),
+        "NotFoundException",
     ))
 
     # Covers a wrongful accept: the refused name is deleted if it ever came to exist.

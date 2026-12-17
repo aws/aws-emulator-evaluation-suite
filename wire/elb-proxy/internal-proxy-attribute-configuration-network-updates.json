@@ -1,0 +1,1807 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "elb-proxy-internal-proxy-attribute-configuration-network-updates",
+  "scenario": "internal-proxy-attribute-configuration-network-updates",
+  "task": "An internal IPv4 Envoy proxy created in its own two-subnet VPC becomes active; UpdateProxyAttributes changes the Envoy log level and WAF fail-open and returns every attribute with its default, a later GetProxyAttributes reads the new values, and a web ACL attribute value is refused there, since only AWS WAF associates one; GetProxyConfigurationContents returns the configuration file and its SHA-256 hash; UpdateProxyConfiguration replaces the file and returns an update id whose GetProxyUpdate reaches a valid, complete propagation, after which the stored file is the new one; UpdateProxyNetworkConfiguration swaps the security group, which GetProxy then reports; DeleteProxy removes the proxy and GetProxy then answers not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "elb-proxy",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.elbproxy"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "proxy_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-envoy-",
+      "suffix_length": 8
+    },
+    {
+      "name": "create_token",
+      "kind": "generated",
+      "generator": "uuid"
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "vpc_id",
+      "kind": "minted",
+      "origin": {
+        "step": 3,
+        "path": "$.CreateVpcResponse.vpc.vpcId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "subnet_a",
+      "kind": "minted",
+      "origin": {
+        "step": 4,
+        "path": "$.CreateSubnetResponse.subnet.subnetId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "subnet_b",
+      "kind": "minted",
+      "origin": {
+        "step": 5,
+        "path": "$.CreateSubnetResponse.subnet.subnetId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "sg_first",
+      "kind": "minted",
+      "origin": {
+        "step": 6,
+        "path": "$.CreateSecurityGroupResponse.groupId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "sg_second",
+      "kind": "minted",
+      "origin": {
+        "step": 7,
+        "path": "$.CreateSecurityGroupResponse.groupId",
+        "phase": "setup"
+      }
+    },
+    {
+      "name": "proxy_arn",
+      "kind": "minted",
+      "origin": {
+        "step": 8,
+        "path": "$.arn",
+        "phase": "task"
+      }
+    },
+    {
+      "name": "update_id",
+      "kind": "minted",
+      "origin": {
+        "step": 15,
+        "path": "$.updateId",
+        "phase": "task"
+      }
+    },
+    {
+      "name": "zone_a",
+      "kind": "minted",
+      "origin": {
+        "step": 4,
+        "phase": "setup",
+        "path": "$.CreateSubnetResponse.subnet.availabilityZoneId"
+      }
+    },
+    {
+      "name": "zone_b",
+      "kind": "minted",
+      "origin": {
+        "step": 5,
+        "phase": "setup",
+        "path": "$.CreateSubnetResponse.subnet.availabilityZoneId"
+      }
+    },
+    {
+      "name": "proxy_id",
+      "kind": "minted",
+      "origin": {
+        "step": 8,
+        "phase": "task",
+        "path": "$.arn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": ":"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{proxy_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"elasticloadbalancing.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn",
+            "policy": "shape:regex:^arn:aws:iam::{{account}}:role/{{proxy_name}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{proxy_name}}",
+          "PolicyName": "publish-proxy-logs",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:CreateLogStream\", \"logs:PutLogEvents\"], \"Resource\": [\"arn:aws:logs:*:{{account}}:log-group:/aws/elb-proxy/*\", \"arn:aws:logs:*:{{account}}:log-group:/aws/elb-proxy/*:log-stream:*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateVpc",
+          "Version": "2016-11-15",
+          "CidrBlock": "10.61.0.0/16",
+          "TagSpecification.1.ResourceType": "vpc",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{proxy_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateVpcResponse.vpc.vpcId",
+            "policy": "shape:regex:^vpc-[0-9a-f]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSubnet",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "CidrBlock": "10.61.1.0/24",
+          "AvailabilityZone": "{{region}}a",
+          "TagSpecification.1.ResourceType": "subnet",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{proxy_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateSubnetResponse.subnet.subnetId",
+            "policy": "shape:regex:^subnet-[0-9a-f]+$"
+          },
+          {
+            "path": "$.CreateSubnetResponse.subnet.availabilityZoneId",
+            "policy": "shape:regex:^[a-z0-9]+-az[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSubnet",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "CidrBlock": "10.61.2.0/24",
+          "AvailabilityZone": "{{region}}b",
+          "TagSpecification.1.ResourceType": "subnet",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{proxy_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateSubnetResponse.subnet.subnetId",
+            "policy": "shape:regex:^subnet-[0-9a-f]+$"
+          },
+          {
+            "path": "$.CreateSubnetResponse.subnet.availabilityZoneId",
+            "policy": "shape:regex:^[a-z0-9]+-az[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSecurityGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSecurityGroup",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "GroupName": "{{proxy_name}}-first",
+          "GroupDescription": "proxy group before the network update",
+          "TagSpecification.1.ResourceType": "security-group",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{proxy_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateSecurityGroupResponse.groupId",
+            "policy": "shape:regex:^sg-[0-9a-f]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "ec2",
+      "operation": "CreateSecurityGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateSecurityGroup",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}",
+          "GroupName": "{{proxy_name}}-second",
+          "GroupDescription": "proxy group after the network update",
+          "TagSpecification.1.ResourceType": "security-group",
+          "TagSpecification.1.Tag.1.Key": "Name",
+          "TagSpecification.1.Tag.1.Value": "{{proxy_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateSecurityGroupResponse.groupId",
+            "policy": "shape:regex:^sg-[0-9a-f]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "CreateProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/CreateProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "name": "{{proxy_name}}",
+          "type": "envoy",
+          "proxyVersion": "1.40",
+          "roleArn": "{{role_arn}}",
+          "configuration": {
+            "configurationFile": {
+              "configurationBytes": "YWRtaW46CiAgYWRkcmVzczoKICAgIHNvY2tldF9hZGRyZXNzOgogICAgICBhZGRyZXNzOiAxMjcuMC4wLjEKICAgICAgcG9ydF92YWx1ZTogOTkwMQpzdGF0aWNfcmVzb3VyY2VzOgogIGxpc3RlbmVyczoKICAtIG5hbWU6IHBsYWluX2h0dHAKICAgIGFkZHJlc3M6CiAgICAgIHNvY2tldF9hZGRyZXNzOgogICAgICAgIGFkZHJlc3M6IDAuMC4wLjAKICAgICAgICBwb3J0X3ZhbHVlOiA4MDgwCiAgICBmaWx0ZXJfY2hhaW5zOgogICAgLSBmaWx0ZXJzOgogICAgICAtIG5hbWU6IGVudm95LmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlcgogICAgICAgIHR5cGVkX2NvbmZpZzoKICAgICAgICAgICJAdHlwZSI6IHR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsuaHR0cF9jb25uZWN0aW9uX21hbmFnZXIudjMuSHR0cENvbm5lY3Rpb25NYW5hZ2VyCiAgICAgICAgICBzdGF0X3ByZWZpeDogcGxhaW5faHR0cAogICAgICAgICAgcm91dGVfY29uZmlnOgogICAgICAgICAgICBuYW1lOiBmaXhlZF9yZXBseQogICAgICAgICAgICB2aXJ0dWFsX2hvc3RzOgogICAgICAgICAgICAtIG5hbWU6IGFueV9ob3N0CiAgICAgICAgICAgICAgZG9tYWluczogWyIqIl0KICAgICAgICAgICAgICByb3V0ZXM6CiAgICAgICAgICAgICAgLSBtYXRjaDoKICAgICAgICAgICAgICAgICAgcHJlZml4OiAiLyIKICAgICAgICAgICAgICAgIGRpcmVjdF9yZXNwb25zZToKICAgICAgICAgICAgICAgICAgc3RhdHVzOiAyMDAKICAgICAgICAgICAgICAgICAgYm9keToKICAgICAgICAgICAgICAgICAgICBpbmxpbmVfc3RyaW5nOiAiZmlyc3QgcmV2aXNpb25cbiIKICAgICAgICAgIGh0dHBfZmlsdGVyczoKICAgICAgICAgIC0gbmFtZTogZW52b3kuZmlsdGVycy5odHRwLnJvdXRlcgogICAgICAgICAgICB0eXBlZF9jb25maWc6CiAgICAgICAgICAgICAgIkB0eXBlIjogdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyCg=="
+            }
+          },
+          "networkConfiguration": {
+            "ipConfiguration": {
+              "ipAddressingConfiguration": {
+                "ipv4Addressability": "internal",
+                "ipv6Addressability": "off"
+              }
+            },
+            "vpcConfiguration": {
+              "subnets": [
+                {
+                  "subnetId": "{{subnet_a}}"
+                },
+                {
+                  "subnetId": "{{subnet_b}}"
+                }
+              ],
+              "securityGroups": [
+                {
+                  "securityGroupId": "{{sg_first}}"
+                }
+              ]
+            }
+          },
+          "tags": {
+            "sim2real": "{{proxy_name}}"
+          },
+          "clientToken": "{{create_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "<shaped-not-asserted>",
+          "configurationMetadata": {
+            "configFileHash": "11c93bfd174ca6524eee355937cf6f77c95974e6cb624aef051e2c8830342023",
+            "configFileLastUpdatedAt": "<shaped-not-asserted>"
+          },
+          "createdAt": "<shaped-not-asserted>",
+          "dnsName": "<shaped-not-asserted>",
+          "name": "{{proxy_name}}",
+          "networkConfiguration": {
+            "ipConfiguration": {
+              "ipAddressingConfiguration": {
+                "ipv4Addressability": "internal",
+                "ipv6Addressability": "off"
+              }
+            },
+            "vpcConfiguration": {
+              "availabilityZones": [
+                {
+                  "subnetId": "{{subnet_a}}",
+                  "zoneId": "{{zone_a}}",
+                  "zoneName": "{{az}}"
+                },
+                {
+                  "subnetId": "{{subnet_b}}",
+                  "zoneId": "{{zone_b}}",
+                  "zoneName": "{{region}}b"
+                }
+              ],
+              "securityGroups": [
+                {
+                  "securityGroupId": "{{sg_first}}"
+                }
+              ],
+              "vpcId": "{{vpc_id}}"
+            }
+          },
+          "proxyVersion": "1.40",
+          "roleArn": "{{role_arn}}",
+          "status": {
+            "code": "create-in-progress",
+            "reasons": []
+          },
+          "type": "envoy"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws:elasticloadbalancing:{{region}}:{{account}}:proxy/{{proxy_name}}:[a-zA-Z0-9]+$"
+          },
+          {
+            "path": "$.networkConfiguration.vpcConfiguration.availabilityZones",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.configurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.dnsName",
+            "policy": "shape:regex:^internal-{{proxy_name}}-[a-zA-Z0-9]+\\.elb-proxy\\.{{region}}\\.{{$domain}}$"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "{{proxy_arn}}",
+          "configurationMetadata": {
+            "configFileHash": "11c93bfd174ca6524eee355937cf6f77c95974e6cb624aef051e2c8830342023",
+            "configFileLastUpdatedAt": "<shaped-not-asserted>"
+          },
+          "createdAt": "<shaped-not-asserted>",
+          "dnsName": "<shaped-not-asserted>",
+          "name": "{{proxy_name}}",
+          "networkConfiguration": {
+            "ipConfiguration": {
+              "ipAddressingConfiguration": {
+                "ipv4Addressability": "internal",
+                "ipv6Addressability": "off"
+              }
+            },
+            "vpcConfiguration": {
+              "availabilityZones": [
+                {
+                  "subnetId": "{{subnet_a}}",
+                  "zoneId": "{{zone_a}}",
+                  "zoneName": "{{az}}"
+                },
+                {
+                  "subnetId": "{{subnet_b}}",
+                  "zoneId": "{{zone_b}}",
+                  "zoneName": "{{region}}b"
+                }
+              ],
+              "securityGroups": [
+                {
+                  "securityGroupId": "{{sg_first}}"
+                }
+              ],
+              "vpcId": "{{vpc_id}}"
+            }
+          },
+          "proxyVersion": "1.40",
+          "roleArn": "{{role_arn}}",
+          "status": {
+            "code": "active",
+            "reasons": []
+          },
+          "type": "envoy"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.networkConfiguration.vpcConfiguration.availabilityZones",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.configurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.dnsName",
+            "policy": "shape:regex:^internal-{{proxy_name}}-{{proxy_id}}\\.elb-proxy\\.{{region}}\\.{{$domain}}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status.code",
+        "until": [
+          "active"
+        ],
+        "fail_on": [
+          "create-failed",
+          "action-required"
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxyAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxyAttributes",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "attributes": [
+            {
+              "key": "waf.web_acl_arn",
+              "value": ""
+            },
+            {
+              "defaultValue": "",
+              "key": "envoy.component_log_level",
+              "value": ""
+            },
+            {
+              "defaultValue": "false",
+              "key": "deletion_protection.enabled",
+              "value": "false"
+            },
+            {
+              "defaultValue": "false",
+              "key": "waf.fail_open.enabled",
+              "value": "false"
+            },
+            {
+              "defaultValue": "reactive",
+              "key": "ddos_protection.syn_cookie.mode",
+              "value": "reactive"
+            },
+            {
+              "defaultValue": "warn",
+              "key": "envoy.log_level",
+              "value": "warn"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.attributes",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "UpdateProxyAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/UpdateProxyAttributes",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "attributes": [
+            {
+              "key": "envoy.log_level",
+              "value": "debug"
+            },
+            {
+              "key": "waf.fail_open.enabled",
+              "value": "true"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "attributes": [
+            {
+              "key": "waf.web_acl_arn",
+              "value": ""
+            },
+            {
+              "defaultValue": "",
+              "key": "envoy.component_log_level",
+              "value": ""
+            },
+            {
+              "defaultValue": "false",
+              "key": "deletion_protection.enabled",
+              "value": "false"
+            },
+            {
+              "defaultValue": "false",
+              "key": "waf.fail_open.enabled",
+              "value": "true"
+            },
+            {
+              "defaultValue": "reactive",
+              "key": "ddos_protection.syn_cookie.mode",
+              "value": "reactive"
+            },
+            {
+              "defaultValue": "warn",
+              "key": "envoy.log_level",
+              "value": "debug"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.attributes",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxyAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxyAttributes",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "attributes": [
+            {
+              "key": "waf.web_acl_arn",
+              "value": ""
+            },
+            {
+              "defaultValue": "",
+              "key": "envoy.component_log_level",
+              "value": ""
+            },
+            {
+              "defaultValue": "false",
+              "key": "deletion_protection.enabled",
+              "value": "false"
+            },
+            {
+              "defaultValue": "false",
+              "key": "waf.fail_open.enabled",
+              "value": "true"
+            },
+            {
+              "defaultValue": "reactive",
+              "key": "ddos_protection.syn_cookie.mode",
+              "value": "reactive"
+            },
+            {
+              "defaultValue": "warn",
+              "key": "envoy.log_level",
+              "value": "debug"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.attributes",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "UpdateProxyAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/UpdateProxyAttributes",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "attributes": [
+            {
+              "key": "waf.web_acl_arn",
+              "value": "arn:aws:wafv2:{{region}}:{{account}}:regional/webacl/{{proxy_name}}/00000000-0000-4000-8000-000000000000"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Attribute waf.web_acl_arn can't be updated"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxyConfigurationContents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxyConfigurationContents",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "includeConfigFile": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "configurationFileContents": "YWRtaW46CiAgYWRkcmVzczoKICAgIHNvY2tldF9hZGRyZXNzOgogICAgICBhZGRyZXNzOiAxMjcuMC4wLjEKICAgICAgcG9ydF92YWx1ZTogOTkwMQpzdGF0aWNfcmVzb3VyY2VzOgogIGxpc3RlbmVyczoKICAtIG5hbWU6IHBsYWluX2h0dHAKICAgIGFkZHJlc3M6CiAgICAgIHNvY2tldF9hZGRyZXNzOgogICAgICAgIGFkZHJlc3M6IDAuMC4wLjAKICAgICAgICBwb3J0X3ZhbHVlOiA4MDgwCiAgICBmaWx0ZXJfY2hhaW5zOgogICAgLSBmaWx0ZXJzOgogICAgICAtIG5hbWU6IGVudm95LmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlcgogICAgICAgIHR5cGVkX2NvbmZpZzoKICAgICAgICAgICJAdHlwZSI6IHR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsuaHR0cF9jb25uZWN0aW9uX21hbmFnZXIudjMuSHR0cENvbm5lY3Rpb25NYW5hZ2VyCiAgICAgICAgICBzdGF0X3ByZWZpeDogcGxhaW5faHR0cAogICAgICAgICAgcm91dGVfY29uZmlnOgogICAgICAgICAgICBuYW1lOiBmaXhlZF9yZXBseQogICAgICAgICAgICB2aXJ0dWFsX2hvc3RzOgogICAgICAgICAgICAtIG5hbWU6IGFueV9ob3N0CiAgICAgICAgICAgICAgZG9tYWluczogWyIqIl0KICAgICAgICAgICAgICByb3V0ZXM6CiAgICAgICAgICAgICAgLSBtYXRjaDoKICAgICAgICAgICAgICAgICAgcHJlZml4OiAiLyIKICAgICAgICAgICAgICAgIGRpcmVjdF9yZXNwb25zZToKICAgICAgICAgICAgICAgICAgc3RhdHVzOiAyMDAKICAgICAgICAgICAgICAgICAgYm9keToKICAgICAgICAgICAgICAgICAgICBpbmxpbmVfc3RyaW5nOiAiZmlyc3QgcmV2aXNpb25cbiIKICAgICAgICAgIGh0dHBfZmlsdGVyczoKICAgICAgICAgIC0gbmFtZTogZW52b3kuZmlsdGVycy5odHRwLnJvdXRlcgogICAgICAgICAgICB0eXBlZF9jb25maWc6CiAgICAgICAgICAgICAgIkB0eXBlIjogdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyCg==",
+          "configurationMetadata": {
+            "configFileHash": "11c93bfd174ca6524eee355937cf6f77c95974e6cb624aef051e2c8830342023",
+            "configFileLastUpdatedAt": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.configurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "UpdateProxyConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/UpdateProxyConfiguration",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "configurationFile": {
+            "configurationBytes": "YWRtaW46CiAgYWRkcmVzczoKICAgIHNvY2tldF9hZGRyZXNzOgogICAgICBhZGRyZXNzOiAxMjcuMC4wLjEKICAgICAgcG9ydF92YWx1ZTogOTkwMQpzdGF0aWNfcmVzb3VyY2VzOgogIGxpc3RlbmVyczoKICAtIG5hbWU6IHBsYWluX2h0dHAKICAgIGFkZHJlc3M6CiAgICAgIHNvY2tldF9hZGRyZXNzOgogICAgICAgIGFkZHJlc3M6IDAuMC4wLjAKICAgICAgICBwb3J0X3ZhbHVlOiA4MDgwCiAgICBmaWx0ZXJfY2hhaW5zOgogICAgLSBmaWx0ZXJzOgogICAgICAtIG5hbWU6IGVudm95LmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlcgogICAgICAgIHR5cGVkX2NvbmZpZzoKICAgICAgICAgICJAdHlwZSI6IHR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsuaHR0cF9jb25uZWN0aW9uX21hbmFnZXIudjMuSHR0cENvbm5lY3Rpb25NYW5hZ2VyCiAgICAgICAgICBzdGF0X3ByZWZpeDogcGxhaW5faHR0cAogICAgICAgICAgcm91dGVfY29uZmlnOgogICAgICAgICAgICBuYW1lOiBmaXhlZF9yZXBseV90d28KICAgICAgICAgICAgdmlydHVhbF9ob3N0czoKICAgICAgICAgICAgLSBuYW1lOiBhbnlfaG9zdAogICAgICAgICAgICAgIGRvbWFpbnM6IFsiKiJdCiAgICAgICAgICAgICAgcm91dGVzOgogICAgICAgICAgICAgIC0gbWF0Y2g6CiAgICAgICAgICAgICAgICAgIHByZWZpeDogIi8iCiAgICAgICAgICAgICAgICBkaXJlY3RfcmVzcG9uc2U6CiAgICAgICAgICAgICAgICAgIHN0YXR1czogMjAwCiAgICAgICAgICAgICAgICAgIGJvZHk6CiAgICAgICAgICAgICAgICAgICAgaW5saW5lX3N0cmluZzogInNlY29uZCByZXZpc2lvblxuIgogICAgICAgICAgaHR0cF9maWx0ZXJzOgogICAgICAgICAgLSBuYW1lOiBlbnZveS5maWx0ZXJzLmh0dHAucm91dGVyCiAgICAgICAgICAgIHR5cGVkX2NvbmZpZzoKICAgICAgICAgICAgICAiQHR5cGUiOiB0eXBlLmdvb2dsZWFwaXMuY29tL2Vudm95LmV4dGVuc2lvbnMuZmlsdGVycy5odHRwLnJvdXRlci52My5Sb3V0ZXIK"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "configurationMetadata": {
+            "configFileHash": "d244b96615cf4b4483653d0bbd0c9ba1278f1e34daad3005f65c0e0161205372",
+            "configFileLastUpdatedAt": "<shaped-not-asserted>"
+          },
+          "updateId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.updateId",
+            "policy": "shape:regex:^[a-zA-Z0-9-]{1,64}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.configurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxyUpdate",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxyUpdate",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "updateIdentifier": "{{update_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "completedAt": "<shaped-not-asserted>",
+          "details": {
+            "configuration": {
+              "newConfigurationMetadata": {
+                "configFileHash": "d244b96615cf4b4483653d0bbd0c9ba1278f1e34daad3005f65c0e0161205372",
+                "configFileLastUpdatedAt": "<shaped-not-asserted>"
+              }
+            }
+          },
+          "proxyArn": "{{proxy_arn}}",
+          "state": {
+            "propagationStatus": "complete",
+            "validationStatus": "valid"
+          },
+          "submittedAt": "<shaped-not-asserted>",
+          "updateId": "{{update_id}}",
+          "validatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.completedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.details.configuration.newConfigurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.submittedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.validatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.state.propagationStatus",
+        "until": [
+          "complete"
+        ],
+        "fail_on": [
+          "failed",
+          "cancelled"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxyConfigurationContents",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxyConfigurationContents",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "includeConfigFile": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "configurationFileContents": "YWRtaW46CiAgYWRkcmVzczoKICAgIHNvY2tldF9hZGRyZXNzOgogICAgICBhZGRyZXNzOiAxMjcuMC4wLjEKICAgICAgcG9ydF92YWx1ZTogOTkwMQpzdGF0aWNfcmVzb3VyY2VzOgogIGxpc3RlbmVyczoKICAtIG5hbWU6IHBsYWluX2h0dHAKICAgIGFkZHJlc3M6CiAgICAgIHNvY2tldF9hZGRyZXNzOgogICAgICAgIGFkZHJlc3M6IDAuMC4wLjAKICAgICAgICBwb3J0X3ZhbHVlOiA4MDgwCiAgICBmaWx0ZXJfY2hhaW5zOgogICAgLSBmaWx0ZXJzOgogICAgICAtIG5hbWU6IGVudm95LmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlcgogICAgICAgIHR5cGVkX2NvbmZpZzoKICAgICAgICAgICJAdHlwZSI6IHR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsuaHR0cF9jb25uZWN0aW9uX21hbmFnZXIudjMuSHR0cENvbm5lY3Rpb25NYW5hZ2VyCiAgICAgICAgICBzdGF0X3ByZWZpeDogcGxhaW5faHR0cAogICAgICAgICAgcm91dGVfY29uZmlnOgogICAgICAgICAgICBuYW1lOiBmaXhlZF9yZXBseV90d28KICAgICAgICAgICAgdmlydHVhbF9ob3N0czoKICAgICAgICAgICAgLSBuYW1lOiBhbnlfaG9zdAogICAgICAgICAgICAgIGRvbWFpbnM6IFsiKiJdCiAgICAgICAgICAgICAgcm91dGVzOgogICAgICAgICAgICAgIC0gbWF0Y2g6CiAgICAgICAgICAgICAgICAgIHByZWZpeDogIi8iCiAgICAgICAgICAgICAgICBkaXJlY3RfcmVzcG9uc2U6CiAgICAgICAgICAgICAgICAgIHN0YXR1czogMjAwCiAgICAgICAgICAgICAgICAgIGJvZHk6CiAgICAgICAgICAgICAgICAgICAgaW5saW5lX3N0cmluZzogInNlY29uZCByZXZpc2lvblxuIgogICAgICAgICAgaHR0cF9maWx0ZXJzOgogICAgICAgICAgLSBuYW1lOiBlbnZveS5maWx0ZXJzLmh0dHAucm91dGVyCiAgICAgICAgICAgIHR5cGVkX2NvbmZpZzoKICAgICAgICAgICAgICAiQHR5cGUiOiB0eXBlLmdvb2dsZWFwaXMuY29tL2Vudm95LmV4dGVuc2lvbnMuZmlsdGVycy5odHRwLnJvdXRlci52My5Sb3V0ZXIK",
+          "configurationMetadata": {
+            "configFileHash": "d244b96615cf4b4483653d0bbd0c9ba1278f1e34daad3005f65c0e0161205372",
+            "configFileLastUpdatedAt": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.configurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "UpdateProxyNetworkConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/UpdateProxyNetworkConfiguration",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}",
+          "vpcConfiguration": {
+            "securityGroups": [
+              {
+                "securityGroupId": "{{sg_second}}"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "{{proxy_arn}}",
+          "createdAt": "<shaped-not-asserted>",
+          "dnsName": "<shaped-not-asserted>",
+          "name": "{{proxy_name}}",
+          "networkConfiguration": {
+            "ipConfiguration": {
+              "ipAddressingConfiguration": {
+                "ipv4Addressability": "internal",
+                "ipv6Addressability": "off"
+              }
+            },
+            "vpcConfiguration": {
+              "availabilityZones": [
+                {
+                  "subnetId": "{{subnet_a}}",
+                  "zoneId": "{{zone_a}}",
+                  "zoneName": "{{az}}"
+                },
+                {
+                  "subnetId": "{{subnet_b}}",
+                  "zoneId": "{{zone_b}}",
+                  "zoneName": "{{region}}b"
+                }
+              ],
+              "securityGroups": [
+                {
+                  "securityGroupId": "{{sg_second}}"
+                }
+              ],
+              "vpcId": "{{vpc_id}}"
+            }
+          },
+          "proxyVersion": "1.40",
+          "roleArn": "{{role_arn}}",
+          "status": {
+            "code": "active",
+            "reasons": []
+          },
+          "type": "envoy"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.networkConfiguration.vpcConfiguration.availabilityZones",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.dnsName",
+            "policy": "shape:regex:^internal-{{proxy_name}}-{{proxy_id}}\\.elb-proxy\\.{{region}}\\.{{$domain}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "{{proxy_arn}}",
+          "configurationMetadata": {
+            "configFileHash": "d244b96615cf4b4483653d0bbd0c9ba1278f1e34daad3005f65c0e0161205372",
+            "configFileLastUpdatedAt": "<shaped-not-asserted>"
+          },
+          "createdAt": "<shaped-not-asserted>",
+          "dnsName": "<shaped-not-asserted>",
+          "name": "{{proxy_name}}",
+          "networkConfiguration": {
+            "ipConfiguration": {
+              "ipAddressingConfiguration": {
+                "ipv4Addressability": "internal",
+                "ipv6Addressability": "off"
+              }
+            },
+            "vpcConfiguration": {
+              "availabilityZones": [
+                {
+                  "subnetId": "{{subnet_a}}",
+                  "zoneId": "{{zone_a}}",
+                  "zoneName": "{{az}}"
+                },
+                {
+                  "subnetId": "{{subnet_b}}",
+                  "zoneId": "{{zone_b}}",
+                  "zoneName": "{{region}}b"
+                }
+              ],
+              "securityGroups": [
+                {
+                  "securityGroupId": "{{sg_second}}"
+                }
+              ],
+              "vpcId": "{{vpc_id}}"
+            }
+          },
+          "proxyVersion": "1.40",
+          "roleArn": "{{role_arn}}",
+          "status": {
+            "code": "active",
+            "reasons": []
+          },
+          "type": "envoy"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.networkConfiguration.vpcConfiguration.availabilityZones",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.configurationMetadata.configFileLastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.dnsName",
+            "policy": "shape:regex:^internal-{{proxy_name}}-{{proxy_id}}\\.elb-proxy\\.{{region}}\\.{{$domain}}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status.code",
+        "until": [
+          "active"
+        ],
+        "fail_on": [
+          "action-required"
+        ],
+        "max_attempts": 80,
+        "delay": 15
+      }
+    },
+    {
+      "index": 20,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "DeleteProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/DeleteProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "{{proxy_arn}}",
+          "name": "{{proxy_name}}",
+          "status": {
+            "code": "delete-in-progress",
+            "reasons": []
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 21,
+      "phase": "task",
+      "service": "elb-proxy",
+      "operation": "GetProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "__type": "com.amazon.elb.phoenix.api#ResourceNotFoundException",
+          "message": "Proxy not found: {{proxy_arn}}"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "elb-proxy",
+      "operation": "DeleteProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/DeleteProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "optional": true,
+      "only_if_minted": [
+        "proxy_arn"
+      ]
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "elb-proxy",
+      "operation": "GetProxy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/ELBProxy/operation/GetProxy",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "proxyIdentifier": "{{proxy_arn}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "optional": true,
+      "only_if_minted": [
+        "proxy_arn"
+      ],
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 120,
+        "delay": 15
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DescribeNetworkInterfaces",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeNetworkInterfaces",
+          "Version": "2016-11-15",
+          "Filter.1.Name": "vpc-id",
+          "Filter.1.Value.1": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "vpc_id"
+      ],
+      "poll": {
+        "path": "$.DescribeNetworkInterfacesResponse.networkInterfaceSet",
+        "until": [
+          ""
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSecurityGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSecurityGroup",
+          "Version": "2016-11-15",
+          "GroupId": "{{sg_first}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "sg_first"
+      ]
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSecurityGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSecurityGroup",
+          "Version": "2016-11-15",
+          "GroupId": "{{sg_second}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "sg_second"
+      ]
+    },
+    {
+      "index": 27,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSubnet",
+          "Version": "2016-11-15",
+          "SubnetId": "{{subnet_a}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "subnet_a"
+      ]
+    },
+    {
+      "index": 28,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteSubnet",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteSubnet",
+          "Version": "2016-11-15",
+          "SubnetId": "{{subnet_b}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "subnet_b"
+      ]
+    },
+    {
+      "index": 29,
+      "phase": "teardown",
+      "service": "ec2",
+      "operation": "DeleteVpc",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteVpc",
+          "Version": "2016-11-15",
+          "VpcId": "{{vpc_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml;charset=UTF-8"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "vpc_id"
+      ]
+    },
+    {
+      "index": 30,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{proxy_name}}",
+          "PolicyName": "publish-proxy-logs"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "role_arn"
+      ]
+    },
+    {
+      "index": 31,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{proxy_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "only_if_minted": [
+        "role_arn"
+      ]
+    }
+  ]
+}

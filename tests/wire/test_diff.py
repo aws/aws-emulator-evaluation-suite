@@ -13,12 +13,16 @@ XML list policies and `shape` mode read a list of one as its item and an empty o
 labels, never by the domain they sit under.
 
 A golden parsed from an empty body against a target that answers with a body.
+
+A large unordered list with a policy per element grades fast, with the same verdict; a value whose
+pieces are not host-shaped (a JSON document) names no host.
 """
 
 import copy
 import json
 import pickle
 import re
+import time
 
 import pytest
 
@@ -30,6 +34,7 @@ from fidelity_tests_runner.wire.diff import (
     UnknownPolicy,
     _empty_collection_kind,
     _has_unique_identities,
+    _hosts,
     _is_emulator_authority,
     _shape_validates,
     diff_actual_only,
@@ -2553,3 +2558,101 @@ def test_a_poll_cap_ahead_of_an_unexpected_body_keeps_the_header_value():
     v.diffs.insert(0, ("$", poll_capped_reason(30)))
     detail = next(d for d in _describe_diffs(v) if d["path"] == "$.ETag")
     assert detail["actual"] == '"other"'
+
+
+_IAM_LIST = "$.R.Policies.member"
+
+
+def _iam_policy(n: int, version: str = "v1") -> dict:
+    return {
+        "Arn": f"arn:aws:iam::aws:policy/P{n}",
+        "PolicyName": f"P{n}",
+        "Path": "/",
+        "DefaultVersionId": version,
+        "IsAttachable": "true",
+        "AttachmentCount": "<shaped-not-asserted>",
+    }
+
+
+def test_a_large_unordered_list_with_a_policy_per_element_grades_fast():
+    """Thousands of expected elements, hundreds actual, a policy per element: a fast verdict.
+
+    Some actual elements match, some share an identity but differ in one member, some are extra.
+    """
+    expected = [_iam_policy(n) for n in range(3000)]
+    actual = [{**_iam_policy(n), "AttachmentCount": "7"} for n in range(300)]
+    actual += [{**_iam_policy(n, "v2"), "AttachmentCount": "0"} for n in range(300, 350)]
+    actual += [{**_iam_policy(n), "AttachmentCount": "1"} for n in range(5000, 5050)]
+    overrides = [{"path": _IAM_LIST, "policy": "shape:array-unordered-exact"}]
+    overrides += [
+        {"path": f"{_IAM_LIST}[{i}].AttachmentCount", "policy": "shape:regex:^[0-9]+$"}
+        for i in range(3000)
+    ]
+    overrides.append({"path": "$.R.RequestId", "policy": "shape:uuid"})
+
+    started = time.monotonic()
+    diffs = diff_bodies(
+        {"R": {"Policies": {"member": expected}}},
+        {"R": {"Policies": {"member": actual}}},
+        [],
+        overrides,
+        xml=True,
+    )
+    elapsed = time.monotonic() - started
+
+    def label(n: int) -> str:
+        return f'{_IAM_LIST}[Arn="arn:aws:iam::aws:policy/P{n}"]'
+
+    assert diffs == (
+        [(f"{label(n)}.DefaultVersionId", "value_mismatch") for n in range(300, 350)]
+        + [(label(n), "missing") for n in range(350, 3000)]
+        + [(label(n), "extra") for n in range(5000, 5050)]
+    )
+    assert elapsed < 5, f"{elapsed:.1f}s"
+
+
+def test_a_member_under_a_policy_does_not_rule_an_unordered_pairing_out():
+    """A value differing only where a policy or ``ignore`` grades it still pairs the elements."""
+    expected = [{"Name": "a", "Size": 1, "Tag": "x"}, {"Name": "b", "Size": 2, "Tag": "y"}]
+    actual = [{"Name": "b", "Size": 9, "Tag": "q"}, {"Name": "a", "Size": 5, "Tag": "x"}]
+    overrides = [
+        {"path": "$.L", "policy": "shape:array-unordered-exact"},
+        {"path": "$.L[0].Size", "policy": "type"},
+        {"path": "$.L[1].Size", "policy": "type"},
+    ]
+    assert diff_bodies({"L": expected}, {"L": actual}, ["$.L[*].Tag"], overrides) == []
+
+
+def test_a_json_document_string_pairs_with_its_other_spelling_in_an_unordered_list():
+    """A string holding a JSON document is no exact value: a compacted spelling still pairs."""
+    expected = [{"Name": "a", "Doc": '{"x": 1}'}]
+    actual = [{"Name": "a", "Doc": '{"x":1}'}]
+    overrides = [{"path": "$.L", "policy": "shape:array-unordered-exact"}]
+    assert diff_bodies({"L": expected}, {"L": actual}, [], overrides) == []
+
+
+_POLICY_DOCUMENT = (
+    '{"Version":"2012-10-17","Statement":[{"Sid":"s1","Effect":"Allow",'
+    '"Principal":{"AWS":"arn:aws:iam::123456789012:root"},"Action":"sqs:SendMessage",'
+    '"Resource":"arn:aws:sqs:us-west-2:123456789012:q"}]}'
+)
+
+
+@pytest.mark.parametrize(
+    "value", [_POLICY_DOCUMENT, '"Statement":[{"Sid":"s1"', "[not-v6", "a]b,c", "two words"]
+)
+def test_a_value_whose_pieces_are_not_host_shaped_names_no_host(value):
+    """A policy document holds commas, brackets and colons but names no host."""
+    assert _hosts(value) == []
+
+
+@pytest.mark.parametrize(
+    "value,hosts",
+    [
+        ("https://a.example:443/p", ["a.example"]),
+        ("a.example:9092,b.example:9092", ["a.example", "b.example"]),
+        ("[::1]:4566/path", ["::1"]),
+    ],
+)
+def test_a_url_or_host_list_still_names_its_hosts(value, hosts):
+    assert _hosts(value) == hosts

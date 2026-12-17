@@ -1,0 +1,870 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-own-expected-owner-on-writes-and-multipart-steps",
+  "scenario": "own-expected-owner-on-writes-and-multipart-steps",
+  "task": "Writes, configuration writes and every multipart step carry the own account as the expected bucket owner and are applied; the configurations are removed and the objects deleted. Every bucket the fixture creates is emptied and deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.s3",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:control",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-eow-",
+      "suffix_length": 8
+    },
+    {
+      "name": "upload",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.InitiateMultipartUploadResult.UploadId"
+      }
+    },
+    {
+      "name": "etag1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$headers.etag"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "HeadBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-region": "{{region}}",
+          "x-amz-access-point-alias": "false",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutPublicAccessBlock",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?publicAccessBlock",
+        "headers": {},
+        "body": "<PublicAccessBlockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/o/a.txt",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}",
+          "Content-Type": "text/plain"
+        },
+        "body": "own owner"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "FiHhvQ==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CopyObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/o/c.txt",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}",
+          "x-amz-copy-source": "/{{bucket}}/o/a.txt",
+          "x-amz-source-expected-bucket-owner": "{{account}}",
+          "x-amz-metadata-directive": "COPY"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CopyObjectResult": {
+            "LastModified": "<shaped-not-asserted>",
+            "ETag": "\"6f71539a5f2df69429cb740de3693188\"",
+            "ChecksumCRC32": "FiHhvQ==",
+            "ChecksumType": "FULL_OBJECT"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CopyObjectResult.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CreateMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}/o/m.bin?uploads",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "InitiateMultipartUploadResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "o/m.bin",
+            "UploadId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.InitiateMultipartUploadResult.UploadId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/o/m.bin?uploadId={{upload}}&partNumber=1",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": "part one"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "ixQTsA==",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListParts",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/o/m.bin?uploadId={{upload}}",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListPartsResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "o/m.bin",
+            "UploadId": "{{upload}}",
+            "Initiator": {
+              "ID": "<shaped-not-asserted>",
+              "DisplayName": "<shaped-not-asserted>"
+            },
+            "Owner": {
+              "ID": "<shaped-not-asserted>"
+            },
+            "StorageClass": "STANDARD",
+            "PartNumberMarker": "0",
+            "NextPartNumberMarker": "1",
+            "MaxParts": "1000",
+            "IsTruncated": "false",
+            "Part": {
+              "PartNumber": "1",
+              "LastModified": "<shaped-not-asserted>",
+              "ETag": "{{etag1}}",
+              "Size": "8"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListPartsResult.Initiator.ID",
+            "policy": "shape:regex:^arn:aws:iam::\\d{12}:user/[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.ListPartsResult.Initiator.DisplayName",
+            "policy": "shape:regex:^[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.ListPartsResult.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListPartsResult.Part.LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListMultipartUploads",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?uploads",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListMultipartUploadsResult": {
+            "Bucket": "{{bucket}}",
+            "KeyMarker": "",
+            "UploadIdMarker": "",
+            "NextKeyMarker": "o/m.bin",
+            "NextUploadIdMarker": "{{upload}}",
+            "MaxUploads": "1000",
+            "IsTruncated": "false",
+            "Upload": {
+              "Key": "o/m.bin",
+              "UploadId": "{{upload}}",
+              "Initiator": {
+                "ID": "<shaped-not-asserted>",
+                "DisplayName": "<shaped-not-asserted>"
+              },
+              "Owner": {
+                "ID": "<shaped-not-asserted>"
+              },
+              "StorageClass": "STANDARD",
+              "Initiated": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Initiator.ID",
+            "policy": "shape:regex:^arn:aws:iam::\\d{12}:user/[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Initiator.DisplayName",
+            "policy": "shape:regex:^[\\w+=,.@-]+$"
+          },
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListMultipartUploadsResult.Upload.Initiated",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CompleteMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}/o/m.bin?uploadId={{upload}}",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Part><PartNumber>1</PartNumber><ETag>{{etag1}}</ETag></Part></CompleteMultipartUpload>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompleteMultipartUploadResult": {
+            "Location": "https://{{bucket}}.s3.{{region}}.amazonaws.com/o%2Fm.bin",
+            "Bucket": "{{bucket}}",
+            "Key": "o/m.bin",
+            "ETag": "\"a675974b8fb9bfea1d5007ce26896811-1\"",
+            "ChecksumCRC64NVME": "CZogwsoKJCc=",
+            "ChecksumType": "FULL_OBJECT"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/o/m.bin?attributes",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}",
+          "x-amz-object-attributes": "ObjectParts,ETag",
+          "x-amz-max-parts": "1"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "GetObjectAttributesResponse": {
+            "ETag": "a675974b8fb9bfea1d5007ce26896811-1",
+            "ObjectParts": {
+              "PartsCount": "1"
+            }
+          }
+        },
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?encryption",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": "<ServerSideEncryptionConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault></Rule></ServerSideEncryptionConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetBucketEncryption",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?encryption",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ServerSideEncryptionConfiguration": {
+            "Rule": {
+              "BucketKeyEnabled": "false",
+              "ApplyServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              },
+              "BlockedEncryptionTypes": {
+                "EncryptionType": "SSE-C"
+              }
+            }
+          }
+        }
+      },
+      "match": {
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutBucketOwnershipControls",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}?ownershipControls",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": "<OwnershipControls xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ObjectOwnership>BucketOwnerEnforced</ObjectOwnership></Rule></OwnershipControls>"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2&fetch-owner=true",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{bucket}}",
+            "Prefix": "",
+            "KeyCount": "3",
+            "MaxKeys": "1000",
+            "IsTruncated": "false",
+            "Contents": [
+              {
+                "Key": "o/a.txt",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "\"6f71539a5f2df69429cb740de3693188\"",
+                "ChecksumAlgorithm": "CRC32",
+                "ChecksumType": "FULL_OBJECT",
+                "Size": "9",
+                "Owner": {
+                  "ID": "<shaped-not-asserted>"
+                },
+                "StorageClass": "STANDARD"
+              },
+              {
+                "Key": "o/c.txt",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "\"6f71539a5f2df69429cb740de3693188\"",
+                "ChecksumAlgorithm": "CRC32",
+                "ChecksumType": "FULL_OBJECT",
+                "Size": "9",
+                "Owner": {
+                  "ID": "<shaped-not-asserted>"
+                },
+                "StorageClass": "STANDARD"
+              },
+              {
+                "Key": "o/m.bin",
+                "LastModified": "<shaped-not-asserted>",
+                "ETag": "\"a675974b8fb9bfea1d5007ce26896811-1\"",
+                "ChecksumAlgorithm": "CRC64NVME",
+                "ChecksumType": "FULL_OBJECT",
+                "Size": "8",
+                "Owner": {
+                  "ID": "<shaped-not-asserted>"
+                },
+                "StorageClass": "STANDARD"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents[0].Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents[1].Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents[2].Owner.ID",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.ListBucketResult.Contents[0].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListBucketResult.Contents[1].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.ListBucketResult.Contents[2].LastModified",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/o/c.txt",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}/o/c.txt",
+        "headers": {
+          "x-amz-expected-bucket-owner": "{{account}}"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {},
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "AbortMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/o/m.bin?uploadId={{upload}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/o/a.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/o/c.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/o/m.bin",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ]
+}

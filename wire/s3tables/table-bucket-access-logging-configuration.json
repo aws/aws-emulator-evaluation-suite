@@ -1,0 +1,613 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3tables-table-bucket-access-logging-configuration",
+  "scenario": "table-bucket-access-logging-configuration",
+  "task": "A new table bucket reports an empty server access logging status; enabling logging to a general purpose bucket is stored and read back, an update replaces the date source and prefix, a malformed status and an unknown table bucket are refused without changing what is stored, and an empty status turns logging off again.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3tables",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3tables"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "table_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-logsrc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "log_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-logdst-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-nobkt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_bucket_arn",
+      "kind": "input",
+      "pinned": "arn:aws:s3tables:{{region}}:{{account}}:bucket/{{absent_bucket}}"
+    },
+    {
+      "name": "table_bucket_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{log_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{log_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{log_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutBucketPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{log_bucket}}?policy",
+        "headers": {},
+        "body": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TableBucketAccessLogDelivery",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "logging.s3.amazonaws.com"
+              },
+              "Action": "s3:PutObject",
+              "Resource": "arn:aws:s3:::{{log_bucket}}/*",
+              "Condition": {
+                "ArnLike": {
+                  "aws:SourceArn": "arn:aws:s3tables:{{region}}:{{account}}:bucket/{{table_bucket}}"
+                },
+                "StringEquals": {
+                  "aws:SourceAccount": "{{account}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{table_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tableBucketLoggingStatus": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tableBucketLoggingStatus": {
+            "loggingEnabled": {
+              "targetBucket": "{{log_bucket}}",
+              "targetPrefix": "access/",
+              "targetObjectKeyFormat": {
+                "partitionedPrefix": {
+                  "partitionDateSource": "EventTime"
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tableBucketLoggingStatus": {
+            "loggingEnabled": {
+              "targetBucket": "{{log_bucket}}",
+              "targetObjectKeyFormat": {
+                "partitionedPrefix": {
+                  "partitionDateSource": "EventTime"
+                }
+              },
+              "targetPrefix": "access/"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tableBucketLoggingStatus": {
+            "loggingEnabled": {
+              "targetBucket": "{{log_bucket}}",
+              "targetPrefix": "",
+              "targetObjectKeyFormat": {
+                "partitionedPrefix": {
+                  "partitionDateSource": "DeliveryTime"
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tableBucketLoggingStatus": {
+            "loggingEnabled": {
+              "targetBucket": "{{log_bucket}}",
+              "targetObjectKeyFormat": {
+                "partitionedPrefix": {
+                  "partitionDateSource": "DeliveryTime"
+                }
+              },
+              "targetPrefix": ""
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tableBucketLoggingStatus": {
+            "loggingEnabled": {
+              "targetBucket": "{{log_bucket}}",
+              "targetPrefix": "access/"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'tableBucketLoggingStatus.loggingEnabled.targetObjectKeyFormat' failed to satisfy constraint: Member must not be null"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/buckets/{{$urlencode:absent_bucket_arn}}/logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified bucket does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tableBucketLoggingStatus": {
+            "loggingEnabled": {
+              "targetBucket": "{{log_bucket}}",
+              "targetObjectKeyFormat": {
+                "partitionedPrefix": {
+                  "partitionDateSource": "DeliveryTime"
+                }
+              },
+              "targetPrefix": ""
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "tableBucketLoggingStatus": {}
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableBucketLogging",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}/logging",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tableBucketLoggingStatus": {}
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/buckets/{{$urlencode:table_bucket_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{log_bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

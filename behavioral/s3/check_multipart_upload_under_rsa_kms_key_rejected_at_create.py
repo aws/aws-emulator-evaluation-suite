@@ -61,6 +61,22 @@ def _refusal(fn) -> tuple[str, str]:
     raise AssertionError(f"the call was expected to be refused but returned {got!r}")
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        _schedule_key_deletion(kms, **kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _cmk(kms, ctx, spec: str) -> str:
     """A KMS key of ``spec`` for encryption, scheduled for deletion in cleanup."""
     meta = kms.create_key(
@@ -70,8 +86,8 @@ def _cmk(kms, ctx, spec: str) -> str:
         Tags=[{"TagKey": "sim2real", "TagValue": "mpu-keyspec"}],
     )["KeyMetadata"]
     _on_cleanup(ctx, _teardown(
-        lambda k=meta["KeyId"]: _schedule_key_deletion(kms, KeyId=k, PendingWindowInDays=7),
-        "NotFoundException", "KMSInvalidStateException",
+        lambda k=meta["KeyId"]: _schedule_key_deletion_checked(kms, KeyId=k, PendingWindowInDays=7),
+        "NotFoundException",
     ))
     return meta["Arn"]
 

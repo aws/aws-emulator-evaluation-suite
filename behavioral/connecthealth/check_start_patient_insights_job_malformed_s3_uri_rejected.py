@@ -15,6 +15,10 @@ CHECK = "start-patient-insights-job-malformed-s3-uri-rejected"
 GROUP = "overly-permissive"
 SERVICES = ["connecthealth"]
 
+#: Teardown budget for the accepted jobs to finish, inside the suite's cleanup budget.
+_TEARDOWN_S = 900.0 - 120.0
+_JOB_TERMINAL = ("SUCCEEDED", "FAILED")
+
 
 def _client_error(fn):
     """Call fn(); return its (code, message). An unexpected success raises, so an emulator that
@@ -38,6 +42,18 @@ def _create_domain(ch, name, **extra):
                 raise
             if time.monotonic() > deadline:
                 raise
+            time.sleep(2)
+
+
+def _wait_jobs_terminal(ch, domain_id: str, job_ids: list) -> None:
+    """Jobs cannot be stopped or deleted: wait until each is terminal before its inputs go."""
+    deadline = time.monotonic() + _TEARDOWN_S
+    for job_id in job_ids:
+        while ch.get_patient_insights_job(domainId=domain_id, jobId=job_id)["jobStatus"] not in (
+            _JOB_TERMINAL
+        ):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"patient insights job {job_id} did not finish in the teardown budget")
             time.sleep(2)
 
 
@@ -180,6 +196,9 @@ def run(ctx) -> None:
     fhir_endpoint = _create_fhir_datastore(ctx, hl, ctx.unique_name("sim2real-conh-hl-"))
     patient_id = ctx.unique_name("sim2real-patient-")
     _seed_patient(ctx, hl, fhir_endpoint, patient_id)
+    job_ids: list = []
+    # Registered last so it runs first: the jobs finish before the datastore and bucket they use go.
+    ctx.on_cleanup(lambda: _wait_jobs_terminal(ch, domain_id, job_ids))
 
     # positive control: a syntactically valid s3:// output path is accepted
     ok_kwargs = _base_kwargs(domain_id, ctx.unique_name("sim2real-conh-tok-"), patient_id)
@@ -187,6 +206,7 @@ def run(ctx) -> None:
     ok_kwargs["outputDataConfig"] = {"s3OutputPath": f"s3://{bucket}/output/"}
     ok = ch.start_patient_insights_job(**ok_kwargs)
     assert ok["jobId"], f"positive control did not return a jobId: {ok!r}"
+    job_ids.append(ok["jobId"])
 
     # negative: malformed S3 URI (no s3:// prefix) -> reaches the service, fails pattern validation
     bad_kwargs = _base_kwargs(domain_id, ctx.unique_name("sim2real-conh-tok-"), patient_id)
@@ -212,6 +232,7 @@ def run(ctx) -> None:
     ok2_kwargs["inputDataConfig"] = _fhir_input_data_config(fhir_endpoint, bucket)
     ok2_kwargs["outputDataConfig"] = {"s3OutputPath": f"s3://{bucket}/output2/"}
     ok2 = ch.start_patient_insights_job(**ok2_kwargs)
+    job_ids.append(ok2["jobId"])
     assert ok2["jobId"] and ok2["jobId"] != ok["jobId"], (
         f"fresh valid request after the rejection should get a new jobId, got {ok2.get('jobId')!r} vs {ok['jobId']!r}"
     )

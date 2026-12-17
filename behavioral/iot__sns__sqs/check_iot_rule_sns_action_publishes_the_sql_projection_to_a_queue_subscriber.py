@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import socket
 import time
+from urllib.parse import urlsplit
 
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from behavioral_harness import tags
@@ -106,6 +109,54 @@ def _drain(sqs, url: str) -> list[dict]:
     return msgs
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
+def _data_client(ctx, iot):
+    """An iot-data client for this account's ATS host. An account's first DescribeEndpoint creates
+    the hostname, whose DNS record can be missing for tens of seconds and then resolve
+    intermittently: wait for the record, and widen botocore's retries for EndpointConnectionError."""
+    url = ctx.endpoint_url(iot.describe_endpoint(endpointType="iot:Data-ATS")["endpointAddress"])
+    dialled = urlsplit(url).hostname
+    deadline = time.monotonic() + 180
+    pause = 1.0
+    while True:
+        try:
+            socket.getaddrinfo(dialled, 443)
+        except OSError as exc:
+            if time.monotonic() > deadline:
+                raise AssertionError(f"the ATS endpoint {dialled!r} never resolved in DNS: {exc!r}")
+            time.sleep(pause)
+            pause = min(pause * 1.5, 8.0)
+            continue
+        return ctx.client("iot-data", endpoint_url=url,
+                          config=Config(retries={"max_attempts": 10, "mode": "standard"}))
+
+
 @tags("axis:happy-path", "cap:c3", "concern:data-plane", "concern:eventing", "dp:api",
       "plane:data")
 def run(ctx) -> None:
@@ -137,15 +188,14 @@ def run(ctx) -> None:
         "actions": [{"sns": {"targetArn": topic_arn, "roleArn": role_arn,
                              "messageFormat": "RAW"}}],
     })
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule_name),
-                             "ResourceNotFoundException", "UnauthorizedException"))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule_name),
+                             "ResourceNotFoundException"))
     stored = iot.get_topic_rule(ruleName=rule_name)["rule"]
     assert stored["actions"][0]["sns"]["targetArn"] == topic_arn, (
         f"the stored rule's SNS action targets {stored['actions'][0]!r}, not the created topic"
     )
 
-    host = iot.describe_endpoint(endpointType="iot:Data-ATS")["endpointAddress"]
-    data = ctx.client("iot-data", endpoint_url=ctx.endpoint_url(host))
+    data = _data_client(ctx, iot)
     payload = {"temp": 41, "humidity": 77, "serial": run_id}
 
     # The role's publish permission propagates with no signal to poll: re-publish a bounded

@@ -1,0 +1,1210 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cloudwatchomni-reported-experiment-run-lifecycle",
+  "scenario": "reported-experiment-run-lifecycle",
+  "task": "A caller-reported run of a DATASET experiment is created by its first PutExperimentRunResults batch, refuses DeleteExperimentRun while it is RUNNING, and after CompleteExperimentRun reads back from GetExperimentRun and ListExperimentRuns as COMPLETED with its case summary and rule verdict. DeleteExperimentRun then removes it: GetExperimentRun answers ResourceNotFoundException, the run list is empty, and reporting again under the deleted run id is refused as a conflict.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "cloudwatchomni",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cloudwatchomni"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "log_group",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "/aws/cloudwatch/experiments/sim2real-probe-cwo-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cwo-exp-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "experiment_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cwo-exp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "run_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-run-",
+      "suffix_length": 8
+    },
+    {
+      "name": "experiment_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.experiment.experimentId"
+      }
+    },
+    {
+      "name": "rule_hash",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.run.rule.contentHash"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "logs",
+      "operation": "CreateLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.CreateLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "{{log_group}}",
+          "tags": {
+            "sim2real": "experiment-run"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"cloudwatch.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "results-log-writer",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"logs:CreateLogGroup\", \"logs:CreateLogStream\", \"logs:PutLogEvents\", \"logs:DescribeLogStreams\"], \"Resource\": [\"arn:aws:logs:{{region}}:{{account}}:log-group:{{log_group}}\", \"arn:aws:logs:{{region}}:{{account}}:log-group:{{log_group}}:*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"logs:DescribeLogGroups\"], \"Resource\": \"arn:aws:logs:{{region}}:{{account}}:log-group:*\"}]}",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "CreateExperiment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/CreateExperiment",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "clientToken": "{{$generated_uuid}}",
+          "name": "{{experiment_name}}",
+          "experimentType": "DATASET",
+          "target": {
+            "name": "Answer service",
+            "serviceName": "answer-service",
+            "environment": "staging",
+            "definition": {
+              "custom": {}
+            }
+          },
+          "experimentConfig": {
+            "dataset": {
+              "executionRoleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+              "resultsLogGroup": "{{log_group}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "experiment": {
+            "createdAt": "<shaped-not-asserted>",
+            "experimentArn": "<shaped-not-asserted>",
+            "experimentConfig": {
+              "dataset": {
+                "executionRoleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                "resultsLogGroup": "{{log_group}}"
+              }
+            },
+            "experimentId": "<shaped-not-asserted>",
+            "experimentType": "DATASET",
+            "name": "{{experiment_name}}",
+            "runCount": 0,
+            "target": {
+              "definition": {
+                "custom": {}
+              },
+              "environment": "staging",
+              "name": "Answer service",
+              "serviceName": "answer-service"
+            },
+            "targetRunCount": 0,
+            "updatedAt": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.experiment.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.experiment.experimentArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:cloudwatch:[a-z0-9-]+:[0-9]{12}:experiment/exp-[0-9A-Z]{26}$"
+          },
+          {
+            "path": "$.experiment.experimentId",
+            "policy": "shape:regex:^exp-[0-9A-Z]{26}$"
+          },
+          {
+            "path": "$.experiment.updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "delay_before": 10
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "PutExperimentRunResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/PutExperimentRunResults",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}",
+          "clientToken": "{{$generated_uuid}}",
+          "run": {
+            "producer": {
+              "kind": "CUSTOM",
+              "name": "release-checker",
+              "version": "1.0"
+            },
+            "dataset": {
+              "source": "FILE",
+              "name": "faq-cases",
+              "version": "4",
+              "caseCount": 3
+            },
+            "evaluators": [
+              {
+                "evaluatorId": "accuracy",
+                "ratingScale": "NUMERIC"
+              }
+            ],
+            "target": {
+              "custom": {
+                "version": "prompt-v2"
+              }
+            },
+            "rule": {
+              "source": "INLINE",
+              "name": "half-must-pass",
+              "caseCriteria": [
+                {
+                  "evaluator": {
+                    "evaluatorId": "accuracy",
+                    "threshold": {
+                      "minScore": 0.5
+                    }
+                  }
+                }
+              ],
+              "gates": [
+                {
+                  "metric": {
+                    "passRate": {}
+                  },
+                  "bound": {
+                    "min": 0.5
+                  }
+                }
+              ]
+            }
+          },
+          "results": [
+            {
+              "caseId": "case-1",
+              "executionStatus": "COMPLETED",
+              "turns": [
+                {
+                  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+                  "input": "What is the refund window?",
+                  "output": "Thirty days."
+                }
+              ],
+              "evaluators": [
+                {
+                  "evaluatorId": "accuracy",
+                  "score": 0.9
+                }
+              ]
+            },
+            {
+              "caseId": "case-2",
+              "executionStatus": "COMPLETED",
+              "turns": [
+                {
+                  "traceId": "0af7651916cd43dd8448eb211c80319c",
+                  "input": "Do you ship abroad?",
+                  "output": "No."
+                }
+              ],
+              "evaluators": [
+                {
+                  "evaluatorId": "accuracy",
+                  "score": 0.2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "caseWrites": [
+            {
+              "caseId": "case-1",
+              "status": "PASSED"
+            },
+            {
+              "caseId": "case-2",
+              "status": "FAILED"
+            }
+          ],
+          "experimentId": "{{experiment_id}}",
+          "runCreated": true,
+          "runId": "{{run_id}}"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "DeleteExperimentRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/DeleteExperimentRun",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}"
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "__type": "com.amazon.cloudwatchomnifrontend#ConflictException",
+          "message": "RUN_ACTIVE: the run is RUNNING or STOPPING. Stop or complete it first, then delete it"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "CompleteExperimentRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/CompleteExperimentRun",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "run": {
+            "caseRecordsWritten": 2,
+            "checks": [
+              {
+                "bound": {
+                  "max": 0.05
+                },
+                "decisive": false,
+                "metric": {
+                  "notScoredRate": {}
+                },
+                "observed": 0.0,
+                "passed": true
+              },
+              {
+                "bound": {
+                  "min": 0.5
+                },
+                "decisive": true,
+                "metric": {
+                  "passRate": {}
+                },
+                "observed": 0.3333333333333333,
+                "passed": false
+              }
+            ],
+            "completedAt": "<shaped-not-asserted>",
+            "createdAt": "<shaped-not-asserted>",
+            "dataset": {
+              "caseCount": 3,
+              "name": "faq-cases",
+              "source": "FILE",
+              "version": "4"
+            },
+            "evaluators": [
+              {
+                "evaluatorId": "accuracy",
+                "ratingScale": "NUMERIC"
+              }
+            ],
+            "experimentId": "{{experiment_id}}",
+            "metrics": [
+              {
+                "average": 0.55,
+                "evaluatorId": "accuracy",
+                "max": 0.9,
+                "min": 0.2,
+                "passedCount": 1,
+                "scoredCount": 2
+              }
+            ],
+            "producer": {
+              "kind": "CUSTOM",
+              "name": "release-checker",
+              "version": "1.0"
+            },
+            "producerPrincipal": "<shaped-not-asserted>",
+            "role": "TARGET",
+            "rule": {
+              "caseCriteria": [
+                {
+                  "evaluator": {
+                    "evaluatorId": "accuracy",
+                    "threshold": {
+                      "minScore": 0.5
+                    }
+                  }
+                }
+              ],
+              "contentHash": "<shaped-not-asserted>",
+              "gates": [
+                {
+                  "bound": {
+                    "min": 0.5
+                  },
+                  "metric": {
+                    "passRate": {}
+                  }
+                }
+              ],
+              "name": "half-must-pass",
+              "source": "INLINE"
+            },
+            "runId": "{{run_id}}",
+            "source": "REPORTED",
+            "startedAt": "<shaped-not-asserted>",
+            "status": "COMPLETED",
+            "summary": {
+              "casesDone": 2,
+              "casesReported": 2,
+              "casesTotal": 3,
+              "completed": 0,
+              "failed": 1,
+              "notRun": 1,
+              "notScored": 0,
+              "notScoredRate": 0.0,
+              "passRate": 0.3333333333333333,
+              "passed": 1,
+              "targetError": 0,
+              "timedOut": 0
+            },
+            "target": {
+              "custom": {
+                "version": "prompt-v2"
+              }
+            },
+            "updatedAt": "<shaped-not-asserted>",
+            "verdict": "FAILED",
+            "verdictReason": "pass rate 33% (required 50%)",
+            "verdictReasonCode": "PASS_RATE_BELOW_MIN"
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.run.producerPrincipal",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:.+$"
+          },
+          {
+            "path": "$.run.completedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.startedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.rule.contentHash",
+            "policy": "shape:regex:^sha256:[0-9a-f]{64}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "GetExperimentRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/GetExperimentRun",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "run": {
+            "caseRecordsWritten": 2,
+            "checks": [
+              {
+                "bound": {
+                  "max": 0.05
+                },
+                "decisive": false,
+                "metric": {
+                  "notScoredRate": {}
+                },
+                "observed": 0.0,
+                "passed": true
+              },
+              {
+                "bound": {
+                  "min": 0.5
+                },
+                "decisive": true,
+                "metric": {
+                  "passRate": {}
+                },
+                "observed": 0.3333333333333333,
+                "passed": false
+              }
+            ],
+            "completedAt": "<shaped-not-asserted>",
+            "createdAt": "<shaped-not-asserted>",
+            "dataset": {
+              "caseCount": 3,
+              "name": "faq-cases",
+              "source": "FILE",
+              "version": "4"
+            },
+            "evaluators": [
+              {
+                "evaluatorId": "accuracy",
+                "ratingScale": "NUMERIC"
+              }
+            ],
+            "experimentId": "{{experiment_id}}",
+            "metrics": [
+              {
+                "average": 0.55,
+                "evaluatorId": "accuracy",
+                "max": 0.9,
+                "min": 0.2,
+                "passedCount": 1,
+                "scoredCount": 2
+              }
+            ],
+            "producer": {
+              "kind": "CUSTOM",
+              "name": "release-checker",
+              "version": "1.0"
+            },
+            "producerPrincipal": "<shaped-not-asserted>",
+            "role": "TARGET",
+            "rule": {
+              "caseCriteria": [
+                {
+                  "evaluator": {
+                    "evaluatorId": "accuracy",
+                    "threshold": {
+                      "minScore": 0.5
+                    }
+                  }
+                }
+              ],
+              "contentHash": "{{rule_hash}}",
+              "gates": [
+                {
+                  "bound": {
+                    "min": 0.5
+                  },
+                  "metric": {
+                    "passRate": {}
+                  }
+                }
+              ],
+              "name": "half-must-pass",
+              "source": "INLINE"
+            },
+            "runId": "{{run_id}}",
+            "source": "REPORTED",
+            "startedAt": "<shaped-not-asserted>",
+            "status": "COMPLETED",
+            "summary": {
+              "casesDone": 2,
+              "casesReported": 2,
+              "casesTotal": 3,
+              "completed": 0,
+              "failed": 1,
+              "notRun": 1,
+              "notScored": 0,
+              "notScoredRate": 0.0,
+              "passRate": 0.3333333333333333,
+              "passed": 1,
+              "targetError": 0,
+              "timedOut": 0
+            },
+            "target": {
+              "custom": {
+                "version": "prompt-v2"
+              }
+            },
+            "updatedAt": "<shaped-not-asserted>",
+            "verdict": "FAILED",
+            "verdictReason": "pass rate 33% (required 50%)",
+            "verdictReasonCode": "PASS_RATE_BELOW_MIN"
+          }
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.run.producerPrincipal",
+            "policy": "shape:regex:^arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:.+$"
+          },
+          {
+            "path": "$.run.completedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.startedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.run.updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "ListExperimentRuns",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/ListExperimentRuns",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": [
+            {
+              "casesTotal": 3,
+              "completedAt": "<shaped-not-asserted>",
+              "createdAt": "<shaped-not-asserted>",
+              "datasetName": "faq-cases",
+              "datasetSource": "FILE",
+              "datasetVersion": "4",
+              "passRate": 0.3333333333333333,
+              "passed": 1,
+              "producerKind": "CUSTOM",
+              "role": "TARGET",
+              "ruleContentHash": "{{rule_hash}}",
+              "ruleName": "half-must-pass",
+              "runId": "{{run_id}}",
+              "source": "REPORTED",
+              "status": "COMPLETED",
+              "targetVersion": "prompt-v2",
+              "verdict": "FAILED",
+              "verdictReason": "pass rate 33% (required 50%)",
+              "verdictReasonCode": "PASS_RATE_BELOW_MIN"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.items[0].completedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.items[0].createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "DeleteExperimentRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/DeleteExperimentRun",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "GetExperimentRun",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/GetExperimentRun",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "__type": "com.amazon.cloudwatchomnifrontend#ResourceNotFoundException",
+          "message": "Experiment run not found: {{run_id}}"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "PutExperimentRunResults",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/PutExperimentRunResults",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}",
+          "runId": "{{run_id}}",
+          "clientToken": "{{$generated_uuid}}",
+          "run": {
+            "producer": {
+              "kind": "CUSTOM",
+              "name": "release-checker",
+              "version": "1.0"
+            },
+            "dataset": {
+              "source": "FILE",
+              "name": "faq-cases",
+              "version": "4",
+              "caseCount": 3
+            },
+            "evaluators": [
+              {
+                "evaluatorId": "accuracy",
+                "ratingScale": "NUMERIC"
+              }
+            ],
+            "target": {
+              "custom": {
+                "version": "prompt-v2"
+              }
+            },
+            "rule": {
+              "source": "INLINE",
+              "name": "half-must-pass",
+              "caseCriteria": [
+                {
+                  "evaluator": {
+                    "evaluatorId": "accuracy",
+                    "threshold": {
+                      "minScore": 0.5
+                    }
+                  }
+                }
+              ],
+              "gates": [
+                {
+                  "metric": {
+                    "passRate": {}
+                  },
+                  "bound": {
+                    "min": 0.5
+                  }
+                }
+              ]
+            }
+          },
+          "results": [
+            {
+              "caseId": "case-1",
+              "executionStatus": "COMPLETED",
+              "turns": [
+                {
+                  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+                  "input": "What is the refund window?",
+                  "output": "Thirty days."
+                }
+              ],
+              "evaluators": [
+                {
+                  "evaluatorId": "accuracy",
+                  "score": 0.9
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 409,
+        "body": {
+          "__type": "com.amazon.cloudwatchomnifrontend#ConflictException",
+          "message": "RUN_ID_DELETED: a deleted run had this run id, and run ids are never reused. Use a new runId"
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      },
+      "expect_status": 409
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "cloudwatchomni",
+      "operation": "ListExperimentRuns",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/ListExperimentRuns",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "items": []
+        },
+        "headers": {
+          "content-type": "application/cbor",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "cloudwatchomni",
+      "operation": "DeleteExperiment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/service/CloudWatchOmniFrontend/operation/DeleteExperiment",
+        "headers": {
+          "Content-Type": "application/cbor",
+          "smithy-protocol": "rpc-v2-cbor",
+          "Accept": "application/cbor"
+        },
+        "body": {
+          "experimentId": "{{experiment_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/cbor"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "{{log_group}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "results-log-writer",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "RoleName": "{{role_name}}",
+          "Version": "2010-05-08"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    }
+  ]
+}

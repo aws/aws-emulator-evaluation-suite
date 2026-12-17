@@ -6,10 +6,12 @@ import hashlib
 import http.cookiejar
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.message import Message
 
 from botocore.exceptions import ClientError
 
@@ -50,7 +52,9 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix)
     ctx.on_cleanup(_teardown(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                              "ResourceNotFoundException", "InvalidParameterException"))
-    browser = _Browser(f"https://{prefix}.auth.{ctx.region}.amazoncognito.com")
+    authorize_url = _hosted(ctx, pool_id, {"authorization_endpoint": "/oauth2/authorize"})[
+        "authorization_endpoint"]
+    browser = _Browser(authorize_url.removesuffix("/oauth2/authorize"), ctx.http_verify)
 
     user = ctx.unique_name("sim2real-pkce-user-")
     idp.admin_create_user(UserPoolId=pool_id, Username=user, MessageAction="SUPPRESS")
@@ -119,21 +123,22 @@ class _KeepRedirects(urllib.request.HTTPRedirectHandler):
 class _Browser:
     """Requests to one origin sharing a cookie jar, with redirects returned rather than followed."""
 
-    def __init__(self, origin: str) -> None:
+    def __init__(self, origin: str, verify) -> None:
         self.origin = origin
         self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_tls(verify)),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), _KeepRedirects())
 
-    def go(self, method: str, path: str, *, form: dict | None = None) -> tuple[int, dict, bytes]:
+    def go(self, method: str, path: str, *, form: dict | None = None) -> tuple[int, Message, bytes]:
         data = urllib.parse.urlencode(form).encode() if form is not None else None
         headers = {"Content-Type": "application/x-www-form-urlencoded"} if form is not None else {}
-        req = urllib.request.Request(self.origin + path, data=data, method=method,  # customer-built AWS host
+        req = urllib.request.Request(self.origin + path, data=data, method=method,
                                      headers=headers)
         try:
             with self.opener.open(req, timeout=30) as resp:
-                return resp.status, dict(resp.headers), resp.read()
+                return resp.status, resp.headers, resp.read()
         except urllib.error.HTTPError as err:
-            return err.code, dict(err.headers), err.read()
+            return err.code, err.headers, err.read()
 
 
 def _until_served(ctx, send, *, want_status: int):
@@ -176,6 +181,31 @@ def _teardown(undo, *not_found: str):
             raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

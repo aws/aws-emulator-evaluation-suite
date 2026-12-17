@@ -29,8 +29,9 @@ EXIT_ERROR = 12
 #: ``--strict-cleanup``: the check's teardown raised or did not finish; the verdict is reported.
 EXIT_CLEANUP = 13
 
-#: The teardown budget. Exceeding it is reported and never graded.
-DEFAULT_CLEANUP_TIMEOUT_S = 60.0
+#: The teardown budget, where a delete waits out dependencies the emulator is still releasing. A
+#: ceiling: a teardown that finishes sooner spends less. Exceeding it is reported and never graded.
+DEFAULT_CLEANUP_TIMEOUT_S = 300.0
 
 #: Binaries a check may require; a runner without one reports the check ``tool_missing``.
 KNOWN_TOOLS = (

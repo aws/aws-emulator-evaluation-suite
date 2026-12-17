@@ -1,7 +1,9 @@
 """hosted-ui-authorize-with-an-unlisted-redirect-uri-rejected."""
 from __future__ import annotations
 
+import errno
 import http.cookiejar
+import json
 import socket
 import ssl
 import time
@@ -46,7 +48,9 @@ def run(ctx) -> None:
     ctx.on_cleanup(_teardown(lambda: idp.delete_user_pool_domain(Domain=prefix, UserPoolId=pool_id),
                              "ResourceNotFoundException", "InvalidParameterException"))
 
-    origin = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com"
+    authorize_url = _hosted(ctx, pool_id, {"authorization_endpoint": "/oauth2/authorize"})[
+        "authorization_endpoint"]
+    origin = authorize_url.removesuffix("/oauth2/authorize")
     browser = _Browser(origin, ctx.http_verify)
     budget = min(DOMAIN_READY_TIMEOUT_S, max(60.0, (ctx.time_left() or 1500.0) - 180.0))
 
@@ -114,19 +118,21 @@ class _Browser:
 
     def send(self, method: str, path: str, *, form: dict | None = None):
         data = urllib.parse.urlencode(form).encode() if form is not None else None
-        # customer-built AWS host
         req = urllib.request.Request(self.origin + path, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", "application/x-www-form-urlencoded")
         for attempt in range(10):
             try:
-                with self._opener.open(req, timeout=30) as resp:  # customer-built AWS host
+                with self._opener.open(req, timeout=30) as resp:
                     return resp.status, resp.headers, resp.read()
             except urllib.error.HTTPError as exc:
                 return exc.code, exc.headers, exc.read()
             except urllib.error.URLError as exc:
-                # A new domain's name resolves intermittently at first; nothing was sent yet.
-                if not isinstance(exc.reason, socket.gaierror) or attempt == 9:
+                # A new domain's name resolves, and its addresses route, intermittently at first;
+                # either way the connection never opened, so nothing was sent yet.
+                reason = exc.reason
+                unreachable = isinstance(reason, OSError) and reason.errno == errno.ENETUNREACH
+                if not (isinstance(reason, socket.gaierror) or unreachable) or attempt == 9:
                     raise
                 time.sleep(min(20.0, 2.0 * 1.5 ** attempt))
 
@@ -171,6 +177,22 @@ def _teardown(undo, *not_found: str):
                 raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
 
 
 if __name__ == "__main__":

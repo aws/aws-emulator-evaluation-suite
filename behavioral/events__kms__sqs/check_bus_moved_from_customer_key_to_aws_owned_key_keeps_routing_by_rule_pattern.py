@@ -31,6 +31,22 @@ def _teardown(undo, *not_found: str):
     return run_undo
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _bus_key(ctx, kms, bus_arn: str) -> str:
     """A key EventBridge may use for this one bus, scheduled for deletion last."""
     policy = {
@@ -60,9 +76,8 @@ def _bus_key(ctx, kms, bus_arn: str) -> str:
     )["KeyMetadata"]["Arn"]
     ctx.on_cleanup(
         _teardown(
-            lambda: kms.schedule_key_deletion(KeyId=arn, PendingWindowInDays=7),
+            lambda: _schedule_key_deletion_checked(kms, KeyId=arn, PendingWindowInDays=7),
             "NotFoundException",
-            "KMSInvalidStateException",
         )
     )
     return arn

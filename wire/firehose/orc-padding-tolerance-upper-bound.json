@@ -1,0 +1,774 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "firehose-orc-padding-tolerance-upper-bound",
+  "scenario": "orc-padding-tolerance-upper-bound",
+  "task": "CreateDeliveryStream with ORC record format conversion refuses an OrcSerDe PaddingTolerance above 1 and creates no stream, while the same request at exactly 1 creates a stream whose description reads the tolerance back.",
+  "metadata": {
+    "source": "recorded",
+    "service": "firehose",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.firehose"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-orc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "stream_over",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-orc-over-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-orc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-fh-orc-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "db",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_fh_orc_",
+      "suffix_length": 8
+    },
+    {
+      "name": "tbl",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_fh_orc_t_",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"firehose.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real role a delivery stream assumes to read its schema and write ORC"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "orc-conversion-access",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\", \"s3:GetObject\", \"s3:ListBucket\", \"s3:GetBucketLocation\", \"s3:AbortMultipartUpload\", \"s3:ListBucketMultipartUploads\"], \"Resource\": [\"arn:aws:s3:::{{bucket}}\", \"arn:aws:s3:::{{bucket}}/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"glue:GetTable\", \"glue:GetTableVersion\", \"glue:GetTableVersions\", \"glue:GetDatabase\"], \"Resource\": [\"arn:aws:glue:{{region}}:{{account}}:catalog\", \"arn:aws:glue:{{region}}:{{account}}:database/{{db}}\", \"arn:aws:glue:{{region}}:{{account}}:table/{{db}}/{{tbl}}\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{db}}",
+            "Description": "sim2real schema for ORC conversion"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "TableInput": {
+            "Name": "{{tbl}}",
+            "TableType": "EXTERNAL_TABLE",
+            "Parameters": {
+              "classification": "orc"
+            },
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "device",
+                  "Type": "string"
+                },
+                {
+                  "Name": "reading",
+                  "Type": "double"
+                }
+              ],
+              "Location": "s3://{{bucket}}/orc/",
+              "InputFormat": "org.apache.hadoop.hive.ql.io.orc.OrcInputFormat",
+              "OutputFormat": "org.apache.hadoop.hive.ql.io.orc.OrcOutputFormat",
+              "SerdeInfo": {
+                "SerializationLibrary": "org.apache.hadoop.hive.ql.io.orc.OrcSerde"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "CreateDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.CreateDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream_over}}",
+          "DeliveryStreamType": "DirectPut",
+          "ExtendedS3DestinationConfiguration": {
+            "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "BucketARN": "arn:aws:s3:::{{bucket}}",
+            "BufferingHints": {
+              "SizeInMBs": 64,
+              "IntervalInSeconds": 300
+            },
+            "DataFormatConversionConfiguration": {
+              "Enabled": true,
+              "SchemaConfiguration": {
+                "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                "DatabaseName": "{{db}}",
+                "TableName": "{{tbl}}",
+                "Region": "{{region}}"
+              },
+              "InputFormatConfiguration": {
+                "Deserializer": {
+                  "OpenXJsonSerDe": {}
+                }
+              },
+              "OutputFormatConfiguration": {
+                "Serializer": {
+                  "OrcSerDe": {
+                    "EnablePadding": true,
+                    "PaddingTolerance": 1.5
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value at 'extendedS3DestinationConfiguration.dataFormatConversionConfiguration.outputFormatConfiguration.serializer.orcSerDe.paddingTolerance' failed to satisfy constraint: Member must have value less than or equal to 1"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 15.0,
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream_over}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Firehose under account {{account}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "CreateDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.CreateDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream}}",
+          "DeliveryStreamType": "DirectPut",
+          "ExtendedS3DestinationConfiguration": {
+            "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "BucketARN": "arn:aws:s3:::{{bucket}}",
+            "BufferingHints": {
+              "SizeInMBs": 64,
+              "IntervalInSeconds": 300
+            },
+            "DataFormatConversionConfiguration": {
+              "Enabled": true,
+              "SchemaConfiguration": {
+                "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                "DatabaseName": "{{db}}",
+                "TableName": "{{tbl}}",
+                "Region": "{{region}}"
+              },
+              "InputFormatConfiguration": {
+                "Deserializer": {
+                  "OpenXJsonSerDe": {}
+                }
+              },
+              "OutputFormatConfiguration": {
+                "Serializer": {
+                  "OrcSerDe": {
+                    "EnablePadding": true,
+                    "PaddingTolerance": 1.0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{stream}}"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DeliveryStreamDescription": {
+            "CreateTimestamp": "<shaped-not-asserted>",
+            "DeliveryStreamARN": "arn:aws:firehose:{{region}}:{{account}}:deliverystream/{{stream}}",
+            "DeliveryStreamEncryptionConfiguration": {
+              "Status": "DISABLED"
+            },
+            "DeliveryStreamName": "{{stream}}",
+            "DeliveryStreamStatus": "ACTIVE",
+            "DeliveryStreamType": "DirectPut",
+            "Destinations": [
+              {
+                "DestinationId": "destinationId-000000000001",
+                "ExtendedS3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 64
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "DataFormatConversionConfiguration": {
+                    "Enabled": true,
+                    "InputFormatConfiguration": {
+                      "Deserializer": {
+                        "OpenXJsonSerDe": {}
+                      }
+                    },
+                    "OutputFormatConfiguration": {
+                      "Serializer": {
+                        "OrcSerDe": {
+                          "EnablePadding": true,
+                          "PaddingTolerance": 1.0
+                        }
+                      }
+                    },
+                    "SchemaConfiguration": {
+                      "DatabaseName": "{{db}}",
+                      "Region": "{{region}}",
+                      "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                      "TableName": "{{tbl}}"
+                    }
+                  },
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}",
+                  "S3BackupMode": "Disabled"
+                },
+                "S3DestinationDescription": {
+                  "BucketARN": "arn:aws:s3:::{{bucket}}",
+                  "BufferingHints": {
+                    "IntervalInSeconds": 300,
+                    "SizeInMBs": 64
+                  },
+                  "CloudWatchLoggingOptions": {
+                    "Enabled": false
+                  },
+                  "CompressionFormat": "UNCOMPRESSED",
+                  "EncryptionConfiguration": {
+                    "NoEncryptionConfig": "NoEncryption"
+                  },
+                  "RoleARN": "arn:aws:iam::{{account}}:role/{{role_name}}"
+                }
+              }
+            ],
+            "HasMoreDestinations": false,
+            "VersionId": "1"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DeliveryStreamDescription.CreateTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DeliveryStreamDescription.DeliveryStreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATING_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DeleteDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DeleteDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DeleteDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DeleteDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream_over}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "firehose",
+      "operation": "DescribeDeliveryStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Firehose_20150804.DescribeDeliveryStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DeliveryStreamName": "{{stream}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5.0
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{db}}",
+          "Name": "{{tbl}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{db}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "orc-conversion-access"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

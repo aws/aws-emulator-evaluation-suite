@@ -1,0 +1,522 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-get-part-on-open-and-completed-uploads",
+  "scenario": "get-part-on-open-and-completed-uploads",
+  "task": "A part is uploaded to an open upload with a CRC32 checksum; GetPart refuses an absent part number (NoSuchPart) and part number 0 (InvalidArgument); the upload is completed and part 1 is read by GetObject and HeadObject with a part number, while part 2 is refused (InvalidPartNumber). Every bucket the fixture creates is emptied and deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.s3",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-part-",
+      "suffix_length": 8
+    },
+    {
+      "name": "upload_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.InitiateMultipartUploadResult.UploadId"
+      }
+    },
+    {
+      "name": "part1_etag",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$headers.etag"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "HeadBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-region": "{{region}}",
+          "x-amz-access-point-alias": "false",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CreateMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}/parts/p.bin?uploads",
+        "headers": {
+          "x-amz-checksum-algorithm": "CRC32"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "InitiateMultipartUploadResult": {
+            "Bucket": "{{bucket}}",
+            "Key": "parts/p.bin",
+            "UploadId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-checksum-algorithm": "CRC32",
+          "x-amz-checksum-type": "COMPOSITE"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.InitiateMultipartUploadResult.UploadId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "UploadPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/parts/p.bin?partNumber=1&uploadId={{upload_id}}",
+        "headers": {
+          "x-amz-checksum-crc32": "ygSkgQ=="
+        },
+        "body": "the only part of this upload"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "ygSkgQ==",
+          "x-amz-server-side-encryption": "AES256",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/parts/p.bin?part&partNumber=2&uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchPart",
+            "Message": "The specified part does not exist.",
+            "UploadId": "{{upload_id}}",
+            "PartNumber": "2",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetPart",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/parts/p.bin?part&partNumber=0&uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidArgument",
+            "Message": "Part number must be an integer between 1 and 10000, inclusive",
+            "ArgumentName": "partNumber",
+            "ArgumentValue": "0",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "CompleteMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket}}/parts/p.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Part><PartNumber>1</PartNumber><ETag>{{part1_etag}}</ETag><ChecksumCRC32>ygSkgQ==</ChecksumCRC32></Part></CompleteMultipartUpload>"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CompleteMultipartUploadResult": {
+            "Location": "https://{{bucket}}.s3.{{region}}.amazonaws.com/parts%2Fp.bin",
+            "Bucket": "{{bucket}}",
+            "Key": "parts/p.bin",
+            "ETag": "\"e1ff5196685e11bc35fc1e32f9ea12fb-1\"",
+            "ChecksumCRC32": "b2mz+Q==-1",
+            "ChecksumType": "COMPOSITE"
+          }
+        },
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/parts/p.bin?partNumber=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 206,
+        "body": "the only part of this upload",
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "content-range": "bytes 0-27/28",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "ygSkgQ==",
+          "x-amz-checksum-type": "COMPOSITE",
+          "content-type": "binary/octet-stream",
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-mp-parts-count": "1"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 206
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{bucket}}/parts/p.bin?partNumber=1",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 206,
+        "body": {},
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-mp-parts-count": "1",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-range": "bytes 0-27/28",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "binary/octet-stream"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 206
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/parts/p.bin?partNumber=2",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 416,
+        "body": {
+          "Error": {
+            "Code": "InvalidPartNumber",
+            "Message": "The requested partnumber is not satisfiable",
+            "PartNumberRequested": "2",
+            "ActualPartCount": "1",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 416
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "AbortMultipartUpload",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/parts/p.bin?uploadId={{upload_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true,
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/parts/p.bin",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ]
+}

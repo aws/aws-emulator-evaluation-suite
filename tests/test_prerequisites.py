@@ -1,11 +1,13 @@
 """The DNS baseline is set up for a test and torn down with its teardowns, even after a hung
-teardown of the test's own, and it publishes its identity's DKIM records."""
+teardown of the test's own, and it publishes its identity's DKIM records. A ``phase:org`` wire
+fidelity test gets trusted access in the emulator's own organization; none is ever created."""
 
 import threading
 import time
 from contextlib import contextmanager
 
 import pytest
+from botocore.exceptions import ClientError
 
 from fidelity_tests_runner.behavioral import run as run_module
 from fidelity_tests_runner.behavioral.context import FIXED_CREDS, Context
@@ -13,7 +15,12 @@ from fidelity_tests_runner.behavioral.harness import (
     VERDICT_FAILED,
     VERDICT_PASSED,
 )
-from fidelity_tests_runner.prerequisites import DNS_BASELINE_TAG, prepare_check
+from fidelity_tests_runner.prerequisites import (
+    DNS_BASELINE_TAG,
+    ensure_organization,
+    prepare_check,
+    prepare_fixture,
+)
 
 
 class _Route53:
@@ -167,3 +174,55 @@ def test_a_hung_own_teardown_still_runs_the_baseline_teardown(monkeypatch):
     assert result.verdict == VERDICT_PASSED
     assert released.wait(2), "the tags' setup teardown never ran"
     assert result.cleanup_failed
+
+
+class _Organizations:
+    """An Organizations client: an all-features organization, or none (``NOT_IN_USE``)."""
+
+    def __init__(self, exists: bool = True, trusted: tuple[str, ...] = ()):
+        self.exists = exists
+        self.trusted = list(trusted)
+        self.calls: list[str] = []
+
+    def describe_organization(self):
+        self.calls.append("describe_organization")
+        if not self.exists:
+            raise ClientError(
+                {"Error": {"Code": "AWSOrganizationsNotInUseException", "Message": "none"}},
+                "DescribeOrganization",
+            )
+        return {"Organization": {"Id": "o-exampleorgid", "FeatureSet": "ALL"}}
+
+    def create_organization(self, **_):
+        self.calls.append("create_organization")
+        raise AssertionError("the runner creates no organization")
+
+    def get_paginator(self, name):
+        assert name == "list_aws_service_access_for_organization"
+        services = [{"ServicePrincipal": p} for p in self.trusted]
+        return type(
+            "P", (), {"paginate": lambda _self: iter([{"EnabledServicePrincipals": services}])}
+        )()
+
+    def enable_aws_service_access(self, ServicePrincipal):
+        self.calls.append(f"enable:{ServicePrincipal}")
+        self.trusted.append(ServicePrincipal)
+
+
+def test_trusted_access_is_enabled_in_the_emulators_organization_once():
+    orgs = _Organizations(trusted=("config.amazonaws.com",))
+    principals = ["config.amazonaws.com", "member.org.stacksets.cloudformation.amazonaws.com"]
+    assert ensure_organization(lambda _svc: orgs, principals) == {
+        "enabled": ["member.org.stacksets.cloudformation.amazonaws.com"]
+    }
+    assert ensure_organization(lambda _svc: orgs, principals) == {"enabled": []}
+    assert "create_organization" not in orgs.calls
+
+
+def test_no_organization_is_created_when_the_emulator_holds_none():
+    orgs = _Organizations(exists=False)
+    tags = ("phase:org", "requires:trusted-access:config.amazonaws.com")
+    with pytest.raises(RuntimeError, match="belongs to no organization"):
+        with prepare_fixture(tags, lambda _svc: orgs):
+            pass
+    assert orgs.calls == ["describe_organization"]

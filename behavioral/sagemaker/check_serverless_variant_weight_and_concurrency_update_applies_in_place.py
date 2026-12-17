@@ -22,6 +22,40 @@ _VARIANT = "primary"
 _MEMORY_MB = 2048
 _SCALE = 7
 
+#: The account of AWS's scikit-learn framework image registry in each Region (SageMaker docs:
+#: Docker Registry Paths and Example Code).
+_SKLEARN_REGISTRY = {
+    "af-south-1": "455444449433",
+    "ap-east-1": "651117190479",
+    "ap-northeast-1": "354813040037",
+    "ap-northeast-2": "366743142698",
+    "ap-northeast-3": "867004704886",
+    "ap-south-1": "720646828776",
+    "ap-southeast-1": "121021644041",
+    "ap-southeast-2": "783357654285",
+    "ca-central-1": "341280168497",
+    "eu-central-1": "492215442770",
+    "eu-north-1": "662702820516",
+    "eu-south-1": "978288397137",
+    "eu-west-1": "141502667606",
+    "eu-west-2": "764974769150",
+    "eu-west-3": "659782779980",
+    "me-south-1": "801668240914",
+    "sa-east-1": "737474898029",
+    "us-east-1": "683313688378",
+    "us-east-2": "257758044811",
+    "us-west-1": "746614075791",
+    "us-west-2": "246618743249",
+}
+
+
+def _sklearn_image(region: str) -> str:
+    """The scikit-learn 1.2-1 CPU inference image URI in ``region``."""
+    account = _SKLEARN_REGISTRY.get(region)
+    assert account, f"no scikit-learn framework image registry known for region {region!r}"
+    return f"{account}.dkr.ecr.{region}.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3"
+
+
 _HANDLER = '''\
 import json
 import os
@@ -233,8 +267,6 @@ def run(ctx) -> None:
     endpoint returns to InService under the same config, which keeps its own values, and it
     serves the same predictions before and after.
     """
-    from sagemaker import image_uris
-
     sm = ctx.client("sagemaker")
     smr = ctx.client("sagemaker-runtime", config=Config(read_timeout=150, retries={"max_attempts": 2}))
     s3 = ctx.client("s3")
@@ -247,10 +279,7 @@ def run(ctx) -> None:
 
     role_arn = _make_role(ctx, iam, ctx.unique_name("sim2real-behav-smwc-role")[:64], bucket)
 
-    image = image_uris.retrieve(
-        framework="sklearn", region=ctx.region, version="1.2-1", py_version="py3",
-        instance_type="ml.m5.large",
-    )
+    image = _sklearn_image(ctx.region)
     model = ctx.unique_name("sim2real-behav-smwc-model")[:63]
     _create_model_when_role_usable(
         sm, ModelName=model, ExecutionRoleArn=role_arn,

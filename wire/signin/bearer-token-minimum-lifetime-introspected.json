@@ -1,0 +1,205 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "signin-bearer-token-minimum-lifetime-introspected",
+  "scenario": "bearer-token-minimum-lifetime-introspected",
+  "task": "CreateBearerToken with the client_credentials grant and the documented minimum duration of 300 seconds answers 200 with a Bearer token and its lifetime; IntrospectOAuth2TokenWithIAM reports that token active as an access_token for the requested resource, issued by signin.amazonaws.com in the caller's account under a sign-in session; a duration of 299 seconds, one below the minimum, is refused with a ValidationException.",
+  "metadata": {
+    "source": "aws",
+    "service": "signin",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.signin"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bearer_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 1,
+        "path": "$.access_token"
+      },
+      "uses": [
+        {
+          "phase": "task",
+          "step": 2,
+          "path": "$.body"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "name": "task",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "task",
+      "service": "signin",
+      "operation": "CreateBearerToken",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/token?x-amz-token-request-type=bearer",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "grant_type": "client_credentials",
+          "resource": "ecr.amazonaws.com",
+          "duration": 300
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "access_token": "<shaped-not-asserted>",
+          "expires_in": "<shaped-not-asserted>",
+          "token_type": "Bearer"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.access_token",
+            "policy": "shape:regex:^[\\s\\S]{1,4096}$"
+          },
+          {
+            "path": "$.expires_in",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "signin",
+      "operation": "IntrospectOAuth2TokenWithIAM",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/introspect?x-amz-client-auth-method=iam",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "token": "{{bearer_token}}",
+          "token_type_hint": "access_token"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "active": true,
+          "client_id": "arn:aws:signin:::client-credentials/sigv4",
+          "token_type": "access_token",
+          "exp": "<shaped-not-asserted>",
+          "iat": "<shaped-not-asserted>",
+          "nbf": "<shaped-not-asserted>",
+          "sub": "<shaped-not-asserted>",
+          "aud": "ecr.amazonaws.com",
+          "iss": "signin.amazonaws.com",
+          "jti": "<shaped-not-asserted>",
+          "account_id": "{{account}}",
+          "signin_session": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.sub",
+            "policy": "shape:regex:^arn:aws:(iam|sts)::{{account}}:(user|assumed-role)/[\\w+=,.@/-]+$"
+          },
+          {
+            "path": "$.exp",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.iat",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.nbf",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.jti",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.signin_session",
+            "policy": "shape:regex:^arn:aws:signin:{{region}}:{{account}}:session/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "signin",
+      "operation": "CreateBearerToken",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/token?x-amz-token-request-type=bearer",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "grant_type": "client_credentials",
+          "resource": "ecr.amazonaws.com",
+          "duration": 299
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "invalid_request",
+          "error_description": "The request is missing a required parameter, includes an invalid parameter value, or is otherwise malformed.",
+          "message": "The request is missing a required parameter, includes an invalid parameter value, or is otherwise malformed."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "ValidationException"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          }
+        ]
+      },
+      "expect_status": 400
+    }
+  ]
+}

@@ -64,7 +64,7 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix)
     ctx.on_cleanup(_undo(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                          "ResourceNotFoundException", "InvalidParameterException"))
-    token_url = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com/oauth2/token"
+    token_url = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token"})["token_endpoint"]
 
     user = ctx.unique_name("sim2real-rfsecret-user-")
     password = f"Pw-{uuid.uuid4().hex}-aA1!"
@@ -120,7 +120,7 @@ def run(ctx) -> None:
 def _post(tls: ssl.SSLContext, url: str, form: dict, basic: tuple[str, str]):
     """POST a form with Basic client authentication: (status, lowercased headers, JSON body)."""
     pair = base64.b64encode(f"{basic[0]}:{basic[1]}".encode()).decode()
-    req = urllib.request.Request(  # customer-built AWS host
+    req = urllib.request.Request(
         url, data=urllib.parse.urlencode(form).encode(), method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded",
                  "Authorization": f"Basic {pair}", "Origin": ORIGIN})
@@ -203,6 +203,22 @@ def _undo(delete, *gone: str):
                 raise
 
     return call
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
 
 
 if __name__ == "__main__":

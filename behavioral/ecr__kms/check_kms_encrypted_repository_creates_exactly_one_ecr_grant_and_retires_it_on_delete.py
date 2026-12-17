@@ -107,6 +107,14 @@ def _retire_key(kms, key_id):
         lambda: kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     )
     settled = (_SUCCEEDED, "NotFoundException", "KMSInvalidStateException")
+    if code == "KMSInvalidStateException":
+        try:
+            _key_state = kms.describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+        except Exception as exc:
+            raise AssertionError(f"could not schedule deletion of KMS key {key_id}: {code!r}") from exc
+        if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise AssertionError(
+                f"could not schedule deletion of KMS key {key_id}: {code!r} in state {_key_state!r}")
     if code not in settled:
         raise AssertionError(f"could not schedule deletion of KMS key {key_id}: {code!r}")
     if disable_code not in settled:

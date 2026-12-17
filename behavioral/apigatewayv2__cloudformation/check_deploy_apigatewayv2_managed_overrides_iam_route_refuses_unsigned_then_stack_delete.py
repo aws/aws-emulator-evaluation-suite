@@ -177,9 +177,15 @@ def expect_error(fn, code, message, undo=None):
 
 # ---- Check-specific: the template, then run(). ----
 
-# The quick-create target's host never resolves: a request the route admits ends at the
-# integration, one the IAM route refuses never reaches it.
-_BACKEND = "https://backend.example.com"
+# The twin fronts a function that answers with the path it was invoked for; the overridden API
+# proxies to the twin, so a request its IAM route refuses never reaches either.
+_ROUTED_SOURCE = """import json
+
+
+def handler(event, context):
+    return {"statusCode": 200, "headers": {"content-type": "application/json"},
+            "body": json.dumps({"routed": event.get("rawPath")})}
+"""
 _STAGE_VARS = {"tier": "blue", "build": "seventeen"}
 _ROUTE_SETTINGS = {"DetailedMetricsEnabled": True, "ThrottlingBurstLimit": 7,
                    "ThrottlingRateLimit": 3.0}
@@ -189,15 +195,37 @@ def _template(api_name, twin_name, note):
     return json.dumps({
         "AWSTemplateFormatVersion": "2010-09-09",
         "Resources": {
+            "RoutedRole": {"Type": "AWS::IAM::Role", "Properties": {
+                "AssumeRolePolicyDocument": {
+                    "Version": "2012-10-17",
+                    "Statement": [{"Effect": "Allow",
+                                   "Principal": {"Service": "lambda.amazonaws.com"},
+                                   "Action": "sts:AssumeRole"}],
+                },
+            }},
+            "RoutedFunction": {"Type": "AWS::Lambda::Function", "Properties": {
+                "Runtime": "python3.13",
+                "Handler": "index.handler",
+                "Timeout": 10,
+                "Role": {"Fn::GetAtt": ["RoutedRole", "Arn"]},
+                "Code": {"ZipFile": _ROUTED_SOURCE},
+            }},
             "Gateway": {"Type": "AWS::ApiGatewayV2::Api", "Properties": {
                 "Name": api_name,
                 "ProtocolType": "HTTP",
-                "Target": _BACKEND,
+                "Target": {"Fn::GetAtt": ["OpenTwin", "ApiEndpoint"]},
             }},
             "OpenTwin": {"Type": "AWS::ApiGatewayV2::Api", "Properties": {
                 "Name": twin_name,
                 "ProtocolType": "HTTP",
-                "Target": _BACKEND,
+                "Target": {"Fn::GetAtt": ["RoutedFunction", "Arn"]},
+            }},
+            "TwinInvoke": {"Type": "AWS::Lambda::Permission", "Properties": {
+                "Action": "lambda:InvokeFunction",
+                "FunctionName": {"Ref": "RoutedFunction"},
+                "Principal": "apigateway.amazonaws.com",
+                "SourceArn": {"Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:"
+                                         "${AWS::AccountId}:${OpenTwin}/*"},
             }},
             "Overrides": {"Type": "AWS::ApiGatewayV2::ApiGatewayManagedOverrides", "Properties": {
                 "ApiId": {"Ref": "Gateway"},
@@ -256,7 +284,8 @@ def run(ctx) -> None:
     note = ctx.unique_name("sim2real-mgov-")
 
     stack_id = create_stack(ctx, cf=cfn, name=ctx.unique_name("sim2real-xsvc-mgov-stk-"),
-                            template=_template(api_name, twin_name, note))
+                            template=_template(api_name, twin_name, note),
+                            Capabilities=["CAPABILITY_IAM"])
     status = wait_stack(cfn, stack_id)
     assert status == "CREATE_COMPLETE", (
         f"stack ended {status!r}: {decisive_rows(stack_events(cfn, stack_id))!r}"
@@ -287,7 +316,7 @@ def run(ctx) -> None:
     got_int = [(i.get("IntegrationType"), i.get("IntegrationUri"), i.get("IntegrationMethod"),
                 i.get("TimeoutInMillis"), i.get("Description"), i.get("ApiGatewayManaged"))
                for i in integrations]
-    want_int = [("HTTP_PROXY", _BACKEND, "GET", 12000, f"{note} integration", True)]
+    want_int = [("HTTP_PROXY", out["TwinEndpoint"], "GET", 12000, f"{note} integration", True)]
     assert got_int == want_int, f"integrations {got_int!r}, expected {want_int!r}"
     target = routes[0].get("Target")
     assert target == f"integrations/{integrations[0]['IntegrationId']}", f"route target {target!r}"
@@ -299,7 +328,7 @@ def run(ctx) -> None:
     want_stage = (f"{note} stage", _STAGE_VARS, _ROUTE_SETTINGS, True, True)
     assert got_stage == want_stage, f"$default stage {got_stage!r}, expected {want_stage!r}"
 
-    # The twin keeps its quick-create route: no authorization, the same unresolvable target.
+    # The twin keeps its quick-create route: no authorization.
     twin_routes = [(r["RouteKey"], r.get("AuthorizationType"))
                    for r in paginate(agw, "get_routes", "Items", ApiId=out["TwinRef"])]
     assert twin_routes == [("$default", "NONE")], f"twin routes {twin_routes!r}"
@@ -309,10 +338,10 @@ def run(ctx) -> None:
     served = until(lambda: _unsigned_get(url, ctx.http_verify), lambda r: r[0] == 403, 120.0)
     assert served == (403, {"message": "Forbidden"}), f"unsigned GET answered {served!r}"
 
-    # The same unsigned request to the twin is admitted and fails only at the integration.
+    # The same unsigned request to the twin is admitted and answered by its function.
     twin_url = ctx.stage_url(out["TwinEndpoint"], "$default") + "/probe"
-    routed = until(lambda: _unsigned_get(twin_url, ctx.http_verify), lambda r: r[0] >= 500, 120.0)
-    want_routed = (500, {"message": "Internal Server Error"})
+    routed = until(lambda: _unsigned_get(twin_url, ctx.http_verify), lambda r: r[0] == 200, 120.0)
+    want_routed = (200, {"routed": "/probe"})
     assert routed == want_routed, f"twin unsigned GET answered {routed!r}, expected {want_routed!r}"
 
     delete_stack(cfn, stack_id)

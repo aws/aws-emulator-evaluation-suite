@@ -623,7 +623,11 @@ class _Substitution:
             params["body"] = {k: v for k, v in self.body.items()}
         else:
             params["body"] = encode_request_body(
-                self.body, headers, self.step.get("service", ""), params["method"]
+                self.body,
+                headers,
+                self.step.get("service", ""),
+                params["method"],
+                shape=self.op_model.input_shape,
             )
         if presigned and params["body"] and not _s3_signed(self.op_model):
             raise RefusedRequest(

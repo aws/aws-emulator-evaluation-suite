@@ -52,6 +52,22 @@ def _teardown(undo, *not_found: str):
     return run_undo
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        _schedule_key_deletion(kms, **kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _new_key(ctx, kms, label: str) -> str:
     """A symmetric customer managed key, scheduled for deletion at the end; returns its ARN."""
     meta = kms.create_key(
@@ -60,9 +76,8 @@ def _new_key(ctx, kms, label: str) -> str:
     )["KeyMetadata"]
     _on_cleanup(ctx, 
         _teardown(
-            lambda kid=meta["KeyId"]: _schedule_key_deletion(kms, KeyId=kid, PendingWindowInDays=7),
+            lambda kid=meta["KeyId"]: _schedule_key_deletion_checked(kms, KeyId=kid, PendingWindowInDays=7),
             "NotFoundException",
-            "KMSInvalidStateException",
         )
     )
     return meta["Arn"]

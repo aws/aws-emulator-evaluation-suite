@@ -1,0 +1,495 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-duckdb-select-result-stream-full-and-byte-range",
+  "scenario": "duckdb-select-result-stream-full-and-byte-range",
+  "task": "A SELECT that succeeded in a DuckDB workgroup with managed query results is read back through GetQueryResultStream: the whole result answers 200 as an Apache Arrow IPC stream that accepts byte ranges; a range of its first four bytes answers 206 with a Content-Range naming bytes 0-3 and the Arrow continuation marker 0xFFFFFFFF; a range starting at the first offset past the end (the full answer's Content-Length) answers 416 RangeNotSatisfiableException naming that size; and a query execution id that was never issued is refused.",
+  "metadata": {
+    "source": "aws",
+    "service": "athena",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.athena"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:representation",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "workgroup",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-stream-",
+      "suffix_length": 8
+    },
+    {
+      "name": "request_token",
+      "kind": "generated",
+      "generator": "uuid"
+    },
+    {
+      "name": "query_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.QueryExecutionId"
+      }
+    },
+    {
+      "name": "stream_size",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$headers.content-length"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/workgroups",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Name": "{{workgroup}}",
+          "Configuration": {
+            "EngineVersion": {
+              "SelectedEngineVersion": "DuckDB"
+            },
+            "PublishCloudWatchMetricsEnabled": false
+          },
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "duckdb-select-result-stream"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/query-executions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "QueryString": "SELECT 1 AS n",
+          "WorkGroup": "{{workgroup}}",
+          "ClientRequestToken": "{{request_token}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutionId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.QueryExecutionId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/query-executions/{{query_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecution": {
+            "CacheConfiguration": null,
+            "CompatibilityContext": null,
+            "CompatibilityResult": null,
+            "ConsumedDpuCount": null,
+            "EngineVersion": {
+              "Category": null,
+              "EffectiveEngineVersion": "DuckDB",
+              "SelectedEngineVersion": "DuckDB"
+            },
+            "ExecutionParameters": null,
+            "ManagedQueryResultsConfiguration": {
+              "Enabled": true,
+              "EncryptionConfiguration": null,
+              "TimeToLive": {
+                "Unit": "DAYS",
+                "Value": 1
+              }
+            },
+            "Priority": "RUN_NOW",
+            "Query": "SELECT 1 AS n",
+            "QueryExecutionContext": {
+              "Catalog": null,
+              "Database": null,
+              "QueryId": null
+            },
+            "QueryExecutionId": "{{query_id}}",
+            "QueryResultsS3AccessGrantsConfiguration": null,
+            "ResultConfiguration": null,
+            "ResultReuseConfiguration": null,
+            "StatementType": "DML",
+            "Statistics": {
+              "DataManifestLocation": null,
+              "DataScannedInBytes": 0,
+              "DpuConsumedInMillis": null,
+              "DpuCount": null,
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "QueryPlanningTimeInMillis": "<shaped-not-asserted>",
+              "QueryQueueTimeInMillis": "<shaped-not-asserted>",
+              "ResultReuseInformation": null,
+              "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+              "ServiceProcessingTimeInMillis": "<shaped-not-asserted>",
+              "SubqueryResultCacheInformation": null,
+              "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+            },
+            "Status": {
+              "AthenaError": null,
+              "CompletionDateTime": "<shaped-not-asserted>",
+              "State": "SUCCEEDED",
+              "StateChangeReason": null,
+              "SubmissionDateTime": "<shaped-not-asserted>"
+            },
+            "SubstatementType": "SELECT",
+            "WorkGroup": "{{workgroup}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.QueryExecution.Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryPlanningTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.QueryExecution.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "ignore": [
+          "$.QueryExecutionDetail",
+          "$.QueryExecution.EngineConfiguration"
+        ]
+      },
+      "poll": {
+        "path": "$.QueryExecution.Status.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryResultStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/query-executions/{{query_id}}/result-stream"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "__wire_sha256__": "<shaped-not-asserted>",
+          "__wire_length__": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/vnd.apache.arrow.stream",
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.__wire_sha256__",
+            "policy": "shape:regex:^[0-9a-f]{64}$"
+          },
+          {
+            "path": "$.__wire_length__",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^[1-9][0-9]*$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryResultStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/query-executions/{{query_id}}/result-stream",
+        "headers": {
+          "Range": "bytes=0-3"
+        }
+      },
+      "output": {
+        "status": 206,
+        "body": {
+          "__wire_sha256__": "ad95131bc0b799c0b1af477fb14fcf26a6a9f76079e48bf090acb7e8367bfd0e",
+          "__wire_length__": 4
+        },
+        "headers": {
+          "content-type": "application/vnd.apache.arrow.stream",
+          "content-length": "4",
+          "content-range": "bytes 0-3/{{stream_size}}",
+          "accept-ranges": "bytes"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 206
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryResultStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/query-executions/{{query_id}}/result-stream",
+        "headers": {
+          "Range": "bytes={{stream_size}}-"
+        }
+      },
+      "output": {
+        "status": 416,
+        "body": {
+          "Message": "Requested range bytes={{stream_size}}- is not satisfiable. Resource size: {{stream_size}} bytes"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^RangeNotSatisfiableException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 416
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryResultStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/query-executions/00000000-0000-4000-8000-000000000000/result-stream"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "AthenaErrorCode": "QUERY_EXECUTION_NOT_FOUND",
+          "Message": "QueryExecution 00000000-0000-4000-8000-000000000000 was not found"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/workgroups/{{workgroup}}?RecursiveDeleteOption=true"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "GetWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/workgroups/{{workgroup}}"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "WorkGroup is not found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true,
+      "expect_status": 400
+    }
+  ]
+}

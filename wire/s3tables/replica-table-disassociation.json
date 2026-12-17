@@ -1,0 +1,1089 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3tables-replica-table-disassociation",
+  "scenario": "replica-table-disassociation",
+  "task": "A table replicated into a second table bucket of the same account appears there as a service-managed replica naming its source; disassociating the source table is refused, and once the source's replication configuration is removed the replica is disassociated into a standalone table that no longer reports a managing service, and a second disassociation is refused.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3tables",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3tables"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-rpl-",
+      "suffix_length": 8
+    },
+    {
+      "name": "src_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-rsrc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "dst_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-rdst-",
+      "suffix_length": 8
+    },
+    {
+      "name": "ns",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_s3t_ns_",
+      "suffix_length": 8
+    },
+    {
+      "name": "tbl",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_s3t_tbl_",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    },
+    {
+      "name": "src_bucket_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.arn"
+      }
+    },
+    {
+      "name": "dst_bucket_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 4,
+        "path": "$.arn"
+      }
+    },
+    {
+      "name": "src_table_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.tableARN"
+      }
+    },
+    {
+      "name": "replication_version_token",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.versionToken"
+      }
+    },
+    {
+      "name": "replica_table_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 8,
+        "path": "$.destinations[0].destinationTableArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"replication.s3tables.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "sim2real table replication between two table buckets"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "table-replication",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"ReplicateBetweenOwnTableBuckets\", \"Effect\": \"Allow\", \"Action\": [\"s3tables:GetTable\", \"s3tables:GetTableMetadataLocation\", \"s3tables:GetTableMaintenanceConfiguration\", \"s3tables:GetTableData\", \"s3tables:ListTables\", \"s3tables:CreateNamespace\", \"s3tables:CreateTable\", \"s3tables:PutTableData\", \"s3tables:UpdateTableMetadataLocation\", \"s3tables:PutTableMaintenanceConfiguration\"], \"Resource\": [\"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{src_bucket}}\", \"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{src_bucket}}/table/*\", \"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{dst_bucket}}\", \"arn:aws:s3tables:{{region}}:{{account}}:bucket/{{dst_bucket}}/table/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{src_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{dst_bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/namespaces/{{$urlencode:src_bucket_arn}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "namespace": [
+            "{{ns}}"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/tables/{{$urlencode:src_bucket_arn}}/{{ns}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{tbl}}",
+          "format": "ICEBERG"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/table-replication?tableArn={{$urlencode:src_table_arn}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "configuration": {
+            "role": "{{role_arn}}",
+            "rules": [
+              {
+                "destinations": [
+                  {
+                    "destinationTableBucketARN": "{{dst_bucket_arn}}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "status": "success",
+          "versionToken": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.versionToken",
+            "policy": "shape:regex:^[0-9a-f]{20}$"
+          }
+        ]
+      },
+      "delay_before": 15
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableReplicationStatus",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/replication-status?tableArn={{$urlencode:src_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "destinations": [
+            {
+              "destinationTableArn": "{{dst_bucket_arn}}/table/92ffc430-fb02-4c81-85d3-e6fa475c7df0",
+              "destinationTableBucketArn": "{{dst_bucket_arn}}",
+              "replicationStatus": "completed"
+            }
+          ],
+          "sourceTableArn": "{{src_table_arn}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.destinations[0].destinationTableArn",
+            "policy": "shape:regex:^arn:aws[-a-z0-9]*:s3tables:[-a-z0-9]+:[0-9]{12}:bucket/sim2real-probe-s3t-rdst-[0-9a-f]{8}/table/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.destinations[0].replicationStatus",
+        "until": [
+          "completed"
+        ],
+        "fail_on": [
+          "failed"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table?tableArn={{$urlencode:replica_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "{{account}}",
+          "format": "ICEBERG",
+          "managedByService": "replication.s3tables.amazonaws.com",
+          "managedTableInformation": {
+            "replicationInformation": {
+              "sourceTableARN": "{{src_table_arn}}"
+            }
+          },
+          "modifiedAt": "<shaped-not-asserted>",
+          "name": "{{tbl}}",
+          "namespace": [
+            "{{ns}}"
+          ],
+          "namespaceId": "<shaped-not-asserted>",
+          "ownerAccountId": "{{account}}",
+          "tableARN": "{{replica_table_arn}}",
+          "tableBucketId": "<shaped-not-asserted>",
+          "type": "customer",
+          "versionToken": "<shaped-not-asserted>",
+          "warehouseLocation": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.modifiedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.namespaceId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.tableBucketId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.versionToken",
+            "policy": "shape:regex:^[0-9a-f]{20}$"
+          },
+          {
+            "path": "$.warehouseLocation",
+            "policy": "shape:regex:^s3://[0-9a-z-]+--table-s3$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "DisassociateTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/table-replication/disassociate?tableArn={{$urlencode:src_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The specified table is not a replica table, so it cannot be disassociated from replication."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "DeleteTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/table-replication?tableArn={{$urlencode:src_table_arn}}&versionToken={{replication_version_token}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/table-replication?tableArn={{$urlencode:src_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified replication configuration does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table?tableArn={{$urlencode:replica_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "{{account}}",
+          "format": "ICEBERG",
+          "managedByService": "replication.s3tables.amazonaws.com",
+          "managedTableInformation": {
+            "replicationInformation": {
+              "sourceTableARN": "{{src_table_arn}}"
+            }
+          },
+          "modifiedAt": "<shaped-not-asserted>",
+          "name": "{{tbl}}",
+          "namespace": [
+            "{{ns}}"
+          ],
+          "namespaceId": "<shaped-not-asserted>",
+          "ownerAccountId": "{{account}}",
+          "tableARN": "{{replica_table_arn}}",
+          "tableBucketId": "<shaped-not-asserted>",
+          "type": "customer",
+          "versionToken": "<shaped-not-asserted>",
+          "warehouseLocation": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.modifiedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.namespaceId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.tableBucketId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.versionToken",
+            "policy": "shape:regex:^[0-9a-f]{20}$"
+          },
+          {
+            "path": "$.warehouseLocation",
+            "policy": "shape:regex:^s3://[0-9a-z-]+--table-s3$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "DisassociateTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/table-replication/disassociate?tableArn={{$urlencode:replica_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/get-table?tableArn={{$urlencode:replica_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "createdAt": "<shaped-not-asserted>",
+          "createdBy": "{{account}}",
+          "format": "ICEBERG",
+          "modifiedAt": "<shaped-not-asserted>",
+          "name": "{{tbl}}",
+          "namespace": [
+            "{{ns}}"
+          ],
+          "namespaceId": "<shaped-not-asserted>",
+          "ownerAccountId": "{{account}}",
+          "tableARN": "{{replica_table_arn}}",
+          "tableBucketId": "<shaped-not-asserted>",
+          "type": "customer",
+          "versionToken": "<shaped-not-asserted>",
+          "warehouseLocation": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.createdAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.modifiedAt",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.namespaceId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.tableBucketId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.versionToken",
+            "policy": "shape:regex:^[0-9a-f]{20}$"
+          },
+          {
+            "path": "$.warehouseLocation",
+            "policy": "shape:regex:^s3://[0-9a-z-]+--table-s3$"
+          },
+          {
+            "path": "$.managedByService",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.managedTableInformation",
+            "policy": "expect_absent"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "ListTables",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tables/{{$urlencode:dst_bucket_arn}}?namespace={{ns}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "tables": [
+            {
+              "name": "{{tbl}}",
+              "namespace": [
+                "{{ns}}"
+              ],
+              "tableARN": "{{replica_table_arn}}",
+              "type": "customer"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.tables[*].managedByService",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.tables",
+            "policy": "shape:array-unordered"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "DisassociateTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/table-replication/disassociate?tableArn={{$urlencode:replica_table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The specified table is not a replica table, so it cannot be disassociated from replication."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTableReplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/table-replication?tableArn={{$urlencode:src_table_arn}}&versionToken={{replication_version_token}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "skip_if_unminted": true,
+      "expect_status": 404
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/{{$urlencode:dst_bucket_arn}}/{{ns}}/{{tbl}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/namespaces/{{$urlencode:dst_bucket_arn}}/{{ns}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/{{$urlencode:src_bucket_arn}}/{{ns}}/{{tbl}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/namespaces/{{$urlencode:src_bucket_arn}}/{{ns}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/buckets/{{$urlencode:dst_bucket_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/buckets/{{$urlencode:src_bucket_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "table-replication"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import time
+from urllib.parse import urlsplit
 
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from behavioral_harness import tags
@@ -63,6 +66,33 @@ def _sender_role(ctx, iam, queue_arns: list[str]) -> str:
     return arn
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 def _create_rule(ctx, iot, rule: str, payload: dict) -> None:
     """CreateTopicRule checks that IoT can assume the action role; a new role needs time to settle."""
     for attempt in range(10):
@@ -74,8 +104,8 @@ def _create_rule(ctx, iot, rule: str, payload: dict) -> None:
                 raise
             time.sleep(min(2 ** attempt, 20))
             continue
-        ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule),
-                                 "ResourceNotFoundException", "UnauthorizedException"))
+        ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule),
+                                 "ResourceNotFoundException"))
         return
 
 
@@ -85,6 +115,27 @@ def _take(sqs, url: str) -> list[str]:
     for m in msgs:
         sqs.delete_message(QueueUrl=url, ReceiptHandle=m["ReceiptHandle"])
     return [m["Body"] for m in msgs]
+
+
+def _data_client(ctx, iot):
+    """An iot-data client for this account's ATS host. An account's first DescribeEndpoint creates
+    the hostname, whose DNS record can be missing for tens of seconds and then resolve
+    intermittently: wait for the record, and widen botocore's retries for EndpointConnectionError."""
+    url = ctx.endpoint_url(iot.describe_endpoint(endpointType="iot:Data-ATS")["endpointAddress"])
+    dialled = urlsplit(url).hostname
+    deadline = time.monotonic() + 180
+    pause = 1.0
+    while True:
+        try:
+            socket.getaddrinfo(dialled, 443)
+        except OSError as exc:
+            if time.monotonic() > deadline:
+                raise AssertionError(f"the ATS endpoint {dialled!r} never resolved in DNS: {exc!r}")
+            time.sleep(pause)
+            pause = min(pause * 1.5, 8.0)
+            continue
+        return ctx.client("iot-data", endpoint_url=url,
+                          config=Config(retries={"max_attempts": 10, "mode": "standard"}))
 
 
 @tags("axis:happy-path", "cap:c3", "concern:data-plane", "concern:eventing", "concern:representation",
@@ -124,8 +175,7 @@ def run(ctx) -> None:
 
     # Not JSON, so the rules engine forwards the bytes as they were published.
     payload = f"probe={token};reading=+17.5;unit=C/s&ok?".encode()
-    host = iot.describe_endpoint(endpointType="iot:Data-ATS")["endpointAddress"]
-    data = ctx.client("iot-data", endpoint_url=ctx.endpoint_url(host))
+    data = _data_client(ctx, iot)
 
     plain: list[str] = []
     coded: list[str] = []

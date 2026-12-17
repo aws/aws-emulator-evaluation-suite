@@ -94,6 +94,22 @@ def _role_policy(param_arn: str, key_arn: str, kms_actions: list[str]) -> str:
     })
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        _schedule_key_deletion(kms, **kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags(
     "axis:rejection",
     "cap:c7",
@@ -121,9 +137,8 @@ def run(ctx) -> None:
     )["KeyMetadata"]["Arn"]
     _on_cleanup(ctx, 
         _teardown(
-            lambda: _schedule_key_deletion(kms, KeyId=key_arn, PendingWindowInDays=7),
+            lambda: _schedule_key_deletion_checked(kms, KeyId=key_arn, PendingWindowInDays=7),
             "NotFoundException",
-            "KMSInvalidStateException",
         )
     )
 

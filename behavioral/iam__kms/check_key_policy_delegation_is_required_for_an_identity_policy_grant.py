@@ -299,6 +299,13 @@ def _schedule_deletion(kms, key_arn):
     try:
         kms.schedule_key_deletion(KeyId=key_arn, PendingWindowInDays=7)
     except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+            try:
+                _key_state = kms.describe_key(KeyId=key_arn)["KeyMetadata"]["KeyState"]
+            except Exception:
+                raise exc
+            if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                raise
         code = exc.response.get("Error", {}).get("Code")
         if code not in ("KMSInvalidStateException", "NotFoundException"):
             raise

@@ -1,0 +1,603 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "acknowledge-queue-records-entry-count-outside-one-to-ten-refused",
+  "scenario": "acknowledge-queue-records-entry-count",
+  "task": "Acknowledging queue records on an active queue takes at most 10 entries: a request with exactly 10 is accepted and reports each unknown receipt handle in Failed, while a request with 11 entries or with none is refused as a whole with InvalidArgumentException naming the entry count bound.",
+  "metadata": {
+    "service": "kinesis",
+    "source": "aws",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesis"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kinesis-ack-",
+      "suffix_length": 8
+    },
+    {
+      "name": "queue_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.QueueDescription.QueueARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "StreamModeDetails": {
+            "StreamMode": "ON_DEMAND"
+          },
+          "Tags": {
+            "sim2real": "acknowledge-queue-records-entry-count"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "kinesis",
+      "operation": "DescribeStreamSummary",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeStreamSummary",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.StreamDescriptionSummary.StreamStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueName": "{{stream_name}}",
+          "StreamConfigurationList": [
+            {
+              "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}"
+            }
+          ],
+          "Tags": {
+            "sim2real": "acknowledge-queue-records-entry-count"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueueDescription": {
+            "QueueARN": "<shaped-not-asserted>",
+            "QueueAttributes": {
+              "DeadLetterConfiguration": {
+                "MaxReceiveCount": 6,
+                "TargetType": "BUILT_IN"
+              },
+              "VisibilityTimeoutSeconds": 30
+            },
+            "QueueCreationTimestamp": "<shaped-not-asserted>",
+            "QueueName": "{{stream_name}}",
+            "QueueStatus": "CREATING",
+            "StreamConfigurationList": [
+              {
+                "StartingPosition": {
+                  "Type": "LATEST"
+                },
+                "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueueDescription.QueueARN",
+            "policy": "shape:regex:^arn:aws:kinesis:{{region}}:{{account}}:queue/\\S+$"
+          },
+          {
+            "path": "$.QueueDescription.QueueCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "DescribeQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeQueue",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueARN": "{{queue_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueueDescription": {
+            "QueueARN": "{{queue_arn}}",
+            "QueueAttributes": {
+              "DeadLetterConfiguration": {
+                "MaxReceiveCount": 6,
+                "TargetType": "BUILT_IN"
+              },
+              "VisibilityTimeoutSeconds": 30
+            },
+            "QueueCreationTimestamp": "<shaped-not-asserted>",
+            "QueueName": "{{stream_name}}",
+            "QueueStatus": "ACTIVE",
+            "StreamConfigurationList": [
+              {
+                "StartingPosition": {
+                  "Timestamp": "<shaped-not-asserted>",
+                  "Type": "LATEST"
+                },
+                "StreamARN": "arn:aws:kinesis:{{region}}:{{account}}:stream/{{stream_name}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueueDescription.QueueCreationTimestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.QueueDescription.StreamConfigurationList[0].StartingPosition.Timestamp",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.QueueDescription.QueueStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "AcknowledgeQueueRecords",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.AcknowledgeQueueRecords",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueARN": "{{queue_arn}}",
+          "Entries": [
+            {
+              "ReceiptHandle": "ack-handle-00"
+            },
+            {
+              "ReceiptHandle": "ack-handle-01"
+            },
+            {
+              "ReceiptHandle": "ack-handle-02"
+            },
+            {
+              "ReceiptHandle": "ack-handle-03"
+            },
+            {
+              "ReceiptHandle": "ack-handle-04"
+            },
+            {
+              "ReceiptHandle": "ack-handle-05"
+            },
+            {
+              "ReceiptHandle": "ack-handle-06"
+            },
+            {
+              "ReceiptHandle": "ack-handle-07"
+            },
+            {
+              "ReceiptHandle": "ack-handle-08"
+            },
+            {
+              "ReceiptHandle": "ack-handle-09"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failed": [
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-00"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-01"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-02"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-03"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-04"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-05"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-06"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-07"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-08"
+            },
+            {
+              "ErrorCode": "InvalidArgumentException",
+              "ErrorMessage": "The input receipt handle is invalid.",
+              "ReceiptHandle": "ack-handle-09"
+            }
+          ],
+          "Successful": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "AcknowledgeQueueRecords",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.AcknowledgeQueueRecords",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueARN": "{{queue_arn}}",
+          "Entries": [
+            {
+              "ReceiptHandle": "ack-handle-00"
+            },
+            {
+              "ReceiptHandle": "ack-handle-01"
+            },
+            {
+              "ReceiptHandle": "ack-handle-02"
+            },
+            {
+              "ReceiptHandle": "ack-handle-03"
+            },
+            {
+              "ReceiptHandle": "ack-handle-04"
+            },
+            {
+              "ReceiptHandle": "ack-handle-05"
+            },
+            {
+              "ReceiptHandle": "ack-handle-06"
+            },
+            {
+              "ReceiptHandle": "ack-handle-07"
+            },
+            {
+              "ReceiptHandle": "ack-handle-08"
+            },
+            {
+              "ReceiptHandle": "ack-handle-09"
+            },
+            {
+              "ReceiptHandle": "ack-handle-10"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "Maximum number of entries per request are 10. You have sent 11."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "kinesis",
+      "operation": "AcknowledgeQueueRecords",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.AcknowledgeQueueRecords",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueARN": "{{queue_arn}}",
+          "Entries": []
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidArgumentException",
+          "message": "There should be at least one entry in the request."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueARN": "{{queue_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DescribeQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DescribeQueue",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueueARN": "{{queue_arn}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "kinesis",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Kinesis_20131202.DeleteStream",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "EnforceConsumerDeletion": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

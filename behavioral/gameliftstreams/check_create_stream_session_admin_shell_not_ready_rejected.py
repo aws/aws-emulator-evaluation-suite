@@ -85,9 +85,9 @@ def run(ctx) -> None:
 
 
 async def _start_via_webrtc(gls, group_arn, app_id):
-    from aiortc import RTCPeerConnection
+    from aiortc import RTCConfiguration, RTCPeerConnection
 
-    pc = RTCPeerConnection()
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     try:
         pc.createDataChannel("gameliftstreams-probe")
         # The streamed content is video+audio; an offer with only a data channel has no

@@ -1,0 +1,408 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3tables-put-rows-opens-the-default-channel",
+  "scenario": "put-rows-opens-the-default-channel",
+  "task": "A table created with an Iceberg schema has no channel until rows arrive: GetChannel is refused NotFound. PutRows of newline-delimited JSON on the default channel reports every row accepted, after which GetChannel reads the default channel as active. A write naming any channel other than default is refused.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3tables",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3tables"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3t-rows-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.arn"
+      }
+    },
+    {
+      "name": "table_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.tableARN"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/buckets",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/namespaces/{{$urlencode:bucket_arn}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "namespace": [
+            "shipments"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3tables",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/tables/{{$urlencode:bucket_arn}}/shipments",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "parcels",
+          "format": "ICEBERG",
+          "metadata": {
+            "iceberg": {
+              "schema": {
+                "fields": [
+                  {
+                    "name": "parcel_id",
+                    "type": "long",
+                    "required": true
+                  },
+                  {
+                    "name": "destination",
+                    "type": "string",
+                    "required": false
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tables/channel?tableArn={{$urlencode:table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The request was rejected because the specified channel could not be found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^NotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutRows",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tables/rows?tableArn={{$urlencode:table_arn}}",
+        "headers": {
+          "x-amz-payload-format": "JSON",
+          "Content-Type": "application/octet-stream"
+        },
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        },
+        "body": "{\"parcel_id\": 5001, \"destination\": \"harbor\"}\n{\"parcel_id\": 5002, \"destination\": \"depot\"}\n"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "acceptedRows": 2
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "GetChannel",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/tables/channel?tableArn={{$urlencode:table_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "poll": {
+        "path": "$.state",
+        "until": [
+          "active"
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "approximateNumberOfBufferedRows": 0,
+          "state": "active"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.approximateNumberOfBufferedRows",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3tables",
+      "operation": "PutRows",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/tables/rows?tableArn={{$urlencode:table_arn}}&channelId=backfill",
+        "headers": {
+          "x-amz-payload-format": "JSON",
+          "Content-Type": "application/octet-stream"
+        },
+        "checksum": {
+          "algorithm": "CRC32",
+          "in": "header"
+        },
+        "body": "{\"parcel_id\": 5003, \"destination\": \"airfield\"}\n"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "The requested channel is not supported. Use the 'default' channel."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^BadRequestException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/tables/{{$urlencode:bucket_arn}}/shipments/parcels",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/namespaces/{{$urlencode:bucket_arn}}/shipments",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3tables",
+      "operation": "DeleteTableBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/buckets/{{$urlencode:bucket_arn}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

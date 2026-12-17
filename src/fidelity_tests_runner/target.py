@@ -105,7 +105,11 @@ def under_partition(host: str) -> bool:
 
 
 def _apex_in(url: str, apexes: tuple[str, ...]) -> bool:
-    return _host_under(urlparse(url).hostname or "", apexes)
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:  # an unbalanced bracket: no host, so under no apex
+        return False
+    return _host_under(host, apexes)
 
 
 def _host_under(host: str, apexes: tuple[str, ...]) -> bool:

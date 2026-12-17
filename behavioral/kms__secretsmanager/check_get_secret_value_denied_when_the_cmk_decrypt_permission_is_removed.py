@@ -229,6 +229,13 @@ def _schedule_key_deletion(ctx, key_id: str) -> None:
     try:
         ctx.client("kms").schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+            try:
+                _key_state = ctx.client("kms").describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+            except Exception:
+                raise exc
+            if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                raise
         code = exc.response.get("Error", {}).get("Code")
         if code != "KMSInvalidStateException":
             raise RuntimeError(
@@ -244,7 +251,7 @@ def _reap_secret(ctx, secret_id: str, timeout_s: float = 60.0) -> None:
     """
     sm = ctx.client("secretsmanager")
     deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
+    for attempt in range(8):
         try:
             sm.delete_secret(SecretId=secret_id, ForceDeleteWithoutRecovery=True)
             break
@@ -252,8 +259,9 @@ def _reap_secret(ctx, secret_id: str, timeout_s: float = 60.0) -> None:
             code = exc.response.get("Error", {}).get("Code")
             if code == "ResourceNotFoundException":
                 return
-            if code in ("ThrottlingException", "InternalServiceError"):
-                time.sleep(2.0)
+            if (code in ("ThrottlingException", "InternalServiceError") and attempt < 7
+                    and time.monotonic() < deadline):
+                time.sleep(2.0 * (attempt + 1))
                 continue
             teardown_code = exc.response.get("Error", {}).get("Code", "")
             if teardown_code not in ("ResourceNotFoundException",):

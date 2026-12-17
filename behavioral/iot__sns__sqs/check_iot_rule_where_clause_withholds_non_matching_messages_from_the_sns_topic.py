@@ -106,6 +106,33 @@ def _drain(sqs, url: str) -> list[dict]:
     return msgs
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 @tags("axis:negative-delivery", "cap:c3", "concern:data-plane", "concern:eventing",
       "concern:negative-classes", "dp:api", "plane:data")
 def run(ctx) -> None:
@@ -141,8 +168,8 @@ def run(ctx) -> None:
             "actions": [{"sns": {"targetArn": topic_arn, "roleArn": role_arn,
                                  "messageFormat": "RAW"}}],
         })
-        ctx.on_cleanup(_teardown(lambda n=name: iot.delete_topic_rule(ruleName=n),
-                                 "ResourceNotFoundException", "UnauthorizedException"))
+        ctx.on_cleanup(_teardown(lambda n=name: _delete_topic_rule_checked(iot, ruleName=n),
+                                 "ResourceNotFoundException"))
 
     host = iot.describe_endpoint(endpointType="iot:Data-ATS")["endpointAddress"]
     data = ctx.client("iot-data", endpoint_url=ctx.endpoint_url(host))

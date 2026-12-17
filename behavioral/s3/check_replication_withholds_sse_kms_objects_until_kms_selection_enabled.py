@@ -57,16 +57,30 @@ def _gone_ok(*codes: str):
     return wrap
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        _schedule_key_deletion(kms, **kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _new_key(ctx) -> str:
     kms = ctx.client("kms")
     arn = kms.create_key(
         Description="sim2real replication object key",
         Tags=[{"TagKey": "sim2real", "TagValue": CHECK}],
     )["KeyMetadata"]["Arn"]
-    _on_cleanup(ctx, 
-        _gone_ok("KMSInvalidStateException")(
-            lambda: _schedule_key_deletion(kms, KeyId=arn, PendingWindowInDays=7)
-        )
+    _on_cleanup(ctx,
+        lambda: _schedule_key_deletion_checked(kms, KeyId=arn, PendingWindowInDays=7)
     )
     return arn
 

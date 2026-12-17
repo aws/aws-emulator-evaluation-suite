@@ -13,6 +13,22 @@ SERVICES = ["backup", "kms"]
 _TAGS = {"sim2real": "refarch-bkp"}
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """A backup vault created with a customer-managed KMS key reports exactly that key ARN in
@@ -24,9 +40,9 @@ def run(ctx) -> None:
 
     key = kms.create_key(Description="sim2real backup vault key", KeyUsage="ENCRYPT_DECRYPT",
                          Tags=[{"TagKey": "sim2real", "TagValue": "refarch-bkp"}])["KeyMetadata"]
-    ctx.on_cleanup(_teardown(lambda: kms.schedule_key_deletion(KeyId=key["KeyId"],
+    ctx.on_cleanup(_teardown(lambda: _schedule_key_deletion_checked(kms, KeyId=key["KeyId"],
                                                                PendingWindowInDays=7),
-                             "NotFoundException", "KMSInvalidStateException"))
+                             "NotFoundException"))
     key_arn = key["Arn"]
 
     name = ctx.unique_name("sim2real-bkp-vault-")

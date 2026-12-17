@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -49,7 +50,9 @@ def run(ctx) -> None:
     c.create_user_pool_domain(Domain=domain, UserPoolId=pool_id)
     ctx.on_cleanup(_teardown(lambda: c.delete_user_pool_domain(Domain=domain, UserPoolId=pool_id),
                              "ResourceNotFoundException", "InvalidParameterException"))
-    base, route_headers = f"https://{domain}.auth.{ctx.region}.amazoncognito.com", {}
+    authorize_url = _hosted(ctx, pool_id, {"authorization_endpoint": "/oauth2/authorize"})[
+        "authorization_endpoint"]
+    base, route_headers = authorize_url.removesuffix("/oauth2/authorize"), {}
     realm = f"{c.meta.endpoint_url.rstrip('/')}/{pool_id}"
 
     username = ctx.unique_name("sim2real-behav-userinfo-user-")
@@ -66,7 +69,7 @@ def run(ctx) -> None:
         AuthParameters={"USERNAME": username, "PASSWORD": PASSWORD},
     )["AuthenticationResult"]["AccessToken"]
 
-    session = _Session(base, route_headers)
+    session = _Session(base, route_headers, ctx.http_verify)
     login_query = urllib.parse.urlencode({"client_id": client_id, "response_type": "code",
                                           "scope": "openid email", "redirect_uri": CALLBACK})
     page = session.wait_ready("/login?" + login_query)
@@ -139,10 +142,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class _Session:
     """A cookie-keeping HTTP session against the hosted domain that does not follow redirects."""
 
-    def __init__(self, base: str, route_headers: dict) -> None:
+    def __init__(self, base: str, route_headers: dict, verify) -> None:
         self.base = base
         self.route_headers = route_headers
         self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_tls(verify)),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), _NoRedirect)
 
     def request(self, method: str, path: str, *, headers: dict | None = None,
@@ -152,7 +156,7 @@ class _Session:
         if data is not None:
             payload = urllib.parse.urlencode(data).encode()
             hdrs["Content-Type"] = "application/x-www-form-urlencoded"
-        req = urllib.request.Request(self.base + path, data=payload, method=method, headers=hdrs)  # customer-built AWS host
+        req = urllib.request.Request(self.base + path, data=payload, method=method, headers=hdrs)
         try:
             with self.opener.open(req, timeout=20) as resp:
                 return resp.status, dict(resp.headers), resp.read()
@@ -197,6 +201,31 @@ def _teardown(undo, *not_found: str):
             raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

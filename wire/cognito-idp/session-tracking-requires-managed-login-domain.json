@@ -1,0 +1,642 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "cognito-idp-session-tracking-requires-managed-login-domain",
+  "scenario": "session-tracking-requires-managed-login-domain",
+  "task": "A pool whose prefix domain uses classic hosted UI branding refuses to enable session tracking and keeps it disabled; once the domain moves to managed login, tracking is enabled, and the domain then refuses to move back to classic branding and keeps managed login.",
+  "metadata": {
+    "source": "aws",
+    "service": "cognito-idp",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.cognitoidentityprovider"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "pool_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-cognito-idp-trk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "domain_prefix",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-trk-",
+      "suffix_length": 8
+    },
+    {
+      "name": "pool_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.UserPool.Id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "cognito-idp",
+      "operation": "CreateUserPool",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.CreateUserPool",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "PoolName": "{{pool_name}}",
+          "UserPoolTier": "ESSENTIALS",
+          "UserPoolTags": {
+            "sim2real": "session-tracking-requires-managed-login-domain"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "cognito-idp",
+      "operation": "CreateUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.CreateUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}",
+          "UserPoolId": "{{pool_id}}",
+          "ManagedLoginVersion": 1
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "DescribeUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.DescribeUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DomainDescription": {
+            "AWSAccountId": "{{account}}",
+            "CloudFrontDistribution": "dpp0gtxikpq3y.cloudfront.net",
+            "Domain": "{{domain_prefix}}",
+            "ManagedLoginVersion": 1,
+            "S3Bucket": "aws-cognito-prod-pdx-assets",
+            "Status": "ACTIVE",
+            "UserPoolId": "{{pool_id}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DomainDescription.CloudFrontDistribution",
+            "policy": "shape:regex:^[a-z0-9]+\\.{{$domain}}$"
+          },
+          {
+            "path": "$.DomainDescription.S3Bucket",
+            "policy": "shape:regex:^[0-9A-Za-z.\\-_]{3,1024}$"
+          },
+          {
+            "path": "$.DomainDescription.Version",
+            "policy": "shape:regex:^.{1,20}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DomainDescription.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "SetUserPoolSessionConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.SetUserPoolSessionConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "UserPoolId": "{{pool_id}}",
+          "UserSessionTracking": "ENABLED",
+          "TokenSession": {
+            "MaxPerUser": 20
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "User session tracking cannot be enabled while a user pool domain uses Hosted UI classic (ManagedLoginVersion 1). Update the domain to use Managed Login (ManagedLoginVersion 2)."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidParameterException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "GetUserPoolSessionConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.GetUserPoolSessionConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "UserPoolId": "{{pool_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TokenSession": {
+            "MaxPerUser": 20
+          },
+          "UserPoolId": "{{pool_id}}",
+          "UserSessionTracking": "DISABLED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "UpdateUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.UpdateUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}",
+          "UserPoolId": "{{pool_id}}",
+          "ManagedLoginVersion": 2
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ManagedLoginVersion": 2
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "DescribeUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.DescribeUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DomainDescription": {
+            "AWSAccountId": "{{account}}",
+            "CloudFrontDistribution": "dpp0gtxikpq3y.cloudfront.net",
+            "Domain": "{{domain_prefix}}",
+            "ManagedLoginVersion": 2,
+            "S3Bucket": "aws-cognito-prod-pdx-assets",
+            "Status": "ACTIVE",
+            "UserPoolId": "{{pool_id}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DomainDescription.CloudFrontDistribution",
+            "policy": "shape:regex:^[a-z0-9]+\\.{{$domain}}$"
+          },
+          {
+            "path": "$.DomainDescription.S3Bucket",
+            "policy": "shape:regex:^[0-9A-Za-z.\\-_]{3,1024}$"
+          },
+          {
+            "path": "$.DomainDescription.Version",
+            "policy": "shape:regex:^.{1,20}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DomainDescription.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "SetUserPoolSessionConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.SetUserPoolSessionConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "UserPoolId": "{{pool_id}}",
+          "UserSessionTracking": "ENABLED",
+          "TokenSession": {
+            "MaxPerUser": 20
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TokenSession": {
+            "MaxPerUser": 20
+          },
+          "UserPoolId": "{{pool_id}}",
+          "UserSessionTracking": "ENABLED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "GetUserPoolSessionConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.GetUserPoolSessionConfiguration",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "UserPoolId": "{{pool_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TokenSession": {
+            "MaxPerUser": 20
+          },
+          "UserPoolId": "{{pool_id}}",
+          "UserSessionTracking": "ENABLED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "UpdateUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.UpdateUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}",
+          "UserPoolId": "{{pool_id}}",
+          "ManagedLoginVersion": 1
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidParameterException",
+          "message": "Cannot change a domain to the hosted UI (classic) while user session tracking is enabled for the user pool."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidParameterException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "cognito-idp",
+      "operation": "DescribeUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.DescribeUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DomainDescription": {
+            "AWSAccountId": "{{account}}",
+            "CloudFrontDistribution": "dpp0gtxikpq3y.cloudfront.net",
+            "Domain": "{{domain_prefix}}",
+            "ManagedLoginVersion": 2,
+            "S3Bucket": "aws-cognito-prod-pdx-assets",
+            "Status": "ACTIVE",
+            "UserPoolId": "{{pool_id}}",
+            "Version": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DomainDescription.CloudFrontDistribution",
+            "policy": "shape:regex:^[a-z0-9]+\\.{{$domain}}$"
+          },
+          {
+            "path": "$.DomainDescription.S3Bucket",
+            "policy": "shape:regex:^[0-9A-Za-z.\\-_]{3,1024}$"
+          },
+          {
+            "path": "$.DomainDescription.Version",
+            "policy": "shape:regex:^.{1,20}$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.DomainDescription.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "cognito-idp",
+      "operation": "DeleteUserPoolDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.DeleteUserPoolDomain",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Domain": "{{domain_prefix}}",
+          "UserPoolId": "{{pool_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "cognito-idp",
+      "operation": "DeleteUserPool",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSCognitoIdentityProviderService.DeleteUserPool",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "UserPoolId": "{{pool_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

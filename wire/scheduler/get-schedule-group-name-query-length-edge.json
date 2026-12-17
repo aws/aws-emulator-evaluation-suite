@@ -1,0 +1,235 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "get-schedule-group-name-query-length-edge",
+  "scenario": "get-schedule-group-name-query-length-edge",
+  "task": "GetSchedule refuses a groupName query value of 65 characters with a length validation error before any lookup, while a groupName of exactly 64 characters naming an existing group passes validation and reaches the lookup, which reports the absent schedule as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "scheduler",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.scheduler"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "edge_group",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-schgrp-",
+      "suffix_length": 42
+    },
+    {
+      "name": "absent_schedule",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-schabsent-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "scheduler",
+      "operation": "CreateScheduleGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/schedule-groups/{{edge_group}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "GetScheduleGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/schedule-groups/{{edge_group}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Arn": "arn:aws:scheduler:{{region}}:{{account}}:schedule-group/{{edge_group}}",
+          "CreationDate": "<shaped-not-asserted>",
+          "LastModificationDate": "<shaped-not-asserted>",
+          "Name": "{{edge_group}}",
+          "State": "ACTIVE"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.LastModificationDate",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 20,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "GetSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/schedules/{{absent_schedule}}?groupName={{edge_group}}x",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "1 validation error detected: Value '{{edge_group}}x' at 'groupName' failed to satisfy constraint: Member must have length less than or equal to 64"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "scheduler",
+      "operation": "GetSchedule",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/schedules/{{absent_schedule}}?groupName={{edge_group}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Schedule {{absent_schedule}} does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "scheduler",
+      "operation": "DeleteScheduleGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/schedule-groups/{{edge_group}}?clientToken={{$generated_uuid}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

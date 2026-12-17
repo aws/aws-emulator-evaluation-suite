@@ -14,7 +14,8 @@ A minted binding's ``transform`` reshapes the captured text before later steps s
 
 Content-Length on a 1xx, 204 or 304 answer grades nothing (RFC 9110 §8.6).
 
-The `generated` binding kind: a value produced ONCE per wire fidelity test replay.
+The `generated` binding kind: a value produced ONCE per wire fidelity test replay; the `uuid`
+generator gives a version-4 UUID a golden may echo. Every sent step reports its elapsed time.
 
 A teardown step with ``only_if_minted`` is sent only when its named bindings are bound.
 
@@ -3651,3 +3652,52 @@ def test_without_one_a_fresh_non_reserved_name_is_used_per_replay():
         assert name.endswith("." + REPLAY_DOMAIN_PARENT)
         assert not name.endswith((".test", ".example", ".invalid", ".localhost"))
         assert "example." not in name
+
+
+_TOKEN = {"name": "tok", "kind": "generated", "generator": "uuid"}
+
+
+def test_uuid_generated_once_per_replay_and_its_echo_graded_exactly():
+    doc = _doc_generated(
+        [_TOKEN],
+        [
+            _step_generated(
+                1, "/", {"ClientRequestToken": "{{tok}}"}, {"ClientRequestToken": "{{tok}}"}
+            ),
+            _step_generated(2, "/", {"Token": "{{tok}}"}, {"Token": "{{tok}}"}),
+        ],
+    )
+    tokens = []
+    for _ in range(2):
+        caller = _RecordingCaller()
+        verdicts = replay_fixture(doc, caller, "123456789012", "us-west-2")
+        assert all(v.passed for v in verdicts), [v.diffs for v in verdicts]
+        (_, b1), (_, b2) = caller.fired
+        assert re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            b1["ClientRequestToken"],
+        )
+        assert b2["Token"] == b1["ClientRequestToken"]
+        tokens.append(b1["ClientRequestToken"])
+    assert tokens[0] != tokens[1]
+
+
+def test_uuid_echo_of_another_value_is_a_diff():
+    doc = _doc_generated(
+        [_TOKEN],
+        [_step_generated(1, "/", {"ClientRequestToken": "{{tok}}"}, {"VersionId": "{{tok}}"})],
+    )
+    caller = _RecordingCaller(response_body={"VersionId": "00000000-0000-4000-8000-000000000000"})
+    (v,) = replay_fixture(doc, caller, "123456789012", "us-west-2")
+    assert not v.passed and any(p == "$.VersionId" for p, _ in v.diffs)
+
+
+def test_uuid_binding_is_valid():
+    assert replay_mod.generated_bindings_reason(_doc_generated([_TOKEN], [])) is None
+
+
+def test_every_sent_step_reports_its_elapsed_time():
+    caller = _RecordingCaller()
+    verdicts = replay_fixture(_two_step_name_doc(), caller, "123456789012", "us-west-2")
+    times = [v.to_dict()["elapsed_ms"] for v in verdicts]
+    assert all(isinstance(t, int) and t >= 0 for t in times) and times == sorted(times)

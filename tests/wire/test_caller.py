@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import botocore.httpsession
 import botocore.session
+import cbor2
 import pytest
 from awscrt import checksums as crt_checksums
 from botocore.awsrequest import AWSResponse
@@ -275,6 +276,25 @@ def test_the_recorded_query_headers_and_body_are_sent(sent):
     assert urlsplit(request.url).query == "extra=1"
     assert request.headers["X-Custom"] == b"v"
     assert json.loads(request.body) == body  # parameter validation is off: Limit=0 still goes
+
+
+def test_a_cbor_body_is_sent_typed_by_the_operation(sent):
+    yaml = b"static_resources: {}\n"
+    body = {
+        "proxyIdentifier": "arn:p",
+        "configurationFile": {"configurationBytes": base64.b64encode(yaml).decode()},
+    }
+    headers = {"Content-Type": "application/cbor", "Smithy-Protocol": "rpc-v2-cbor"}
+    step = _step(
+        "elb-proxy",
+        "UpdateProxyConfiguration",
+        path="/service/ELBProxy/operation/UpdateProxyConfiguration",
+        headers=headers,
+        body=body,
+    )
+    _fire(BotocoreCaller(EMULATOR, "us-west-2", CREDS), step)
+    (request,) = sent
+    assert cbor2.loads(request.body)["configurationFile"]["configurationBytes"] == yaml
 
 
 def test_a_recorded_transport_header_is_recomputed_not_replayed(sent):

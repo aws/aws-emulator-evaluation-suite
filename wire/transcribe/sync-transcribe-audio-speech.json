@@ -1,0 +1,834 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "transcribe-sync-transcribe-audio-speech",
+  "scenario": "sync-transcribe-audio-speech",
+  "task": "Setup: a bucket and a short spoken sentence synthesized into it as MP3. Graded task: TranscribeAudio on the S3 object returns the transcript, its words and the media metadata in the response; with OutputConfiguration it answers with only the output location and the transcript is readable at that S3 key; an object key that does not exist and an inline clip shorter than half a second are refused with BadRequestException. Teardown: the objects and the bucket are deleted.",
+  "metadata": {
+    "source": "aws",
+    "service": "transcribe",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.transcribe"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "plane:data",
+    "dp:api"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transcribe-sync-",
+      "suffix_length": 8
+    },
+    {
+      "name": "out_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-transcript-",
+      "suffix_length": 8
+    },
+    {
+      "name": "missing_key",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-absent-",
+      "suffix_length": 8
+    },
+    {
+      "name": "task_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.SynthesisTask.TaskId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "polly",
+      "operation": "StartSpeechSynthesisTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/synthesisTasks",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Text": "Please send twelve boxes to the north office today.",
+          "VoiceId": "Matthew",
+          "Engine": "standard",
+          "OutputFormat": "mp3",
+          "OutputS3BucketName": "{{bucket}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "RoutingDecisions": null,
+          "SelectedBackend": null,
+          "SynthesisTask": {
+            "CreationTime": "<shaped-not-asserted>",
+            "Engine": "standard",
+            "LanguageCode": null,
+            "LexiconNames": null,
+            "OutputFormat": "mp3",
+            "OutputUri": "<shaped-not-asserted>",
+            "ProvenanceMetadataStatus": null,
+            "ProvenanceMetadataType": null,
+            "ProvenanceMetadataUri": null,
+            "RequestCharacters": 51,
+            "SampleRate": null,
+            "SdkFeatureToggles": [],
+            "SnsTopicArn": null,
+            "SpeechMarkTypes": null,
+            "TaskId": "<shaped-not-asserted>",
+            "TaskStatus": "scheduled",
+            "TaskStatusReason": null,
+            "TextType": "text",
+            "VoiceId": "Matthew"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.SynthesisTask.CreationTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.SynthesisTask.TaskId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SynthesisTask.OutputUri",
+            "policy": "shape:regex:^https://s3\\.{{region}}\\.{{$domain}}/{{bucket}}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.mp3$"
+          }
+        ],
+        "ignore": [
+          "$.SynthesisTask.SdkFeatureToggles"
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "polly",
+      "operation": "GetSpeechSynthesisTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v1/synthesisTasks/{{task_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.SynthesisTask.TaskStatus",
+        "until": [
+          "completed"
+        ],
+        "fail_on": [
+          "failed"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "transcribe",
+      "operation": "TranscribeAudio",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.TranscribeAudio",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Media": {
+            "MediaFileUri": "s3://{{bucket}}/{{task_id}}.mp3"
+          },
+          "Language": "en"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TranscriptResponse": {
+            "Metadata": {
+              "MediaFormat": "mp3",
+              "MediaSampleRateHertz": 22050
+            },
+            "Results": {
+              "Items": [
+                {
+                  "Content": "Please",
+                  "EndTime": 0.36,
+                  "Id": 0,
+                  "StartTime": 0.08
+                },
+                {
+                  "Content": "send",
+                  "EndTime": 0.52,
+                  "Id": 1,
+                  "StartTime": 0.36
+                },
+                {
+                  "Content": "12",
+                  "EndTime": 0.92,
+                  "Id": 2,
+                  "StartTime": 0.52
+                },
+                {
+                  "Content": "boxes",
+                  "EndTime": 1.31,
+                  "Id": 3,
+                  "StartTime": 0.92
+                },
+                {
+                  "Content": "to",
+                  "EndTime": 1.48,
+                  "Id": 4,
+                  "StartTime": 1.39
+                },
+                {
+                  "Content": "the",
+                  "EndTime": 1.6,
+                  "Id": 5,
+                  "StartTime": 1.48
+                },
+                {
+                  "Content": "north",
+                  "EndTime": 1.84,
+                  "Id": 6,
+                  "StartTime": 1.6
+                },
+                {
+                  "Content": "office",
+                  "EndTime": 2.19,
+                  "Id": 7,
+                  "StartTime": 1.84
+                },
+                {
+                  "Content": "today",
+                  "EndTime": 2.47,
+                  "Id": 8,
+                  "StartTime": 2.19
+                },
+                {
+                  "Content": ".",
+                  "Id": 9
+                }
+              ],
+              "Transcript": "Please send 12 boxes to the north office today."
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.TranscriptResponse.Metadata.MediaSampleRateHertz",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[0].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[0].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[1].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[1].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[2].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[2].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[3].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[3].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[4].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[4].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[5].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[5].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[6].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[6].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[7].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[7].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[8].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[8].EndTime",
+            "policy": "shape:number"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "transcribe",
+      "operation": "TranscribeAudio",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.TranscribeAudio",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Media": {
+            "MediaFileUri": "s3://{{bucket}}/{{task_id}}.mp3"
+          },
+          "Language": "en",
+          "OutputConfiguration": {
+            "OutputMediaFileUri": "s3://{{bucket}}/results/{{out_name}}.json"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "OutputConfiguration": {
+            "OutputMediaFileUri": "s3://{{bucket}}/results/{{out_name}}.json"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/results/{{out_name}}.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "TranscriptResponse": {
+            "Metadata": {
+              "MediaFormat": "mp3",
+              "MediaSampleRateHertz": 22050
+            },
+            "Results": {
+              "Items": [
+                {
+                  "Content": "Please",
+                  "EndTime": 0.36,
+                  "Id": 0,
+                  "StartTime": 0.08
+                },
+                {
+                  "Content": "send",
+                  "EndTime": 0.52,
+                  "Id": 1,
+                  "StartTime": 0.36
+                },
+                {
+                  "Content": "12",
+                  "EndTime": 0.92,
+                  "Id": 2,
+                  "StartTime": 0.52
+                },
+                {
+                  "Content": "boxes",
+                  "EndTime": 1.31,
+                  "Id": 3,
+                  "StartTime": 0.92
+                },
+                {
+                  "Content": "to",
+                  "EndTime": 1.48,
+                  "Id": 4,
+                  "StartTime": 1.39
+                },
+                {
+                  "Content": "the",
+                  "EndTime": 1.6,
+                  "Id": 5,
+                  "StartTime": 1.48
+                },
+                {
+                  "Content": "north",
+                  "EndTime": 1.84,
+                  "Id": 6,
+                  "StartTime": 1.6
+                },
+                {
+                  "Content": "office",
+                  "EndTime": 2.19,
+                  "Id": 7,
+                  "StartTime": 1.84
+                },
+                {
+                  "Content": "today",
+                  "EndTime": 2.47,
+                  "Id": 8,
+                  "StartTime": 2.19
+                },
+                {
+                  "Content": ".",
+                  "Id": 9
+                }
+              ],
+              "Transcript": "Please send 12 boxes to the north office today."
+            }
+          }
+        },
+        "headers": {
+          "content-length": "<shaped-not-asserted>",
+          "accept-ranges": "bytes",
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc64nvme": "25zZmPxcnOI=",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-type": "application/octet-stream",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.x-amz-checksum-crc64nvme",
+            "policy": "shape:regex:^[A-Za-z0-9+/]{11}=$"
+          },
+          {
+            "path": "$.TranscriptResponse.Metadata.MediaSampleRateHertz",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[0].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[0].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[1].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[1].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[2].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[2].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[3].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[3].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[4].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[4].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[5].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[5].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[6].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[6].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[7].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[7].EndTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[8].StartTime",
+            "policy": "shape:number"
+          },
+          {
+            "path": "$.TranscriptResponse.Results.Items[8].EndTime",
+            "policy": "shape:number"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "transcribe",
+      "operation": "TranscribeAudio",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.TranscribeAudio",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Media": {
+            "MediaFileUri": "s3://{{bucket}}/{{missing_key}}.mp3"
+          },
+          "Language": "en"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "BadRequestException",
+          "Message": "The URI that you provided doesn't point to an S3 object. Make sure that the object exists and try your request again.",
+          "Reason": "mediaDownloadFailed"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "transcribe",
+      "operation": "TranscribeAudio",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Transcribe.TranscribeAudio",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Media": {
+            "MediaBytes": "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"
+          },
+          "Language": "en"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "BadRequestException",
+          "Message": "Your audio is too short to transcribe. Provide audio at least 0.5 seconds long and try your request again.",
+          "Reason": "audioTooShort"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/results/{{out_name}}.json",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{task_id}}.mp3",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/results/.write_access_check_file.temp",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/.write_access_check_file.temp",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}?list-type=2",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

@@ -18,6 +18,7 @@ starts are not limited this way.
 """
 
 import hashlib
+import logging
 import os
 import re
 import shutil
@@ -33,6 +34,7 @@ from urllib.parse import quote, urlsplit
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from fidelity_tests_runner import isolate
 from fidelity_tests_runner.behavioral.harness import DEFAULT_REGION
@@ -75,6 +77,33 @@ _SCHEME_FAMILY = {"https": "http", "wss": "ws", "rediss": "redis", "postgres": "
 #: What a bare host never holds: a scheme or port (`:`), a path, a query, a fragment, userinfo,
 #: or whitespace.
 _NOT_A_BARE_HOST = frozenset(":/?#@ \t\r\n")
+
+logger = logging.getLogger(__name__)
+
+#: Error codes a delete returns while a resource it depends on is still releasing: ENIs draining
+#: from a subnet, security group or VPC, a snapshot an image just let go, a volume detaching, a
+#: resource still deleting, an IAM entity whose attachments are going. Not-found is not one.
+TRANSIENT_TEARDOWN_CODES = frozenset(
+    {
+        "DependencyViolation",
+        "InvalidSnapshot.InUse",
+        "VolumeInUse",
+        "ResourceInUse",
+        "ResourceInUseException",
+        "ConflictException",
+        "OperationAbortedException",
+        "DeleteConflict",
+    }
+)
+#: Seconds one teardown retries a ``TRANSIENT_TEARDOWN_CODES`` error; ``time_left()`` caps it.
+#: Only a teardown the emulator keeps answering "in use" spends it.
+TEARDOWN_RETRY_WINDOW_S = 300.0
+#: The first wait between those retries, doubled after each up to the longest.
+TEARDOWN_RETRY_FIRST_DELAY_S = 2.0
+TEARDOWN_RETRY_MAX_DELAY_S = 30.0
+#: The share of the cleanup budget left when a teardown starts that its retries may spend, so the
+#: teardowns after it keep time for their own.
+TEARDOWN_RETRY_BUDGET_SHARE = 0.5
 
 #: Wide enough that a concurrency check's threads race on the target, not on the client's pool.
 MAX_POOL_CONNECTIONS = 128
@@ -357,7 +386,7 @@ class Context:
         )
         self._clients: dict[str, Any] = {}
         self._clients_lock = threading.Lock()
-        self._cleanups: list[Callable[[], None]] = []
+        self._cleanups: list[tuple[Callable[[], None], bool]] = []
         self._execute_api_url = execute_api_template(execute_api_url)
         self._s3_website_url = s3_website_template(s3_website_url)
         #: The hosts a customer of the emulator reaches it at.
@@ -730,7 +759,9 @@ class Context:
         with self._network_lock:
             if self._networks is None:
                 self._networks = Networks()
-                self.on_cleanup(lambda networks=self._networks: _raise_any(networks.teardown()))
+                self.on_cleanup(
+                    lambda networks=self._networks: _raise_any(networks.teardown(self.time_left()))
+                )
             return self._networks
 
     def network(self, region: str | None = None, *, private: bool | None = None) -> Network:
@@ -904,25 +935,71 @@ class Context:
             os.mkdir(os.path.join(self._tmpdir, "home"), 0o700)
         return self._tmpdir
 
-    def on_cleanup(self, fn: Callable[[], None]) -> None:
-        """Register a zero-arg teardown; the runner runs them LIFO after the check, always."""
-        self._cleanups.append(fn)
+    def on_cleanup(self, fn: Callable[[], None], *, holds_earlier: bool = False) -> None:
+        """Register a zero-arg teardown; the runner runs them LIFO after the check, always.
+
+        ``holds_earlier``: when ``fn`` fails, the teardowns registered before it are not run. A
+        resource placed in a network the test created registers its delete-and-wait-gone this
+        way, so a resource still creating or deleting keeps its network.
+        """
+        self._cleanups.append((fn, holds_earlier))
 
     def run_cleanups(self) -> None:
-        """Run every teardown, LIFO; then raise naming every failure, so each one is reported."""
+        """Run every teardown, LIFO; then raise naming every failure, so each one is reported.
+
+        A teardown is called again while a dependency is still releasing (``_run_teardown``).
+
+        After a failed ``holds_earlier`` teardown the rest are skipped and the error names them.
+        """
         failures: list[BaseException] = []
         while self._cleanups:
-            fn = self._cleanups.pop()
+            fn, holds_earlier = self._cleanups.pop()
             try:
-                fn()
+                self._run_teardown(fn)
             except (Exception, NonLocalHostRefused) as exc:  # run every teardown
                 failures.append(exc)
+                if holds_earlier and self._cleanups:
+                    held = ", ".join(getattr(f, "__qualname__", repr(f)) for f, _ in self._cleanups)
+                    self._cleanups.clear()
+                    failures.append(RuntimeError(f"not run, held by the failed teardown: {held}"))
         if self._tmpdir is not None:
             shutil.rmtree(self._tmpdir, ignore_errors=True)
             self._tmpdir = None
         if failures:
             named = "; ".join(repr(f) for f in failures)
             raise RuntimeError(f"{len(failures)} teardown(s) failed: {named}") from failures[0]
+
+    def _run_teardown(self, fn: Callable[[], None]) -> None:
+        """``fn``, called again while it raises a ``TRANSIENT_TEARDOWN_CODES`` error.
+
+        Retries back off within ``TEARDOWN_RETRY_WINDOW_S``, capped by
+        ``TEARDOWN_RETRY_BUDGET_SHARE`` of ``time_left()`` at the start; when the next wait does not
+        fit, the last error is raised as it is. Any other error at once.
+        """
+        window = TEARDOWN_RETRY_WINDOW_S
+        budget = self.time_left()
+        if budget is not None:
+            window = min(window, budget * TEARDOWN_RETRY_BUDGET_SHARE)
+        give_up = time.monotonic() + window
+        delay = TEARDOWN_RETRY_FIRST_DELAY_S
+        while True:
+            try:
+                fn()
+                return
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code")
+                if code not in TRANSIENT_TEARDOWN_CODES:
+                    raise
+                if delay > give_up - time.monotonic():
+                    raise
+                logger.debug(
+                    "teardown %s raised %s, retrying in %.0fs",
+                    getattr(fn, "__qualname__", repr(fn)),
+                    code,
+                    delay,
+                )
+                time.sleep(delay)
+                delay = min(delay * 2, TEARDOWN_RETRY_MAX_DELAY_S)
 
     def verify_account_safety(self) -> None:
         """A no-op: an emulator holds no account to protect. Kept because checks call it."""

@@ -74,6 +74,13 @@ def _schedule_deletion(ctx, key_id: str) -> None:
     try:
         ctx.client("kms").schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+            try:
+                _key_state = ctx.client("kms").describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+            except Exception:
+                raise exc
+            if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                raise
         if exc.response["Error"]["Code"] != "KMSInvalidStateException":
             raise RuntimeError(f"schedule_key_deletion({key_id}) failed: {exc}") from exc
 

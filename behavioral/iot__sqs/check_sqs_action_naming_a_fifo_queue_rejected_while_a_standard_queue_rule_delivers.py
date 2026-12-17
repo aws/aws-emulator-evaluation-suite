@@ -14,7 +14,7 @@ GROUP = "rule-actions"
 SERVICES = ["iot", "sqs"]
 
 _GONE_QUEUE = "AWS.SimpleQueueService.NonExistentQueue"
-_GONE_RULE = ("ResourceNotFoundException", "UnauthorizedException")
+_GONE_RULE = ("ResourceNotFoundException",)
 
 
 def _teardown(undo, *not_found: str):
@@ -71,6 +71,33 @@ def _payload(topic: str, queue_url: str, role_arn: str) -> dict:
             "actions": [{"sqs": {"queueUrl": queue_url, "roleArn": role_arn, "useBase64": False}}]}
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 def _create_control_rule(ctx, iot, rule: str, payload: dict) -> None:
     """CreateTopicRule, retried a bounded number of times while the new role cannot be assumed."""
     for attempt in range(10):
@@ -83,7 +110,7 @@ def _create_control_rule(ctx, iot, rule: str, payload: dict) -> None:
                     or attempt == 9:
                 raise
             time.sleep(min(2 ** attempt, 15))
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule), *_GONE_RULE))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule), *_GONE_RULE))
 
 
 def _publisher(ctx, iot):
@@ -131,7 +158,7 @@ def run(ctx) -> None:
     _create_control_rule(ctx, iot, control, _payload(topic, std_url, role_arn))
 
     refused = base.replace("-", "_") + "_fifo"
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=refused), *_GONE_RULE))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=refused), *_GONE_RULE))
     got = _refusal(lambda: iot.create_topic_rule(
         ruleName=refused, topicRulePayload=_payload(topic, fifo_url, role_arn),
         tags=f"sim2real={CHECK}"))

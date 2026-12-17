@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -69,6 +70,13 @@ class _NoFollow(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _ssl_context(verify):
+    """An SSLContext honouring ``ctx.http_verify``: True, False, or a CA bundle path."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    return ssl.create_default_context(cafile=verify if isinstance(verify, str) else None)
+
+
 @tags("axis:rejection", "cap:c1", "concern:deploy", "concern:negative-classes",
       "concern:data-plane", "dp:endpoint", "plane:control", "plane:data")
 def run(ctx) -> None:
@@ -109,12 +117,15 @@ def run(ctx) -> None:
     outputs = {o["OutputKey"]: o["OutputValue"]
                for o in cfn.describe_stacks(StackName=accepted)["Stacks"][0].get("Outputs", [])}
     assert "Site" in outputs, f"stack outputs were {sorted(outputs)!r}"
-    url = ctx.endpoint_url(outputs["Site"]).rstrip("/") + "/any/page.html"
-    opener = urllib.request.build_opener(_NoFollow)
+    url = ctx.s3_website_urls([outputs["Site"]], bucket)[0].rstrip("/") + "/any/page.html"
+    target_url, route_headers = ctx.endpoint_route(url)
+    opener = urllib.request.build_opener(
+        _NoFollow, urllib.request.HTTPSHandler(context=_ssl_context(ctx.http_verify)))
     deadline = time.monotonic() + 120
     while True:
         try:
-            resp = opener.open(urllib.request.Request(url, method="GET"), timeout=15)
+            req = urllib.request.Request(target_url, method="GET", headers=route_headers)
+            resp = opener.open(req, timeout=15)
             code, location = resp.status, resp.headers.get("Location")
         except urllib.error.HTTPError as exc:
             code, location = exc.code, exc.headers.get("Location")

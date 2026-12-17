@@ -91,6 +91,33 @@ def _deliver(data, ddb, table: str, topic: str, device: str, body: bytes,
     raise AssertionError(f"no item for device {device!r} reached {table!r} after {sends} publishes")
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 @tags("axis:happy-path", "cap:c3", "concern:data-plane", "concern:eventing",
       "concern:representation", "dp:api", "plane:data")
 def run(ctx) -> None:
@@ -133,7 +160,7 @@ def run(ctx) -> None:
 
     rule = ctx.unique_name("sim2real_xsvc_ddb_payload_").replace("-", "_")
     root = f"sim2real/{rule}"
-    ctx.on_cleanup(_teardown(lambda: iot.delete_topic_rule(ruleName=rule), "UnauthorizedException"))
+    ctx.on_cleanup(_teardown(lambda: _delete_topic_rule_checked(iot, ruleName=rule)))
     _create_rule(iot, rule, {
         "sql": f"SELECT * FROM '{root}/+'", "awsIotSqlVersion": "2016-03-23",
         "ruleDisabled": False,

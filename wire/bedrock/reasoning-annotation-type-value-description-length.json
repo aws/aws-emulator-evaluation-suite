@@ -1,0 +1,458 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "bedrock-reasoning-annotation-type-value-description-length",
+  "scenario": "reasoning-annotation-type-value-description-length",
+  "task": "On a completed refine build workflow over a policy with a custom type, an annotation update that rewrites one type value's description to 1025 characters is refused by the 1024-character bound and leaves the annotation set unchanged; the same update at exactly 1024 characters is accepted against the unchanged hash, and a later read returns the stored description whole under the new hash.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "bedrock",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.bedrock"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "policy_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-bedrock-arann-",
+      "suffix_length": 8
+    },
+    {
+      "name": "policy_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.policyArn"
+      }
+    },
+    {
+      "name": "workflow_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.buildWorkflowId"
+      }
+    },
+    {
+      "name": "start_hash",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.annotationSetHash"
+      }
+    },
+    {
+      "name": "stored_at",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.updatedAt"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "bedrock",
+      "operation": "CreateAutomatedReasoningPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/automated-reasoning-policies",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{policy_name}}",
+          "description": "Room category rules for hotel bookings",
+          "clientRequestToken": "{{$generated_uuid}}",
+          "tags": [
+            {
+              "key": "sim2real",
+              "value": "reasoning-annotation-type-value-description-length"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "bedrock",
+      "operation": "StartAutomatedReasoningPolicyBuildWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}/build-workflows/REFINE_POLICY/start",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-amz-client-token": "{{$generated_uuid}}"
+        },
+        "body": {
+          "policyDefinition": {
+            "version": "1.0",
+            "types": [
+              {
+                "name": "RoomCategory",
+                "description": "The category of room a guest books.",
+                "values": [
+                  {
+                    "value": "STANDARD",
+                    "description": "A standard room."
+                  },
+                  {
+                    "value": "SUITE",
+                    "description": "A suite."
+                  }
+                ]
+              }
+            ],
+            "variables": [
+              {
+                "name": "bookedRoom",
+                "type": "RoomCategory",
+                "description": "The category of the booked room."
+              },
+              {
+                "name": "loungeAccess",
+                "type": "BOOL",
+                "description": "Whether the guest may use the lounge."
+              }
+            ],
+            "rules": [
+              {
+                "id": "ROOM00000001",
+                "expression": "(=> (= bookedRoom SUITE) loungeAccess)"
+              }
+            ]
+          },
+          "workflowContent": {
+            "policyRepairAssets": {
+              "annotations": [
+                {
+                  "addVariable": {
+                    "name": "nightsBooked",
+                    "type": "INT",
+                    "description": "Number of nights in the booking."
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "bedrock",
+      "operation": "GetAutomatedReasoningPolicyBuildWorkflow",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}/build-workflows/{{workflow_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "bedrock",
+      "operation": "GetAutomatedReasoningPolicyAnnotations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}/build-workflows/{{workflow_id}}/annotations"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "annotationSetHash": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+          "annotations": [],
+          "buildWorkflowId": "{{workflow_id}}",
+          "name": "{{policy_name}}",
+          "policyArn": "{{policy_arn}}",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "bedrock",
+      "operation": "UpdateAutomatedReasoningPolicyAnnotations",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}/build-workflows/{{workflow_id}}/annotations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "annotations": [
+            {
+              "updateType": {
+                "name": "RoomCategory",
+                "values": [
+                  {
+                    "updateTypeValue": {
+                      "value": "SUITE",
+                      "description": "Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the b"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "lastUpdatedAnnotationSetHash": "{{start_hash}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'annotations.1.member.updateType.values.1.member.updateTypeValue.description' failed to satisfy constraint: Member must have length less than or equal to 1024"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "bedrock",
+      "operation": "UpdateAutomatedReasoningPolicyAnnotations",
+      "region": "us-west-2",
+      "input": {
+        "method": "PATCH",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}/build-workflows/{{workflow_id}}/annotations",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "annotations": [
+            {
+              "updateType": {
+                "name": "RoomCategory",
+                "values": [
+                  {
+                    "updateTypeValue": {
+                      "value": "SUITE",
+                      "description": "Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the."
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "lastUpdatedAnnotationSetHash": "{{start_hash}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "annotationSetHash": "ee69405a0ac2b279e80732e7584efbe149621eba502070fba816acf18e81cd29f0e768b838614bbf774a8c92b48601cdb1afd1f1cd10061afb1101b576b09604",
+          "buildWorkflowId": "{{workflow_id}}",
+          "policyArn": "{{policy_arn}}",
+          "updatedAt": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.updatedAt",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "bedrock",
+      "operation": "GetAutomatedReasoningPolicyAnnotations",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}/build-workflows/{{workflow_id}}/annotations"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "annotationSetHash": "ee69405a0ac2b279e80732e7584efbe149621eba502070fba816acf18e81cd29f0e768b838614bbf774a8c92b48601cdb1afd1f1cd10061afb1101b576b09604",
+          "annotations": [
+            {
+              "updateType": {
+                "description": null,
+                "name": "RoomCategory",
+                "newName": null,
+                "values": [
+                  {
+                    "updateTypeValue": {
+                      "description": "Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the booking policy reasons about. Describes one room category the.",
+                      "newValue": null,
+                      "value": "SUITE"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "buildWorkflowId": "{{workflow_id}}",
+          "name": "{{policy_name}}",
+          "policyArn": "{{policy_arn}}",
+          "updatedAt": "{{stored_at}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "bedrock",
+      "operation": "DeleteAutomatedReasoningPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/automated-reasoning-policies/{{$urlencode:policy_arn}}?force=true"
+      },
+      "output": {
+        "status": 202,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 202
+    }
+  ]
+}

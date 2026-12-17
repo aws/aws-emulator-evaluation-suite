@@ -1,0 +1,279 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sqs-send-message-batch-fails-an-entry-with-a-receive-only-system-attribute",
+  "scenario": "send-message-batch-fails-an-entry-with-a-receive-only-system-attribute",
+  "task": "Setup: CreateQueue. Graded task: SendMessageBatch with one entry carrying AWSTraceHeader and one carrying the message system attribute MessageGroupId answers 200, sending the first entry and failing the second as a sender fault; ReceiveMessage then returns only the first entry's message with its trace header. Teardown: DeleteQueue.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sqs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sqs"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "queue_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-batchsysattr-",
+      "suffix_length": 8
+    },
+    {
+      "name": "queue_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "batched_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 2,
+        "path": "$.Successful[0].MessageId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{queue_name}}",
+          "tags": {
+            "sim2real": "batch-receive-only-system-attribute"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessageBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessageBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "Entries": [
+            {
+              "Id": "with-trace",
+              "MessageBody": "batched entry with a trace header",
+              "MessageSystemAttributes": {
+                "AWSTraceHeader": {
+                  "DataType": "String",
+                  "StringValue": "Root=1-67a0c3d1-5e4f3a2b1c0d9e8f7a6b5c4d;Parent=7f6e5d4c3b2a1908;Sampled=1"
+                }
+              }
+            },
+            {
+              "Id": "with-group",
+              "MessageBody": "batched entry naming a group",
+              "MessageSystemAttributes": {
+                "MessageGroupId": {
+                  "DataType": "String",
+                  "StringValue": "ledger"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Failed": [
+            {
+              "Code": "InvalidParameterValue",
+              "Id": "with-group",
+              "Message": "Message system attribute name 'MessageGroupId' is invalid.",
+              "SenderFault": true
+            }
+          ],
+          "Successful": [
+            {
+              "Id": "with-trace",
+              "MD5OfMessageBody": "dc9be68521b4bd32efb01e3f8702a48e",
+              "MD5OfMessageSystemAttributes": "8f2e82616670844484fc0d61f4b158a1",
+              "MessageId": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Successful[0].MessageId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}",
+          "MaxNumberOfMessages": 10,
+          "WaitTimeSeconds": 10,
+          "MessageSystemAttributeNames": [
+            "AWSTraceHeader"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "AWSTraceHeader": "Root=1-67a0c3d1-5e4f3a2b1c0d9e8f7a6b5c4d;Parent=7f6e5d4c3b2a1908;Sampled=1"
+              },
+              "Body": "batched entry with a trace header",
+              "MD5OfBody": "dc9be68521b4bd32efb01e3f8702a48e",
+              "MessageId": "{{batched_id}}",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[0].Attributes",
+            "policy": "shape:map-exact"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{queue_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "ignore": [
+          "$.ResponseMetadata"
+        ]
+      }
+    }
+  ]
+}

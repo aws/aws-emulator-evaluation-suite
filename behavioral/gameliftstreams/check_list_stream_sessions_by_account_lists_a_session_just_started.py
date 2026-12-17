@@ -60,9 +60,9 @@ def _account_sessions(gls, **filters):
 
 async def _webrtc_offer() -> str:
     """A complete SDP offer, ICE gathered, receiving audio and video over a data channel peer."""
-    from aiortc import RTCPeerConnection
+    from aiortc import RTCConfiguration, RTCPeerConnection
 
-    peer = RTCPeerConnection()
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     try:
         peer.createDataChannel("probe")
         peer.addTransceiver("video", direction="recvonly")

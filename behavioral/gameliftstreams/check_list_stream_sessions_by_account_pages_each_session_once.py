@@ -93,9 +93,9 @@ def _page_account_sessions(gl, budget_s):
 
 async def _start_session(gl, group_arn, app_arn):
     """Start a WebRTC session from a receive-only offer whose ICE gathering has finished."""
-    from aiortc import RTCPeerConnection
+    from aiortc import RTCConfiguration, RTCPeerConnection
 
-    peer = RTCPeerConnection()
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     try:
         peer.createDataChannel("input")
         peer.addTransceiver("video", direction="recvonly")

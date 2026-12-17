@@ -1,0 +1,447 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "eb-lifecycle-update-application-name-length-edge",
+  "scenario": "update-application-resource-lifecycle-name-length-edge",
+  "task": "An application name one character past its 100-character maximum is refused by the lifecycle update with a validation error naming the member, while the same update on an application whose name is exactly 100 characters is stored with its service role and read back.",
+  "metadata": {
+    "source": "recorded",
+    "service": "elasticbeanstalk",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.elasticbeanstalk"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "app_at_limit",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eb-edge-app-longname-",
+      "suffix_length": 64
+    },
+    {
+      "name": "pruning_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-eb-prune-",
+      "suffix_length": 8
+    },
+    {
+      "name": "pruning_role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{pruning_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"sts:AssumeRole\", \"Principal\": {\"Service\": \"elasticbeanstalk.amazonaws.com\"}}]}",
+          "Description": "assumed by the application version lifecycle"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{pruning_role}}",
+          "PolicyName": "prune-own-versions",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"elasticbeanstalk:DescribeApplicationVersions\", \"elasticbeanstalk:DeleteApplicationVersion\"], \"Resource\": \"arn:aws:elasticbeanstalk:*:{{account}}:applicationversion/{{app_at_limit}}/*\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "elasticbeanstalk",
+      "operation": "CreateApplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateApplication",
+          "Version": "2010-12-01",
+          "ApplicationName": "{{app_at_limit}}",
+          "Description": "application whose name is exactly one hundred characters"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "elasticbeanstalk",
+      "operation": "UpdateApplicationResourceLifecycle",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "UpdateApplicationResourceLifecycle",
+          "Version": "2010-12-01",
+          "ApplicationName": "{{app_at_limit}}q",
+          "ResourceLifecycleConfig.ServiceRole": "{{pruning_role_arn}}",
+          "ResourceLifecycleConfig.VersionLifecycleConfig.MaxAgeRule.Enabled": "false",
+          "ResourceLifecycleConfig.VersionLifecycleConfig.MaxAgeRule.MaxAgeInDays": "45",
+          "ResourceLifecycleConfig.VersionLifecycleConfig.MaxAgeRule.DeleteSourceFromS3": "false"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "ErrorResponse": {
+            "Error": {
+              "Type": "Sender",
+              "Code": "ValidationError",
+              "Message": "1 validation error detected: Value '{{app_at_limit}}q' at 'applicationName' failed to satisfy constraint: Member must have length less than or equal to 100"
+            },
+            "RequestId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.ErrorResponse.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "elasticbeanstalk",
+      "operation": "UpdateApplicationResourceLifecycle",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "UpdateApplicationResourceLifecycle",
+          "Version": "2010-12-01",
+          "ApplicationName": "{{app_at_limit}}",
+          "ResourceLifecycleConfig.ServiceRole": "{{pruning_role_arn}}",
+          "ResourceLifecycleConfig.VersionLifecycleConfig.MaxAgeRule.Enabled": "false",
+          "ResourceLifecycleConfig.VersionLifecycleConfig.MaxAgeRule.MaxAgeInDays": "45",
+          "ResourceLifecycleConfig.VersionLifecycleConfig.MaxAgeRule.DeleteSourceFromS3": "false"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "UpdateApplicationResourceLifecycleResponse": {
+            "UpdateApplicationResourceLifecycleResult": {
+              "ResourceLifecycleConfig": {
+                "ServiceRole": "{{pruning_role_arn}}",
+                "VersionLifecycleConfig": {
+                  "MaxAgeRule": {
+                    "MaxAgeInDays": "45",
+                    "DeleteSourceFromS3": "false",
+                    "Enabled": "false"
+                  },
+                  "MaxCountRule": {
+                    "DeleteSourceFromS3": "false",
+                    "MaxCount": "200",
+                    "Enabled": "false"
+                  }
+                }
+              },
+              "ApplicationName": "{{app_at_limit}}"
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.UpdateApplicationResourceLifecycleResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "elasticbeanstalk",
+      "operation": "DescribeApplications",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DescribeApplications",
+          "Version": "2010-12-01",
+          "ApplicationNames.member.1": "{{app_at_limit}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "DescribeApplicationsResponse": {
+            "DescribeApplicationsResult": {
+              "Applications": {
+                "member": {
+                  "ConfigurationTemplates": "",
+                  "DateCreated": "<shaped-not-asserted>",
+                  "ResourceLifecycleConfig": {
+                    "ServiceRole": "{{pruning_role_arn}}",
+                    "VersionLifecycleConfig": {
+                      "MaxAgeRule": {
+                        "MaxAgeInDays": "45",
+                        "DeleteSourceFromS3": "false",
+                        "Enabled": "false"
+                      },
+                      "MaxCountRule": {
+                        "DeleteSourceFromS3": "false",
+                        "MaxCount": "200",
+                        "Enabled": "false"
+                      }
+                    }
+                  },
+                  "Description": "application whose name is exactly one hundred characters",
+                  "ApplicationArn": "arn:aws:elasticbeanstalk:{{region}}:{{account}}:application/{{app_at_limit}}",
+                  "ApplicationName": "{{app_at_limit}}",
+                  "DateUpdated": "<shaped-not-asserted>"
+                }
+              }
+            },
+            "ResponseMetadata": {
+              "RequestId": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "text/xml",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.DescribeApplicationsResponse.DescribeApplicationsResult.Applications.member.DateCreated",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeApplicationsResponse.DescribeApplicationsResult.Applications.member.DateUpdated",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.DescribeApplicationsResponse.ResponseMetadata.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "elasticbeanstalk",
+      "operation": "DeleteApplication",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteApplication",
+          "Version": "2010-12-01",
+          "ApplicationName": "{{app_at_limit}}",
+          "TerminateEnvByForce": "false"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{pruning_role}}",
+          "PolicyName": "prune-own-versions"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{pruning_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

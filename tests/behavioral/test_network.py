@@ -1,11 +1,14 @@
 """A check's network carries private subnets and the runner's group when a ``net:private`` check
 asks for them, and its teardown deletes them before the VPC; ``ctx.private_ingress`` admits only
-the runner's group; ``ctx.dns_exchange`` refuses a malformed query or an unknown vantage."""
+the runner's group; ``ctx.dns_exchange`` refuses a malformed query or an unknown vantage; the
+test's teardown budget caps how long a network the emulator still holds is retried."""
 
 import itertools
 
 import pytest
+from botocore.exceptions import ClientError
 
+from fidelity_tests_runner.behavioral import network as net
 from fidelity_tests_runner.behavioral.context import FIXED_CREDS, Context
 from fidelity_tests_runner.behavioral.network import Networks
 
@@ -124,3 +127,36 @@ def test_dns_exchange_refuses_a_malformed_query_or_an_unknown_vantage():
         ctx.dns_exchange(b"\x00" * 4, None, vantage="runner")
     with pytest.raises(ValueError, match="question"):
         ctx.dns_exchange(bytes(12), None, vantage="runner")
+
+
+class _HeldEc2(_FakeEc2):
+    """A VPC the emulator keeps holding: ``delete_vpc`` answers DependencyViolation."""
+
+    def delete_vpc(self, **kwargs):
+        self.calls.append(("delete_vpc", kwargs))
+        raise ClientError(
+            {"Error": {"Code": "DependencyViolation", "Message": "held"}}, "DeleteVpc"
+        )
+
+
+def test_the_teardown_budget_caps_how_long_a_held_network_is_retried(monkeypatch):
+    waits: list[float] = []
+    now = [0.0]
+
+    def sleep(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(net.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(net.time, "sleep", sleep)
+    ec2 = _HeldEc2()
+    networks = Networks()
+    vpc = networks.get("us-east-1", lambda: ec2).vpc_id
+    (failure,) = networks.teardown(budget_s=25.0)
+    assert vpc in failure and "DependencyViolation" in failure
+    assert sum(waits) <= 30.0 < net.TEARDOWN_TIMEOUT_S
+
+
+def test_a_network_teardown_retries_for_up_to_900_s_and_an_undo_for_30_s():
+    assert net.TEARDOWN_TIMEOUT_S == 900.0
+    assert net._UNDO_TIMEOUT_S == 30.0

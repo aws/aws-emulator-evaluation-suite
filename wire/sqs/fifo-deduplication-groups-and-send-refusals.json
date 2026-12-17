@@ -1,0 +1,974 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sqs-fifo-deduplication-groups-and-send-refusals",
+  "scenario": "fifo-deduplication-groups-and-send-refusals",
+  "task": "Setup: a FIFO queue with content-based deduplication and a FIFO queue without it are created. Graded task: the same body is sent three times in groups g1, g1 and g2, then a body with an explicit deduplication id and a body in g2, each answered with its digest and a sequence number; ReceiveMessage of one message answers the head of g1, and a receive of ten while it is in flight answers only g2's message; DeleteMessage deletes the head. SendMessage answers 400 MissingRequiredParameter without MessageGroupId, 400 InvalidParameterValue for a per-message DelaySeconds, for no deduplication id on the queue without content-based deduplication, and for a 129-character deduplication id; a deduplication id reused with another body is accepted; SendMessageBatch with one entry lacking a deduplication id answers 400; GetQueueAttributes shows the count and the FIFO defaults perQueue and queue. Teardown: both queues are deleted.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sqs",
+    "capture_region": "us-west-2"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c3",
+    "concern:data-plane",
+    "concern:representation",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "qc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-fifoc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qp_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-fifop-",
+      "suffix_length": 8
+    },
+    {
+      "name": "qc_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "qp_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "hc",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 8,
+        "path": "$.Messages[0].ReceiptHandle"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{qc_name}}.fifo",
+          "Attributes": {
+            "FifoQueue": "true",
+            "ContentBasedDeduplication": "true"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{qp_name}}.fifo",
+          "Attributes": {
+            "FifoQueue": "true"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "g1-m1",
+          "MessageGroupId": "g1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "fc4286b824b39ddf3606c9f27ff664bd",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "g1-m1",
+          "MessageGroupId": "g1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "fc4286b824b39ddf3606c9f27ff664bd",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "g1-m1",
+          "MessageGroupId": "g2"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "fc4286b824b39ddf3606c9f27ff664bd",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "g1-m2",
+          "MessageGroupId": "g1",
+          "MessageDeduplicationId": "explicit-1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "7cb2fbe37636b8eaf935c0b75dac812b",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "g2-m1",
+          "MessageGroupId": "g2"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "b53e35d70dfa49ecf94f3489945c10b7",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "WaitTimeSeconds": 5,
+          "MaxNumberOfMessages": 1,
+          "VisibilityTimeout": 30,
+          "MessageSystemAttributeNames": [
+            "MessageGroupId",
+            "SequenceNumber"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "MessageGroupId": "g1",
+                "SequenceNumber": "<shaped-not-asserted>"
+              },
+              "Body": "g1-m1",
+              "MD5OfBody": "fc4286b824b39ddf3606c9f27ff664bd",
+              "MessageId": "<shaped-not-asserted>",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[0].Attributes.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.Messages[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "WaitTimeSeconds": 2,
+          "MaxNumberOfMessages": 10,
+          "VisibilityTimeout": 30
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Body": "g2-m1",
+              "MD5OfBody": "b53e35d70dfa49ecf94f3489945c10b7",
+              "MessageId": "<shaped-not-asserted>",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "DeleteMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "ReceiptHandle": "{{hc}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "no-group"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#MissingRequiredParameterException",
+          "message": "The request must contain the parameter MessageGroupId."
+        },
+        "headers": {
+          "x-amzn-query-error": "MissingParameter;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}",
+          "MessageBody": "delayed",
+          "MessageGroupId": "g3",
+          "DelaySeconds": 2
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "Value 2 for parameter DelaySeconds is invalid. Reason: The request include parameter that is not valid for this queue type."
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}",
+          "MessageBody": "plain",
+          "MessageGroupId": "g1"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "The queue should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly"
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}",
+          "MessageBody": "plain",
+          "MessageGroupId": "g1",
+          "MessageDeduplicationId": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "Value ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd for parameter MessageDeduplicationId is invalid. Reason: MessageDeduplicationId can only include alphanumeric and punctuation characters. 1 to 128 in length."
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}",
+          "MessageBody": "plain",
+          "MessageGroupId": "g1",
+          "MessageDeduplicationId": "d-1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "ac7938d40cfc2307e2bf325d28e7884e",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}",
+          "MessageBody": "other",
+          "MessageGroupId": "g1",
+          "MessageDeduplicationId": "d-1"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "MD5OfMessageBody": "795f3202b17cb6bc3d4b771d8c6c9eaf",
+          "MessageId": "<shaped-not-asserted>",
+          "SequenceNumber": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessageBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessageBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}",
+          "Entries": [
+            {
+              "Id": "a",
+              "MessageBody": "b1",
+              "MessageGroupId": "g1",
+              "MessageDeduplicationId": "d-2"
+            },
+            {
+              "Id": "b",
+              "MessageBody": "b2",
+              "MessageGroupId": "g1"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "The queue should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly"
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "GetQueueAttributes",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.GetQueueAttributes",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}",
+          "AttributeNames": [
+            "ApproximateNumberOfMessages",
+            "FifoThroughputLimit",
+            "DeduplicationScope"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Attributes": {
+            "ApproximateNumberOfMessages": "1",
+            "FifoThroughputLimit": "perQueue",
+            "DeduplicationScope": "queue"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "delay_before": 2
+    },
+    {
+      "index": 19,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qc_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{qp_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

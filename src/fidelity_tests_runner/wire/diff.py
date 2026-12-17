@@ -537,14 +537,22 @@ def _is_aws_host_form(value: str) -> bool:
     )
 
 
+_HOST_PIECE_RE = re.compile(r"(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::\d+)?")
+
+
 def _hosts(address: str) -> list[str]:
-    """The hosts of a URL, or of a bare ``host[:port]`` list with or without a path."""
+    """The hosts of a URL, or of a bare ``host[:port]`` list with or without a path.
+
+    A value whose pieces are not all host-shaped (a JSON document, prose) names no host: ``[]``.
+    """
     url = _URL_RE.fullmatch(address)
     if url:
         authority = url.group(2).rpartition("@")[2]
     else:
         host_path = _HOST_PATH_RE.fullmatch(address)
         authority = host_path.group(1) if host_path else address
+        if not all(_HOST_PIECE_RE.fullmatch(h) for h in authority.split(",")):
+            return []
     return [_split_port(h)[0] for h in authority.split(",")]
 
 
@@ -691,10 +699,13 @@ def _third_party_page(url: str) -> bool:
 
 def _names_path(paths: frozenset[str], at: str) -> bool:
     """Whether an override path in ``paths`` names ``at``: its own index, or any one as ``[*]``."""
-    return any(
-        p == at or ("[*]" in p and re.fullmatch(re.escape(p).replace(r"\[\*\]", r"\[\d+\]"), at))
-        for p in paths
-    )
+    return at in paths or any(matcher.fullmatch(at) for matcher in _wild_paths(frozenset(paths)))
+
+
+@functools.lru_cache(maxsize=64)
+def _wild_paths(paths: frozenset[str]) -> tuple[re.Pattern, ...]:
+    """The ``[*]`` paths among ``paths`` as matchers, built once per set rather than per value."""
+    return tuple(_wild_re(p) for p in paths if "[*]" in p)
 
 
 def _unmasked_published(value: str, own: OwnHosts) -> bool:
@@ -818,14 +829,46 @@ def _wild_re(pattern: str) -> re.Pattern:
 _PATH_SEGMENT_RE = re.compile(r"\.[^.\[]+|\[(?:\d+|\*)\]")
 
 
+def _wild_overrides(overrides: dict) -> list[tuple[re.Pattern, object]]:
+    """The denylist and ``expect_absent`` policies whose path holds ``[*]``, in policy order."""
+    return [
+        (_wild_re(pattern), policy)
+        for pattern, policy in overrides.items()
+        if "[*]" in pattern and (_is_array_excludes(policy) or policy == "expect_absent")
+    ]
+
+
+def _actual_only_prefixes(overrides: dict) -> list[re.Pattern]:
+    """Each proper prefix path of a policy that grades the actual alone, as a matcher."""
+    prefixes = []
+    for pattern, policy in overrides.items():
+        if _grades_actual_only(policy):
+            segments = _PATH_SEGMENT_RE.findall(pattern[1:])
+            prefixes.extend(_wild_re("$" + "".join(segments[:k])) for k in range(1, len(segments)))
+    return prefixes
+
+
+class _Policies(dict):
+    """A wire fidelity test's ``path -> policy`` map, its wildcard lookups built once.
+
+    A large list's policy names every element, so scanning the map on each lookup is quadratic.
+    The map is read-only once built.
+    """
+
+    def __init__(self, overrides: list[dict]):
+        super().__init__((o["path"], o["policy"]) for o in overrides)
+        self.wild = _wild_overrides(self)
+        self.actual_only_prefixes = _actual_only_prefixes(self)
+
+
 def _override(path: str, overrides: dict):
     """``path``'s policy: its own, else a denylist or ``expect_absent`` one matching ``[*]``."""
     if path in overrides:
         return overrides[path]
     if "[" in path:
-        for pattern, policy in overrides.items():
-            wild = "[*]" in pattern and (_is_array_excludes(policy) or policy == "expect_absent")
-            if wild and _wild_re(pattern).fullmatch(path):
+        wild = overrides.wild if isinstance(overrides, _Policies) else _wild_overrides(overrides)
+        for matcher, policy in wild:
+            if matcher.fullmatch(path):
                 return policy
     return None
 
@@ -837,14 +880,11 @@ def _grades_actual_only(policy) -> bool:
 
 def _actual_only_below(path: str, overrides: dict) -> bool:
     """Whether a path whose policy grades the actual alone lies strictly below ``path``."""
-    for pattern, policy in overrides.items():
-        if not _grades_actual_only(policy):
-            continue
-        segments = _PATH_SEGMENT_RE.findall(pattern[1:])
-        for k in range(1, len(segments)):
-            if _wild_re("$" + "".join(segments[:k])).fullmatch(path):
-                return True
-    return False
+    if isinstance(overrides, _Policies):
+        prefixes = overrides.actual_only_prefixes
+    else:
+        prefixes = _actual_only_prefixes(overrides)
+    return any(matcher.fullmatch(path) for matcher in prefixes)
 
 
 def pages_exact_steps(policy) -> list[int] | None:
@@ -922,7 +962,7 @@ def diff_bodies(
     if _is_empty_body(actual) and not _is_empty_body(expected):
         return [("$", "empty_body")]
     diffs: list[tuple[str, str]] = []
-    policies = {o["path"]: o["policy"] for o in overrides}
+    policies = _Policies(overrides)
     _diff("$", expected, actual, ignore, policies, diffs, shape_only, xml)
     if message_case_free:
         diffs = _message_text_diffs(diffs, expected, actual, ignore, policies, shape_only)
@@ -974,7 +1014,7 @@ def diff_actual_only(
     """
     diffs: list[tuple[str, str]] = []
     if isinstance(actual, dict):
-        policies = {o["path"]: o["policy"] for o in overrides}
+        policies = _Policies(overrides)
         for key, value in actual.items():
             _actual_only(f"$.{key}", value, ignore, policies, diffs, False, xml)
     return diffs
@@ -1385,15 +1425,28 @@ def _diff_array_unordered(
     matches: dict[tuple[int, int], bool] = {}
 
     expected_json = [json.dumps(el, sort_keys=True, default=str) for el in expected]
+    candidates = _Candidates(actual) if not shape_only else None
+    allowed_for: dict[int, set[int] | None] = {}
 
     def order(i: int):
-        """Actual indices for expected ``i``, hinted ones first, each once, produced lazily."""
+        """Actual indices for expected ``i``, hinted ones first, each once, produced lazily.
+
+        Indices that cannot match (``_Candidates``) are left out; the rest keep their order.
+        """
         hints = by_json.get(expected_json[i], [])
         if field and (j := by_id.get(_id_key(expected[i][field]))) is not None:
             hints = [j, *hints]
+        if i not in allowed_for:
+            allowed_for[i] = (
+                None
+                if candidates is None
+                else candidates.of(f"{path}[{i}]", expected[i], ignore, overrides)
+            )
+        allowed = allowed_for[i]
+        rest = range(len(actual)) if allowed is None else sorted(allowed)
         given: set[int] = set()
-        for j in itertools.chain(hints, [i], range(len(actual))):
-            if j < len(actual) and j not in given:
+        for j in itertools.chain(hints, [i], rest):
+            if j < len(actual) and j not in given and (allowed is None or j in allowed):
                 given.add(j)
                 yield j
 
@@ -1435,6 +1488,61 @@ def _diff_array_unordered(
         diffs.extend(
             (_element_path(path, actual[j], j, field), "extra") for j in free if j not in paired
         )
+
+
+class _Candidates:
+    """The actual elements an expected object can match, from the scalars it holds exactly.
+
+    Outside shape mode, a member with no policy, not ignored, holding a number, a boolean or a
+    non-empty string that is no JSON document passes only on an equal value of the same JSON type
+    under the same key (``_diff``). So an actual element differing there never matches, and the
+    unordered match need not compare it.
+    """
+
+    def __init__(self, actual: list):
+        self._actual = actual
+        self._by_key: dict[str, dict[tuple[str, object], set[int]]] = {}
+
+    def _holding(self, key: str, value) -> set[int]:
+        index = self._by_key.get(key)
+        if index is None:
+            index = self._by_key[key] = {}
+            for j, element in enumerate(self._actual):
+                if isinstance(element, dict) and _exact_scalar(element.get(key)):
+                    index.setdefault((_json_type(element[key]), element[key]), set()).add(j)
+        return index.get((_json_type(value), value), set())
+
+    def of(self, at: str, element, ignore: list[str], overrides: dict) -> set[int] | None:
+        """The actual indices ``element`` at ``at`` can match, or None when any of them can."""
+        if (
+            not isinstance(element, dict)
+            or _empty_collection_kind(element) is not None
+            or ignored(at, ignore)
+            or _override(at, overrides) is not None
+        ):
+            return None
+        allowed: set[int] | None = None
+        for key, value in element.items():
+            child = f"{at}.{key}"
+            if (
+                not _exact_scalar(value)
+                or _type_hint(key, value)
+                or ignored(child, ignore)
+                or _override(child, overrides) is not None
+            ):
+                continue
+            holding = self._holding(key, value)
+            allowed = holding if allowed is None else allowed & holding
+            if not allowed:
+                break
+        return allowed
+
+
+def _exact_scalar(value) -> bool:
+    """Whether ``_diff`` grades ``value`` by equality alone: a number, boolean or plain string."""
+    if isinstance(value, str):
+        return bool(value) and not value.lstrip().startswith(("{", "["))
+    return isinstance(value, bool | int | float)
 
 
 def _diff_array_excludes(

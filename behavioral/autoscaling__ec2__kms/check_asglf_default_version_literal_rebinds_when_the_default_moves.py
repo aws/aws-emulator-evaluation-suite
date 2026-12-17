@@ -106,13 +106,29 @@ def _retry_dependency(fn, timeout_s: float = 300.0) -> None:
         time.sleep(10)
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _key(ctx, label: str) -> dict:
     """A fresh symmetric customer key; its 7-day scheduled deletion is registered first."""
     kms = ctx.client("kms")
     meta = kms.create_key(Description=ctx.unique_name(f"sim2real-asglf-{label}-"),
                           Tags=[{"TagKey": "sim2real", "TagValue": "asglf"}])["KeyMetadata"]
-    ctx.on_cleanup(lambda: _teardown_call(lambda: kms.schedule_key_deletion(
-        KeyId=meta["KeyId"], PendingWindowInDays=7), gone=("KMSInvalidStateException", "NotFoundException")))
+    ctx.on_cleanup(lambda: _teardown_call(lambda: _schedule_key_deletion_checked(kms,
+        KeyId=meta["KeyId"], PendingWindowInDays=7), gone=("NotFoundException",)))
     return meta
 
 

@@ -114,6 +114,22 @@ def _delete_queue_until_gone(sqs, url, timeout_s=40.0):
     raise AssertionError(f"queue {url} still exists {timeout_s}s after its delete")
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags("axis:rejection", "cap:c1", "concern:data-plane", "concern:e2e",
       "concern:negative-classes", "dp:api", "plane:data")
 def run(ctx) -> None:
@@ -132,8 +148,8 @@ def run(ctx) -> None:
     key_id, key_arn = key["KeyId"], key["Arn"]
     # LIFO runs this last. KMSInvalidStateException here means the key is already pending.
     ctx.on_cleanup(_teardown(
-        lambda: kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7),
-        "NotFoundException", "KMSInvalidStateException",
+        lambda: _schedule_key_deletion_checked(kms, KeyId=key_id, PendingWindowInDays=7),
+        "NotFoundException",
     ))
 
     control_url = sqs.create_queue(

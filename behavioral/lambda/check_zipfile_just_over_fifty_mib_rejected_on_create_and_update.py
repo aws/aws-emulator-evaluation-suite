@@ -127,6 +127,12 @@ def _create_when_role_assumable(lam, **kwargs) -> dict:
     raise AssertionError("unreachable")
 
 
+def _settle_budget(ctx, share: float) -> float:
+    """``share`` of the time the check has left, at most 120 s and at least 1 s."""
+    left = ctx.time_left()
+    return 120.0 if left is None else min(120.0, max(left * share, 1.0))
+
+
 def _poll_settled(lam, name: str, budget_s: float) -> dict:
     """The configuration once the function is Active and its last update Successful."""
     deadline = time.monotonic() + budget_s
@@ -167,7 +173,7 @@ def run(ctx) -> None:
     )
     ctx.on_cleanup(_teardown(lambda: lam.delete_function(FunctionName=name),
                              "ResourceNotFoundException"))
-    before = _poll_settled(lam, name, min(120.0, ctx.time_left() - 90))
+    before = _poll_settled(lam, name, _settle_budget(ctx, 0.5))
     assert before["CodeSha256"] == _sha(small), (
         f"deployed CodeSha256 {before['CodeSha256']!r}, expected {_sha(small)!r}"
     )
@@ -208,7 +214,7 @@ def run(ctx) -> None:
         f"50 MB UpdateFunctionCode reported ({updated['CodeSha256']!r}, {updated['CodeSize']!r}), "
         f"expected ({_sha(under)!r}, {len(under)})"
     )
-    settled = _poll_settled(lam, name, min(120.0, ctx.time_left() - 60))
+    settled = _poll_settled(lam, name, _settle_budget(ctx, 0.8))
     assert (settled["CodeSha256"], settled["CodeSize"]) == (_sha(under), len(under)), (
         f"settled code is ({settled['CodeSha256']!r}, {settled['CodeSize']!r}), "
         f"expected ({_sha(under)!r}, {len(under)})"

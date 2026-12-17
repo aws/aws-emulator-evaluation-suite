@@ -30,11 +30,10 @@ def run(ctx) -> None:
          "Condition": {"StringEquals": {"kms:EncryptionContext:SecretARN": first}}}])
     sm = ctx.client("secretsmanager", creds=_assume(ctx, role_arn))
 
-    read = _poll(lambda: _outcome(lambda: sm.get_secret_value(SecretId=first)),
-                 lambda o: o == "OK", description="GetSecretValue on the conditioned secret")
-    assert read == "OK", f"the context-matched secret must be readable, got {read!r}"
-    assert sm.get_secret_value(SecretId=first)["SecretString"] == "secret-a", (
-        f"expected 'secret-a', got {sm.get_secret_value(SecretId=first)['SecretString']!r}")
+    read = _poll(lambda: _secret_or_code(sm, first), lambda o: o[0] == "OK",
+                 description="GetSecretValue on the conditioned secret")
+    assert read[0] == "OK", f"the context-matched secret must be readable, got {read!r}"
+    assert read[1] == "secret-a", f"expected 'secret-a', got {read[1]!r}"
 
     want = ("AccessDeniedException", "Access to KMS is not allowed")
     got = _refusal(lambda: sm.get_secret_value(SecretId=second))
@@ -44,11 +43,10 @@ def run(ctx) -> None:
 
     _put_policy(ctx, role, "kms", [
         {"Effect": "Allow", "Action": "kms:Decrypt", "Resource": key["Arn"]}])
-    widened = _poll(lambda: _outcome(lambda: sm.get_secret_value(SecretId=second)),
-                    lambda o: o == "OK", description="GetSecretValue once the condition is gone")
-    assert widened == "OK", f"without the condition the second secret must read, got {widened!r}"
-    assert sm.get_secret_value(SecretId=second)["SecretString"] == "secret-b", (
-        f"expected 'secret-b', got {sm.get_secret_value(SecretId=second)['SecretString']!r}")
+    widened = _poll(lambda: _secret_or_code(sm, second), lambda o: o[0] == "OK",
+                    description="GetSecretValue once the condition is gone")
+    assert widened[0] == "OK", f"without the condition the second secret must read, got {widened!r}"
+    assert widened[1] == "secret-b", f"expected 'secret-b', got {widened[1]!r}"
 
 
 _SCENARIO = "ec-secrets-manager-exit-code-error"
@@ -73,6 +71,13 @@ def _schedule_deletion(ctx, key_id: str) -> None:
     try:
         ctx.client("kms").schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+            try:
+                _key_state = ctx.client("kms").describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+            except Exception:
+                raise exc
+            if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                raise
         if exc.response["Error"]["Code"] != "KMSInvalidStateException":
             raise
 
@@ -153,14 +158,13 @@ def _assume(ctx, role_arn: str) -> dict:
             time.sleep(3)
 
 
-def _outcome(fn) -> str:
-    """"OK" on success, else the AWS error code. "OK" is no AWS code, and every caller compares it
-    against an exact expected value or feeds it to _poll, which raises on timeout."""
+def _secret_or_code(sm, arn: str) -> tuple[str, str | None]:
+    """("OK", the secret string) from one GetSecretValue, else (the AWS error code, None). Grade the
+    value this read returned: a second read can still meet the policy as it was before the change."""
     try:
-        fn()
+        return "OK", sm.get_secret_value(SecretId=arn)["SecretString"]
     except ClientError as exc:
-        return exc.response["Error"]["Code"]
-    return "OK"
+        return exc.response["Error"]["Code"], None
 
 
 def _refusal(fn) -> tuple[str, str]:

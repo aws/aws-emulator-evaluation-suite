@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -60,8 +61,9 @@ def run(ctx) -> None:
     domain = ctx.unique_name("sim2real-behav-rot-")
     c.create_user_pool_domain(UserPoolId=pool_id, Domain=domain)
     ctx.on_cleanup(lambda: c.delete_user_pool_domain(UserPoolId=pool_id, Domain=domain))
-    base_url, route_headers = f"https://{domain}.auth.{ctx.region}.amazoncognito.com", {}
-    revoke_url = f"{base_url}/oauth2/revoke"
+    revoke_url = _hosted(ctx, pool_id, {"revocation_endpoint": "/oauth2/revoke"})[
+        "revocation_endpoint"]
+    route_headers, tls = {}, _tls(ctx.http_verify)
 
     username = ctx.unique_name("sim2real-behav-rot-user-")
     c.admin_create_user(UserPoolId=pool_id, Username=username, MessageAction="SUPPRESS")
@@ -74,7 +76,7 @@ def run(ctx) -> None:
     assert rt1 != rt0, "rotation returned the same refresh token it was given"
 
     # Wrong client: refused at the endpoint. Polling it doubles as the readiness wait.
-    status, body = _poll_endpoint(revoke_url, route_headers, rt0, other_client_id)
+    status, body = _poll_endpoint(revoke_url, route_headers, tls, rt0, other_client_id)
     assert status == 401, f"revoke by the wrong app client returned HTTP {status!r}: {body!r}"
     assert _json(body).get("error") == "invalid_client", f"wrong-client revoke body was {body!r}"
     assert c.get_user(AccessToken=at1)["Username"] == username, (
@@ -82,7 +84,7 @@ def run(ctx) -> None:
     )
 
     # The act: revoke the ORIGINAL (already rotated-out) token at the hosted-UI endpoint.
-    status, body = _post_revoke(revoke_url, route_headers, rt0, client_id)
+    status, body = _post_revoke(revoke_url, route_headers, tls, rt0, client_id)
     assert status == 200, f"POST /oauth2/revoke returned HTTP {status!r}: {body!r}"
     assert body == b"", f"successful revoke returned a body: {body!r}"
 
@@ -111,27 +113,27 @@ def _sign_in(c, client_id: str, username: str) -> str:
     )["AuthenticationResult"]["RefreshToken"]
 
 
-def _post_revoke(url: str, route_headers: dict, token: str, client_id: str) -> tuple[int, bytes]:
-    req = urllib.request.Request(  # customer-built AWS host
+def _post_revoke(url: str, route_headers: dict, tls, token: str, client_id: str) -> tuple[int, bytes]:
+    req = urllib.request.Request(
         url, method="POST",
         data=urllib.parse.urlencode({"token": token, "client_id": client_id}).encode(),
         headers={**route_headers, "Content-Type": "application/x-www-form-urlencoded"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=20, context=tls) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
 
 
-def _poll_endpoint(url: str, route_headers: dict, token: str, client_id: str) -> tuple[int, bytes]:
+def _poll_endpoint(url: str, route_headers: dict, tls, token: str, client_id: str) -> tuple[int, bytes]:
     """Poll a (refused) revoke until the hosted-UI hostname answers with the 401 a live
     endpoint gives. Transport errors (DNS not yet resolvable) and warm-up statuses retry."""
     deadline = time.monotonic() + ENDPOINT_READY_TIMEOUT_S
     last = None
     while time.monotonic() < deadline:
         try:
-            status, body = _post_revoke(url, route_headers, token, client_id)
+            status, body = _post_revoke(url, route_headers, tls, token, client_id)
             last = (status, body[:300])
             if status == 401:
                 return status, body
@@ -159,6 +161,31 @@ def _error(fn) -> tuple[str, str]:
         return err.get("Code", ""), err.get("Message", "")
     keys = sorted((out or {}).get("AuthenticationResult", out or {}))
     raise AssertionError(f"call expected to fail SUCCEEDED (response keys {keys!r})")
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

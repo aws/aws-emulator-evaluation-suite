@@ -49,6 +49,22 @@ def _once_alias_visible(call):
         time.sleep(min(2 * 2**attempt, 15))
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        kms.schedule_key_deletion(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 def _granted_key(ctx, kms, bus_arn: str) -> str:
     statements = [
         {
@@ -74,9 +90,8 @@ def _granted_key(ctx, kms, bus_arn: str) -> str:
     )["KeyMetadata"]["Arn"]
     ctx.on_cleanup(
         _teardown(
-            lambda: kms.schedule_key_deletion(KeyId=arn, PendingWindowInDays=7),
+            lambda: _schedule_key_deletion_checked(kms, KeyId=arn, PendingWindowInDays=7),
             "NotFoundException",
-            "KMSInvalidStateException",
         )
     )
     return arn

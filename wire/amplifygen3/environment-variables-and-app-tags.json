@@ -1,0 +1,897 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "amplifygen3-environment-variables-and-app-tags",
+  "scenario": "environment-variables-and-app-tags",
+  "task": "On a new frontend-only app, the preview environment starts with no variables, so deleting a key there answers not found; a variable with scope RUNTIME is refused; two plaintext variables put there, one with scope ALL and one with no scope, list back with their type and comment and both with scope ALL while production still lists none; a key starting with a digit is refused as a validation error; deleting one key leaves the other. The app lists the tag it was created with, a tag added and then removed by key, and once the app is deleted its environment variables answer not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "amplifygen3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.amplifygen3"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ag3-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "app_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ag3-var-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"amplifygen3.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "amplifygen3"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:iam::{{account}}:role/{{role_name}}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "amplifygen3",
+      "operation": "CreateApp",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "POST",
+        "path": "/apps",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "AppName": "{{app_name}}",
+          "DefaultEnvironmentsConfiguration": [
+            {
+              "EnvironmentType": "PRODUCTION",
+              "EnvironmentPermissionsConfig": {
+                "ExecutionRoleArn": "{{role_arn}}"
+              }
+            },
+            {
+              "EnvironmentType": "PREVIEW",
+              "EnvironmentPermissionsConfig": {
+                "ExecutionRoleArn": "{{role_arn}}"
+              }
+            }
+          ],
+          "Tags": {
+            "sim2real": "amplifygen3"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "delay_before": 10,
+      "retry_on_status": [
+        429
+      ],
+      "retry_max": 3,
+      "retry_delay": 5
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EnvironmentVariables": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "DeleteEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables?keys=THEME"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "No environment variables exist for environment 'preview'"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "PutEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "PUT",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "EnvironmentVariables": [
+            {
+              "Key": "SITE_MODE",
+              "Value": "static",
+              "Type": "PLAINTEXT",
+              "Comment": "render mode",
+              "Scope": "RUNTIME"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Environment variable scope 'RUNTIME' for key 'SITE_MODE' is invalid. Valid values are: ALL, BACKEND"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "PutEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "PUT",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "EnvironmentVariables": [
+            {
+              "Key": "SITE_MODE",
+              "Value": "static",
+              "Type": "PLAINTEXT",
+              "Comment": "render mode",
+              "Scope": "ALL"
+            },
+            {
+              "Key": "THEME",
+              "Value": "dark",
+              "Type": "PLAINTEXT"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EnvironmentVariables": [
+            {
+              "Comment": "render mode",
+              "Key": "SITE_MODE",
+              "Scope": "ALL",
+              "Type": "PLAINTEXT",
+              "Value": "static"
+            },
+            {
+              "Key": "THEME",
+              "Scope": "ALL",
+              "Type": "PLAINTEXT",
+              "Value": "dark"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.EnvironmentVariables",
+            "policy": "shape:array-unordered-exact"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_name}}/environments/production/environment-variables"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EnvironmentVariables": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "PutEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "PUT",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "EnvironmentVariables": [
+            {
+              "Key": "9THEME",
+              "Value": "light",
+              "Type": "PLAINTEXT"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value '9THEME' at 'environmentVariables.1.member.key' failed to satisfy constraint: Member must satisfy regular expression pattern: [a-zA-Z]([a-zA-Z0-9_])*"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "DeleteEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables?keys=THEME"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "EnvironmentVariables": [
+            {
+              "Comment": "render mode",
+              "Key": "SITE_MODE",
+              "Scope": "ALL",
+              "Type": "PLAINTEXT",
+              "Value": "static"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/tags/arn%3Aaws%3Aamplifygen3%3A{{region}}%3A{{account}}%3Aapp%2F{{app_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Tags": {
+            "sim2real": "amplifygen3"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "TagResource",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "POST",
+        "path": "/tags/arn%3Aaws%3Aamplifygen3%3A{{region}}%3A{{account}}%3Aapp%2F{{app_name}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Tags": {
+            "team": "web"
+          }
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/tags/arn%3Aaws%3Aamplifygen3%3A{{region}}%3A{{account}}%3Aapp%2F{{app_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Tags": {
+            "sim2real": "amplifygen3",
+            "team": "web"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "UntagResource",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "DELETE",
+        "path": "/tags/arn%3Aaws%3Aamplifygen3%3A{{region}}%3A{{account}}%3Aapp%2F{{app_name}}?tagKeys=team"
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListTagsForResource",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/tags/arn%3Aaws%3Aamplifygen3%3A{{region}}%3A{{account}}%3Aapp%2F{{app_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Tags": {
+            "sim2real": "amplifygen3"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "DeleteApp",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_name}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "GetApp",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_name}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "App with name '{{app_name}}' not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "amplifygen3",
+      "operation": "ListEnvironmentVariables",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "GET",
+        "path": "/apps/{{app_name}}/environments/preview/environment-variables"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "App with name '{{app_name}}' not found"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "amplifygen3",
+      "operation": "DeleteApp",
+      "region": "us-west-2",
+      "region_locked": true,
+      "input": {
+        "method": "DELETE",
+        "path": "/apps/{{app_name}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "logs",
+      "operation": "DeleteLogGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Logs_20140328.DeleteLogGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "logGroupName": "/aws/amplifygen3/{{app_name}}/production/access-logs"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      },
+      "optional": true
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": []
+      }
+    }
+  ]
+}

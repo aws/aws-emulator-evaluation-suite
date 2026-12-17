@@ -88,9 +88,9 @@ def _stop_session(gls, group_arn, session_arn, budget_s):
 
 async def _webrtc_offer() -> str:
     """A receive-only audio/video WebRTC offer whose ICE candidates are fully gathered."""
-    from aiortc import RTCPeerConnection
+    from aiortc import RTCConfiguration, RTCPeerConnection
 
-    peer = RTCPeerConnection()
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     try:
         peer.createDataChannel("input")
         peer.addTransceiver("video", direction="recvonly")
@@ -127,7 +127,7 @@ def run(ctx) -> None:
 
     s3 = ctx.client("s3")
     gls = ctx.client("gameliftstreams")
-    budget = ctx.time_left()
+    budget = ctx.time_left() or 900.0
 
     bucket = ctx.unique_name("sim2real-behav-glsterm-")
     create_args = {"Bucket": bucket}

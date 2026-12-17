@@ -74,6 +74,22 @@ def _class_of(head: dict) -> str:
     return head.get("StorageClass", "STANDARD")
 
 
+def _schedule_key_deletion_checked(kms, **kwargs) -> None:
+    """ScheduleKeyDeletion; its invalid-state refusal counts as done only for a key DescribeKey
+    reads as pending deletion, and any other state, or a failed read, raises the refusal."""
+    try:
+        _schedule_key_deletion(kms, **kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "KMSInvalidStateException":
+            raise
+        try:
+            state = kms.describe_key(KeyId=kwargs["KeyId"])["KeyMetadata"]["KeyState"]
+        except Exception:
+            raise exc
+        if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            raise
+
+
 @tags("axis:happy-path", "cap:c2", "concern:data-plane", "plane:data", "dp:api")
 def run(ctx) -> None:
     """UpdateObjectEncryption moves an SSE-S3 object to SSE-KMS in every general purpose storage
@@ -90,8 +106,8 @@ def run(ctx) -> None:
         Tags=[{"TagKey": "sim2real", "TagValue": CHECK}],
     )["KeyMetadata"]["Arn"]
     _on_cleanup(ctx, _undo(
-        lambda: _schedule_key_deletion(kms, KeyId=key_arn, PendingWindowInDays=7),
-        "NotFoundException", "KMSInvalidStateException",
+        lambda: _schedule_key_deletion_checked(kms, KeyId=key_arn, PendingWindowInDays=7),
+        "NotFoundException",
     ))
 
     bucket = ctx.unique_name("sim2real-rekey-")

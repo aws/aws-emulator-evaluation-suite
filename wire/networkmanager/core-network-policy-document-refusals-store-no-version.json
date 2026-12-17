@@ -1,0 +1,474 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "core-network-policy-document-refusals-store-no-version",
+  "scenario": "core-network-policy-document-refusals-store-no-version",
+  "task": "A core network policy that defines one segment name twice, or an ASN range whose left end exceeds its right end, is refused with CoreNetworkPolicyException and a per-path error list, and stores no policy version; the corrected document then becomes version 1.",
+  "metadata": {
+    "source": "aws",
+    "service": "networkmanager",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.networkmanager"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "gn_label",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-nm-poldoc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "global_network_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.GlobalNetwork.GlobalNetworkId"
+      }
+    },
+    {
+      "name": "core_network_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.CoreNetwork.CoreNetworkId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "networkmanager",
+      "operation": "CreateGlobalNetwork",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/global-networks",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Description": "{{gn_label}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "{{gn_label}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "networkmanager",
+      "operation": "CreateCoreNetwork",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/core-networks",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "GlobalNetworkId": "{{global_network_id}}",
+          "Description": "{{gn_label}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "{{gn_label}}"
+            }
+          ],
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "networkmanager",
+      "operation": "GetCoreNetwork",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/core-networks/{{core_network_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.CoreNetwork.State",
+        "until": [
+          "AVAILABLE"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "networkmanager",
+      "operation": "PutCoreNetworkPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/core-networks/{{core_network_id}}/core-network-policy",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PolicyDocument": "{\"version\": \"2021.12\", \"core-network-configuration\": {\"asn-ranges\": [\"64700-64705\"], \"edge-locations\": [{\"location\": \"{{region}}\"}]}, \"segments\": [{\"name\": \"stores\", \"require-attachment-acceptance\": false}, {\"name\": \"stores\"}]}",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Errors": [
+            {
+              "ErrorCode": "NON_UNIQUE_SEGMENT_DEFINITION",
+              "Message": "$.segments[1]: segment already defined at $.segments[0]",
+              "Path": "$.segments[1]"
+            }
+          ],
+          "Message": "Incorrect policy."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^CoreNetworkPolicyException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "networkmanager",
+      "operation": "PutCoreNetworkPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/core-networks/{{core_network_id}}/core-network-policy",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PolicyDocument": "{\"version\": \"2021.12\", \"core-network-configuration\": {\"asn-ranges\": [\"64705-64700\"], \"edge-locations\": [{\"location\": \"{{region}}\"}]}, \"segments\": [{\"name\": \"stores\", \"require-attachment-acceptance\": false}]}",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Errors": [
+            {
+              "ErrorCode": "INVALID_ASN_RANGE",
+              "Message": "$.core-network-configuration.asn-ranges[0]: the left endpoint of ASN ranges must be less than or equal to the right endpoint and the left/right end points must in 16 bit range [64512,65534}] or 32-bit range [4200000000,4294967294]",
+              "Path": "$.core-network-configuration.asn-ranges[0]"
+            }
+          ],
+          "Message": "Incorrect policy."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^CoreNetworkPolicyException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "networkmanager",
+      "operation": "ListCoreNetworkPolicyVersions",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/core-networks/{{core_network_id}}/core-network-policy-versions"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CoreNetworkPolicyVersions": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "networkmanager",
+      "operation": "PutCoreNetworkPolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/core-networks/{{core_network_id}}/core-network-policy",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PolicyDocument": "{\"version\": \"2021.12\", \"core-network-configuration\": {\"asn-ranges\": [\"64700-64705\"], \"edge-locations\": [{\"location\": \"{{region}}\"}]}, \"segments\": [{\"name\": \"stores\", \"require-attachment-acceptance\": false}]}",
+          "Description": "corrected document",
+          "ClientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CoreNetworkPolicy": {
+            "ChangeSetState": "<shaped-not-asserted>",
+            "CoreNetworkId": "{{core_network_id}}",
+            "CreatedAt": "<shaped-not-asserted>",
+            "Description": "corrected document",
+            "PolicyDocument": "{\n  \"version\" : \"2021.12\",\n  \"core-network-configuration\" : {\n    \"asn-ranges\" : [ \"64700-64705\" ],\n    \"edge-locations\" : [ {\n      \"location\" : \"{{region}}\"\n    } ]\n  },\n  \"segments\" : [ {\n    \"name\" : \"stores\",\n    \"require-attachment-acceptance\" : false\n  } ]\n}",
+            "PolicyVersionId": 1
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CoreNetworkPolicy.ChangeSetState",
+            "policy": "shape:regex:^(PENDING_GENERATION|READY_TO_EXECUTE)$"
+          },
+          {
+            "path": "$.CoreNetworkPolicy.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "networkmanager",
+      "operation": "ListCoreNetworkPolicyVersions",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/core-networks/{{core_network_id}}/core-network-policy-versions"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "CoreNetworkPolicyVersions": [
+            {
+              "Alias": "LATEST",
+              "ChangeSetState": "READY_TO_EXECUTE",
+              "CoreNetworkId": "{{core_network_id}}",
+              "CreatedAt": "<shaped-not-asserted>",
+              "Description": "corrected document",
+              "PolicyVersionId": 1
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CoreNetworkPolicyVersions[0].CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.CoreNetworkPolicyVersions[0].ChangeSetState",
+        "until": [
+          "READY_TO_EXECUTE"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "networkmanager",
+      "operation": "DeleteCoreNetwork",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/core-networks/{{core_network_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "networkmanager",
+      "operation": "GetCoreNetwork",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/core-networks/{{core_network_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "networkmanager",
+      "operation": "DeleteGlobalNetwork",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/global-networks/{{global_network_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -1,0 +1,351 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "efs-mount-session-endpoints",
+  "scenario": "mount-session-endpoints",
+  "task": "An available file system with no mount targets issues a mount session for in-cloud clients, echoing its id and returning a non-empty list of endpoints among which one carries an Availability Zone id, an IPv4 and an IPv6 address, port 443, a non-empty mount token and an issue time; once the file system is deleted a mount session request reports it not found.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "efs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.efs"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "fs_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-efs-ms-",
+      "suffix_length": 8
+    },
+    {
+      "name": "file_system_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.FileSystemId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "elasticfilesystem",
+      "operation": "CreateFileSystem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-02-01/file-systems",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "CreationToken": "{{fs_token}}",
+          "PerformanceMode": "generalPurpose",
+          "ThroughputMode": "bursting",
+          "Tags": [
+            {
+              "Key": "Name",
+              "Value": "{{fs_token}}"
+            },
+            {
+              "Key": "sim2real",
+              "Value": "mount-session-endpoints"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "elasticfilesystem",
+      "operation": "DescribeFileSystems",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-02-01/file-systems?FileSystemId={{file_system_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.FileSystems[0].LifeCycleState",
+        "until": [
+          "available"
+        ],
+        "fail_on": [
+          "error",
+          "deleting",
+          "deleted"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "elasticfilesystem",
+      "operation": "CreateMountSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-02-01/file-systems/{{file_system_id}}/mount-sessions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "NetworkOrigin": "AWS_NETWORK"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Endpoints": [
+            {
+              "AvailabilityZoneId": "<shaped-not-asserted>",
+              "Ipv4Address": "<shaped-not-asserted>",
+              "Ipv6Address": "<shaped-not-asserted>",
+              "IssuedAt": "<shaped-not-asserted>",
+              "MountToken": "<shaped-not-asserted>",
+              "Port": 443
+            }
+          ],
+          "FileSystemId": "{{file_system_id}}",
+          "PreferredAvailabilityZoneId": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Endpoints",
+            "policy": "shape:array-unordered"
+          },
+          {
+            "path": "$.Endpoints[0].AvailabilityZoneId",
+            "policy": "shape:regex:^[a-z0-9-]+-az[0-9]+$"
+          },
+          {
+            "path": "$.Endpoints[0].Ipv4Address",
+            "policy": "shape:regex:^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+          },
+          {
+            "path": "$.Endpoints[0].Ipv6Address",
+            "policy": "shape:regex:^(?=.*:)[0-9A-Fa-f:.]{3,39}$"
+          },
+          {
+            "path": "$.Endpoints[0].IssuedAt",
+            "policy": "shape:timestamp-epoch"
+          },
+          {
+            "path": "$.Endpoints[0].MountToken",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "elasticfilesystem",
+      "operation": "DeleteFileSystem",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-02-01/file-systems/{{file_system_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204,
+        "body": {},
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "golden"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "elasticfilesystem",
+      "operation": "DescribeFileSystems",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-02-01/file-systems?FileSystemId={{file_system_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorCode": "FileSystemNotFound",
+          "Message": "File system '{{file_system_id}}' does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^FileSystemNotFound(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_status": [
+          404
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "elasticfilesystem",
+      "operation": "CreateMountSession",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-02-01/file-systems/{{file_system_id}}/mount-sessions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "NetworkOrigin": "AWS_NETWORK"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "ErrorCode": "FileSystemNotFound",
+          "Message": "File system '{{file_system_id}}' does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^FileSystemNotFound(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "elasticfilesystem",
+      "operation": "DeleteFileSystem",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-02-01/file-systems/{{file_system_id}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^FileSystemNotFound(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    }
+  ]
+}

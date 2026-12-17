@@ -1,0 +1,170 @@
+"""pause-hook-detail-omits-target-arn."""
+
+from __future__ import annotations
+
+import re
+import time
+
+from botocore.exceptions import ClientError
+
+from behavioral_harness import tags
+
+CHECK = "pause-hook-detail-omits-target-arn"
+GROUP = "service-deployments"
+SERVICES = ["ecs"]
+
+_AL2023 = (
+    "public.ecr.aws/amazonlinux/amazonlinux@sha256:"
+    "47a249649c57ca32b2d4bd5f46149383d5852610eb2c6230e33ce9c3ab8c8459"
+)
+_TAG = [{"key": "sim2real", "value": CHECK}]
+
+
+def _teardown(undo, *not_found: str):
+    """A cleanup running ``undo()``; only the named not-found codes mean it is already gone."""
+
+    def run_undo() -> None:
+        try:
+            undo()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in not_found:
+                return
+            raise
+
+    return run_undo
+
+
+def _wait_for(read, done, what: str, budget_s: float):
+    """Read until ``done(value)``; raise naming ``what`` and the last value when the budget runs out."""
+    deadline = time.monotonic() + budget_s
+    while True:
+        value = read()
+        if done(value):
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{what} not reached in {budget_s:.0f}s; last read {value!r}")
+        time.sleep(2)
+
+
+def _drop_service(ecs, cluster: str, service: str) -> None:
+    """Force-delete the service and wait until ECS reports it INACTIVE."""
+    try:
+        ecs.delete_service(cluster=cluster, service=service, force=True)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] not in ("ServiceNotFoundException", "ServiceNotActiveException"):
+            raise
+    _wait_for(
+        lambda: ecs.describe_services(cluster=cluster, services=[service])["services"],
+        lambda svcs: not svcs or svcs[0]["status"] == "INACTIVE",
+        "service INACTIVE after delete",
+        240,
+    )
+
+
+def _drop_task_definition(ecs, arn: str) -> None:
+    ecs.deregister_task_definition(taskDefinition=arn)
+    ecs.delete_task_definitions(taskDefinitions=[arn])
+
+
+@tags("axis:happy-path", "cap:c4", "concern:representation", "plane:control")
+def run(ctx) -> None:
+    """A deployment paused at a PAUSE lifecycle hook lists that hook with targetType PAUSE and no
+    targetArn, and continuing with that hookId ends the deployment SUCCESSFUL.
+
+    Reference: https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeploymentLifecycleHookDetail.html
+    Reference: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/continue-service-deployment.html
+    """
+    ecs = ctx.client("ecs")
+    net = ctx.network()
+
+    cluster = ctx.unique_name("sim2real-pausehook-cl-")
+    ecs.create_cluster(clusterName=cluster, tags=_TAG)
+    ctx.on_cleanup(_teardown(lambda: ecs.delete_cluster(cluster=cluster), "ClusterNotFoundException"))
+
+    td_arn = ecs.register_task_definition(
+        family=ctx.unique_name("sim2real-pausehook-td-"),
+        networkMode="awsvpc",
+        requiresCompatibilities=["FARGATE"],
+        cpu="256",
+        memory="512",
+        containerDefinitions=[{"name": "idle", "image": _AL2023, "command": ["sleep", "600"], "essential": True}],
+        tags=_TAG,
+    )["taskDefinition"]["taskDefinitionArn"]
+    ctx.on_cleanup(_teardown(lambda: _drop_task_definition(ecs, td_arn), "ClientException"))
+
+    service = ctx.unique_name("sim2real-pausehook-svc-")
+    ecs.create_service(
+        cluster=cluster,
+        serviceName=service,
+        taskDefinition=td_arn,
+        desiredCount=0,
+        launchType="FARGATE",
+        networkConfiguration={
+            "awsvpcConfiguration": {
+                "subnets": net.subnet_ids[:2],
+                "securityGroups": [net.security_group_id],
+                "assignPublicIp": "ENABLED",
+            }
+        },
+        deploymentConfiguration={
+            "strategy": "BLUE_GREEN",
+            "lifecycleHooks": [{"targetType": "PAUSE", "lifecycleStages": ["PRE_SCALE_UP"]}],
+        },
+        tags=_TAG,
+    )
+    ctx.on_cleanup(lambda: _drop_service(ecs, cluster, service))
+
+    deployment_arn = _wait_for(
+        lambda: [
+            d["serviceDeploymentArn"]
+            for d in ecs.list_service_deployments(cluster=cluster, service=service)["serviceDeployments"]
+        ],
+        bool,
+        "a listed service deployment",
+        60,
+    )[0]
+    arn_shape = rf"arn:aws:ecs:{re.escape(ctx.region)}:{ctx.account}:service-deployment/{re.escape(cluster)}/{re.escape(service)}/[A-Za-z0-9_-]+"
+    assert re.fullmatch(arn_shape, deployment_arn), (
+        f"the listed deployment ARN does not name this cluster and service (length {len(deployment_arn)})"
+    )
+
+    def hooks() -> list:
+        got = ecs.describe_service_deployments(serviceDeploymentArns=[deployment_arn])
+        assert not got["failures"], f"DescribeServiceDeployments failures: {got['failures']!r}"
+        return got["serviceDeployments"][0].get("lifecycleHookDetails", [])
+
+    waiting = _wait_for(
+        hooks,
+        lambda hs: any(h.get("status") == "AWAITING_ACTION" for h in hs),
+        "a lifecycle hook AWAITING_ACTION",
+        300,
+    )
+    assert len(waiting) == 1, f"one PAUSE hook was configured, the deployment lists {waiting!r}"
+    hook = waiting[0]
+    assert hook.get("targetType") == "PAUSE", f"paused hook targetType is {hook.get('targetType')!r}, expected 'PAUSE'"
+    assert "targetArn" not in hook, f"a PAUSE hook detail carries targetArn {hook.get('targetArn')!r}"
+    assert re.fullmatch(r"ecs-pause-[A-Za-z0-9_-]+", hook.get("hookId") or ""), (
+        f"the paused hook's hookId is not an ecs-pause- id (length {len(hook.get('hookId') or '')})"
+    )
+
+    ecs.continue_service_deployment(serviceDeploymentArn=deployment_arn, hookId=hook["hookId"], action="CONTINUE")
+
+    def deployment() -> dict:
+        got = ecs.describe_service_deployments(serviceDeploymentArns=[deployment_arn])
+        assert not got["failures"], f"DescribeServiceDeployments failures: {got['failures']!r}"
+        return got["serviceDeployments"][0]
+
+    finished = _wait_for(
+        deployment,
+        lambda d: d.get("status") in ("SUCCESSFUL", "STOPPED", "ROLLBACK_SUCCESSFUL", "ROLLBACK_FAILED"),
+        "the continued deployment finishing",
+        300,
+    )
+    assert finished["status"] == "SUCCESSFUL", f"the deployment continued at its hook ended {finished['status']!r}"
+    carrying = [h.get("targetType") for h in finished.get("lifecycleHookDetails", []) if "targetArn" in h]
+    assert not carrying, f"after CONTINUE, hook details of target types {carrying!r} carry a targetArn"
+
+
+if __name__ == "__main__":
+    from fidelity_tests_runner import main
+    main(run)

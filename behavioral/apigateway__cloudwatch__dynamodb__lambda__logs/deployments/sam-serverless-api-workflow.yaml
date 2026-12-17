@@ -1,0 +1,183 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  A SAM application whose expansion is the subject: AWS::Serverless::Api + ::Function + ::SimpleTable
+  have to become a RestApi, a Deployment, a Stage, an execution role carrying an expanded policy
+  template, a Lambda permission per API event, a Lambda function and a DynamoDB table.
+
+# WHAT THE MACRO HAS TO SYNTHESIZE, and why each one is asserted rather than assumed:
+#   AWS::ApiGateway::RestApi        - the explicit Serverless::Api
+#   AWS::ApiGateway::Deployment     - nothing in this file declares one; a stage serves a DEPLOYED
+#                                     snapshot, so an unexpanded transform yields a stage that 403s
+#   AWS::ApiGateway::Stage          - named by StageName. OpenApiVersion is set so SAM does NOT also
+#                                     create its legacy "Stage" stage, which makes "exactly one
+#                                     stage" an assertable contract rather than a guess
+#   AWS::IAM::Role                  - no role is declared anywhere here; the DynamoDBCrudPolicy
+#                                     policy template has to expand into real dynamodb actions
+#                                     scoped to the table, or the write below is denied
+#   AWS::Lambda::Permission         - one per Api event; without it API Gateway cannot invoke
+#   AWS::Lambda::Function / Table   - the concrete forms of ::Function and ::SimpleTable
+#
+# The log group and the metric filter are declared as their concrete types on purpose: they are the
+# observability surface the check reads, and leaving them to Lambda's implicit creation would mean
+# DELETE_COMPLETE could not be held to removing them.
+
+Parameters:
+  TableName:
+    Type: String
+  FunctionName:
+    Type: String
+  ApiName:
+    Type: String
+  StageName:
+    Type: String
+    Default: live
+  MetricNamespace:
+    Type: String
+  MetricName:
+    Type: String
+    Description: Unique per run, so the metric-filter datapoint cannot be another run's.
+  EnvMarker:
+    Type: String
+    Description: Updatable in place - the update leg changes only this.
+
+Resources:
+  Items:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      TableName: !Ref TableName
+      PrimaryKey:
+        Name: pk
+        Type: String
+
+  OrdersApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Ref ApiName
+      StageName: !Ref StageName
+      OpenApiVersion: '3.0.1'
+      EndpointConfiguration:
+        Type: REGIONAL
+
+  WriterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${FunctionName}'
+      RetentionInDays: 7
+
+  WrittenOrders:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref WriterLogGroup
+      FilterPattern: '{ $.event = "order.written" }'
+      MetricTransformations:
+        - MetricNamespace: !Ref MetricNamespace
+          MetricName: !Ref MetricName
+          MetricValue: '1'
+          DefaultValue: 0
+
+  WrittenOrdersAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Ref MetricNamespace
+      MetricName: !Ref MetricName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: missing
+      ActionsEnabled: false
+
+  Writer:
+    Type: AWS::Serverless::Function
+    DependsOn:
+      - WriterLogGroup
+    Properties:
+      FunctionName: !Ref FunctionName
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TableName
+          ENV_MARKER: !Ref EnvMarker
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TableName
+      Events:
+        PutOrder:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OrdersApi
+            Path: /orders
+            Method: post
+        GetOrder:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OrdersApi
+            Path: /orders/{orderId}
+            Method: get
+      InlineCode: |
+        import json
+        import os
+
+        import boto3
+
+        ddb = boto3.client('dynamodb')
+
+
+        def _resp(status, body):
+            return {
+                'statusCode': status,
+                'headers': {'Content-Type': 'application/json'},
+                'body': json.dumps(body),
+            }
+
+
+        def handler(event, context):
+            table = os.environ['TABLE_NAME']
+            marker = os.environ['ENV_MARKER']
+            if event.get('httpMethod') == 'GET':
+                key = (event.get('pathParameters') or {}).get('orderId', '')
+                item = ddb.get_item(TableName=table, Key={'pk': {'S': key}}).get('Item')
+                if not item:
+                    return _resp(404, {'error': 'not found', 'orderId': key})
+                return _resp(200, {
+                    'orderId': item['pk']['S'],
+                    'note': item['note']['S'],
+                    'marker': item['marker']['S'],
+                })
+            body = json.loads(event.get('body') or '{}')
+            order_id = body['orderId']
+            ddb.put_item(TableName=table, Item={
+                'pk': {'S': order_id},
+                'note': {'S': body.get('note', '')},
+                'marker': {'S': marker},
+            })
+            print(json.dumps({
+                'event': 'order.written',
+                'orderId': order_id,
+                'marker': marker,
+                'requestId': context.aws_request_id,
+            }))
+            return _resp(200, {'orderId': order_id, 'marker': marker})
+
+Outputs:
+  ApiId:
+    Value: !Ref OrdersApi
+  StageUrl:
+    Value: !Sub 'https://${OrdersApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+  StageNameOut:
+    Value: !Ref StageName
+  WriterFunctionName:
+    Value: !Ref Writer
+  WriterArn:
+    Value: !GetAtt Writer.Arn
+  TableNameOut:
+    Value: !Ref Items
+  LogGroupName:
+    Value: !Ref WriterLogGroup
+  AlarmName:
+    Value: !Ref WrittenOrdersAlarm

@@ -94,8 +94,9 @@ def _website_base_url(ctx, bucket: str, referer: str) -> str:
     hostname shapes ("s3-website dash Region" and "s3-website dot Region"); the dash form is tried
     first. A new website host can take a while to resolve, so discovery polls; if none answers, FAIL.
     """
-    candidates = [f"http://{bucket}.s3-website-{ctx.region}.amazonaws.com",
-                  f"http://{bucket}.s3-website.{ctx.region}.amazonaws.com"]
+    candidates = ctx.s3_website_urls([f"http://{bucket}.s3-website-{ctx.region}.amazonaws.com",
+                                      f"http://{bucket}.s3-website.{ctx.region}.amazonaws.com"],
+                                     bucket)
     budget_s = _budget_s(ctx, 90.0)
     deadline = time.monotonic() + budget_s
     while True:

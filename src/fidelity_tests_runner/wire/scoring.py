@@ -42,6 +42,9 @@ class StepVerdict:
         self.pages: int = 0
         #: Sends a ``poll`` step made, the first included; 0 for a step that does not poll.
         self.polls: int = 0
+        #: Wall milliseconds from the fixture's start to the response that ended this step (its
+        #: delays, retries, poll and pages included); ``None`` for a step never sent.
+        self.elapsed_ms: int | None = None
         #: A ``poll`` step whose graded response does not meet its stop condition: the budget ran
         #: out, a ``fail_on`` value came back, or a transport error ended it. Not a terminal state.
         self.poll_unmet: bool = False
@@ -91,6 +94,8 @@ class StepVerdict:
             d["pages"] = self.pages
         if self.polls:
             d["polls"] = self.polls
+        if self.elapsed_ms is not None:
+            d["elapsed_ms"] = self.elapsed_ms
         if self.poll_unmet:
             d["poll_unmet"] = True
         if self.poll_capped:

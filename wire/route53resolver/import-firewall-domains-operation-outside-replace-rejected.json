@@ -1,0 +1,496 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "route53resolver-import-firewall-domains-operation-outside-replace-rejected",
+  "scenario": "import-firewall-domains-operation-outside-replace-rejected",
+  "task": "ImportFirewallDomains refuses an Operation of ADD, which only UpdateFirewallDomains takes, and leaves the domain list empty; the same request with REPLACE imports the domains of a text file in a bucket of the same Region, which ListFirewallDomains then returns.",
+  "metadata": {
+    "source": "aws",
+    "service": "route53resolver",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.route53resolver"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "domain_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-r53r-fdi-",
+      "suffix_length": 8
+    },
+    {
+      "name": "list_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-r53r-fdi-list-",
+      "suffix_length": 8
+    },
+    {
+      "name": "list_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.FirewallDomainList.Id"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{domain_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{domain_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{domain_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{domain_bucket}}/domains.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "blocked-one.example.com\n*.blocked-two.example.net\nblocked-three.example.org\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "4MkYMw==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "route53resolver",
+      "operation": "CreateFirewallDomainList",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.CreateFirewallDomainList",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "CreatorRequestId": "{{$generated_uuid}}",
+          "Name": "{{list_name}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "wire-r53r-fdi-operation"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "ImportFirewallDomains",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.ImportFirewallDomains",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}",
+          "Operation": "ADD",
+          "DomainFileUrl": "s3://{{domain_bucket}}/domains.txt"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value 'ADD' at 'operation' failed to satisfy constraint: Member must satisfy enum value set: [REPLACE]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "ListFirewallDomains",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.ListFirewallDomains",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Domains": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "ImportFirewallDomains",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.ImportFirewallDomains",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}",
+          "Operation": "REPLACE",
+          "DomainFileUrl": "s3://{{domain_bucket}}/domains.txt"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Id": "{{list_id}}",
+          "Name": "{{list_name}}",
+          "Status": "IMPORTING",
+          "StatusMessage": "Importing domains from provided file."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "GetFirewallDomainList",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.GetFirewallDomainList",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "FirewallDomainList": {
+            "Arn": "arn:aws:route53resolver:{{region}}:{{account}}:firewall-domain-list/{{list_id}}",
+            "CreationTime": "<shaped-not-asserted>",
+            "CreatorRequestId": "<shaped-not-asserted>",
+            "DomainCount": 3,
+            "Id": "{{list_id}}",
+            "ModificationTime": "<shaped-not-asserted>",
+            "Name": "{{list_name}}",
+            "Status": "COMPLETE",
+            "StatusMessage": "Successfully imported the domain from provided file."
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.FirewallDomainList.CreatorRequestId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.FirewallDomainList.CreationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.FirewallDomainList.ModificationTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.FirewallDomainList.Status",
+        "until": [
+          "COMPLETE"
+        ],
+        "fail_on": [
+          "COMPLETE_IMPORT_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "route53resolver",
+      "operation": "ListFirewallDomains",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.ListFirewallDomains",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Domains": [
+            "*.blocked-two.example.net.",
+            "blocked-one.example.com.",
+            "blocked-three.example.org."
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Domains",
+            "policy": "shape:array-unordered-exact"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "route53resolver",
+      "operation": "DeleteFirewallDomainList",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.DeleteFirewallDomainList",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "route53resolver",
+      "operation": "GetFirewallDomainList",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "Route53Resolver.GetFirewallDomainList",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "FirewallDomainListId": "{{list_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{domain_bucket}}/domains.txt",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{domain_bucket}}",
+        "headers": {},
+        "body": ""
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

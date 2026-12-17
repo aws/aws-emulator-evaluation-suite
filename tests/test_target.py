@@ -1,4 +1,5 @@
-"""Endpoint guards: real AWS is refused; only this machine and private addresses are local."""
+"""Endpoint guards: real AWS is refused; only this machine and private addresses are local; a
+URL no parser reads names no AWS host."""
 
 import pytest
 
@@ -54,6 +55,11 @@ def test_a_real_aws_endpoint_is_refused(url):
 def test_a_lookalike_host_is_not_aws(url):
     assert not names_aws_host(url)
     refuse_real_aws(url)
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "https://[not-v6/x", "http://a]b:1"])
+def test_a_url_with_an_unbalanced_bracket_names_no_aws_host(url):
+    assert not names_aws_host(url)
 
 
 def test_a_partition_suffix_is_matched_on_whole_labels():

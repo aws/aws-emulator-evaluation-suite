@@ -105,6 +105,33 @@ def _published_item(ctx, data, ddb, table: str, topic: str, pk: str) -> dict:
             raise AssertionError(f"no item with pk {pk!r} reached the table from topic {topic!r}")
 
 
+def _delete_topic_rule_checked(iot, **kwargs) -> None:
+    """DeleteTopicRule; its UnauthorizedException counts as done only once ListTopicRules stops
+    listing the rule, read again for up to 10 s since the listing can lag a delete."""
+    try:
+        iot.delete_topic_rule(**kwargs)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UnauthorizedException":
+            raise
+        deadline = time.monotonic() + 10
+        while True:
+            names, token = set(), None
+            try:
+                while True:
+                    page = iot.list_topic_rules(**({"nextToken": token} if token else {}))
+                    names.update(r.get("ruleName") for r in page.get("rules", []))
+                    token = page.get("nextToken")
+                    if not token:
+                        break
+            except Exception:
+                raise exc
+            if kwargs["ruleName"] not in names:
+                return
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 @tags("axis:rejection", "cap:c3", "cap:c7", "concern:data-plane", "concern:eventing",
       "concern:negative-classes", "dp:api", "plane:control", "plane:data")
 def run(ctx) -> None:
@@ -165,14 +192,14 @@ def run(ctx) -> None:
     control_rule = f"sim2real_iotok_{run_id}"
     control_topic = f"sim2real/iotok/{run_id}"
     _accept_rule(ctx, iot, control_rule, _payload(control_topic, iot_role_arn))
-    ctx.on_cleanup(_gone_ok(lambda: iot.delete_topic_rule(ruleName=control_rule),
-                            "ResourceNotFoundException", "UnauthorizedException"))
+    ctx.on_cleanup(_gone_ok(lambda: _delete_topic_rule_checked(iot, ruleName=control_rule),
+                            "ResourceNotFoundException"))
 
     # The twin role, created beside the control, is still refused: IoT is not in its trust policy.
     refused_rule = f"sim2real_iotno_{run_id}"
     refused_topic = f"sim2real/iotno/{run_id}"
-    ctx.on_cleanup(_gone_ok(lambda: iot.delete_topic_rule(ruleName=refused_rule),
-                            "ResourceNotFoundException", "UnauthorizedException"))
+    ctx.on_cleanup(_gone_ok(lambda: _delete_topic_rule_checked(iot, ruleName=refused_rule),
+                            "ResourceNotFoundException"))
     got = _refusal(lambda: iot.create_topic_rule(
         ruleName=refused_rule, topicRulePayload=_payload(refused_topic, other_role_arn)))
     assert _unassumable(*got), (

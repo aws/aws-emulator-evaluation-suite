@@ -1,0 +1,1418 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "dynamodb-partiql-select-paging-limit-and-next-token",
+  "scenario": "partiql-select-paging-limit-and-next-token",
+  "task": "ExecuteStatement SELECT requests with Limit and NextToken: a partition read one and two items at a time following the returned token, a token sent with a different statement, a token with a changed Limit, a whole-table read paged by Limit to its last page, a page whose filter drops every item it read, and a descending read paged by Limit, after PutItem writes the items. A whole-table read returns its items in no guaranteed order: every page but the last holds Limit items, and the pages together return every item of the table exactly once. Every table the fixture creates is deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "dynamodb",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.dynamodb",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "t",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-ddb-pg-",
+      "suffix_length": 8
+    },
+    {
+      "name": "tok1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 10,
+        "path": "$.NextToken"
+      }
+    },
+    {
+      "name": "tok2",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 11,
+        "path": "$.NextToken"
+      }
+    },
+    {
+      "name": "tok7",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 18,
+        "path": "$.NextToken"
+      }
+    },
+    {
+      "name": "scan_page_1",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 15,
+        "path": "$.NextToken"
+      }
+    },
+    {
+      "name": "scan_page_2",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 16,
+        "path": "$.NextToken"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.CreateTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "AttributeDefinitions": [
+            {
+              "AttributeName": "pk",
+              "AttributeType": "S"
+            },
+            {
+              "AttributeName": "sk",
+              "AttributeType": "N"
+            }
+          ],
+          "KeySchema": [
+            {
+              "AttributeName": "pk",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "sk",
+              "KeyType": "RANGE"
+            }
+          ],
+          "BillingMode": "PAY_PER_REQUEST"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "delay": 2,
+        "max_attempts": 60
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "a"
+            },
+            "sk": {
+              "N": "1"
+            },
+            "c": {
+              "S": "red"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "a"
+            },
+            "sk": {
+              "N": "2"
+            },
+            "c": {
+              "S": "blue"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "a"
+            },
+            "sk": {
+              "N": "3"
+            },
+            "c": {
+              "S": "red"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "a"
+            },
+            "sk": {
+              "N": "4"
+            },
+            "c": {
+              "S": "blue"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "a"
+            },
+            "sk": {
+              "N": "5"
+            },
+            "c": {
+              "S": "red"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "b"
+            },
+            "sk": {
+              "N": "1"
+            },
+            "c": {
+              "S": "red"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 9,
+      "phase": "setup",
+      "service": "dynamodb",
+      "operation": "PutItem",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.PutItem",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}",
+          "Item": {
+            "pk": {
+              "S": "b"
+            },
+            "sk": {
+              "N": "2"
+            },
+            "c": {
+              "S": "red"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a'",
+          "Limit": 2,
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "1"
+              },
+              "c": {
+                "S": "red"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "2"
+              },
+              "c": {
+                "S": "blue"
+              }
+            }
+          ],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "sk": {
+              "N": "2"
+            },
+            "pk": {
+              "S": "a"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a'",
+          "Limit": 2,
+          "ConsistentRead": true,
+          "NextToken": "{{tok1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "3"
+              },
+              "c": {
+                "S": "red"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "4"
+              },
+              "c": {
+                "S": "blue"
+              }
+            }
+          ],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "sk": {
+              "N": "4"
+            },
+            "pk": {
+              "S": "a"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a'",
+          "Limit": 2,
+          "ConsistentRead": true,
+          "NextToken": "{{tok2}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "5"
+              },
+              "c": {
+                "S": "red"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'b'",
+          "Limit": 2,
+          "ConsistentRead": true,
+          "NextToken": "{{tok1}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "NextToken does not match request"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a'",
+          "Limit": 3,
+          "ConsistentRead": true,
+          "NextToken": "{{tok1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "3"
+              },
+              "c": {
+                "S": "red"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "4"
+              },
+              "c": {
+                "S": "blue"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "5"
+              },
+              "c": {
+                "S": "red"
+              }
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT pk, sk FROM \"{{t}}\"",
+          "Limit": 3,
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "<shaped-not-asserted>"
+              },
+              "sk": {
+                "N": "<shaped-not-asserted>"
+              }
+            },
+            {
+              "pk": {
+                "S": "<shaped-not-asserted>"
+              },
+              "sk": {
+                "N": "<shaped-not-asserted>"
+              }
+            },
+            {
+              "pk": {
+                "S": "<shaped-not-asserted>"
+              },
+              "sk": {
+                "N": "<shaped-not-asserted>"
+              }
+            }
+          ],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "pk": {
+              "S": "<shaped-not-asserted>"
+            },
+            "sk": {
+              "N": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Items[0].pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.Items[0].sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          },
+          {
+            "path": "$.Items[1].pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.Items[1].sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          },
+          {
+            "path": "$.Items[2].pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.Items[2].sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          },
+          {
+            "path": "$.LastEvaluatedKey.pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.LastEvaluatedKey.sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT pk, sk FROM \"{{t}}\"",
+          "Limit": 3,
+          "ConsistentRead": true,
+          "NextToken": "{{scan_page_1}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "<shaped-not-asserted>"
+              },
+              "sk": {
+                "N": "<shaped-not-asserted>"
+              }
+            },
+            {
+              "pk": {
+                "S": "<shaped-not-asserted>"
+              },
+              "sk": {
+                "N": "<shaped-not-asserted>"
+              }
+            },
+            {
+              "pk": {
+                "S": "<shaped-not-asserted>"
+              },
+              "sk": {
+                "N": "<shaped-not-asserted>"
+              }
+            }
+          ],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "pk": {
+              "S": "<shaped-not-asserted>"
+            },
+            "sk": {
+              "N": "<shaped-not-asserted>"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Items[0].pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.Items[0].sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          },
+          {
+            "path": "$.Items[1].pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.Items[1].sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          },
+          {
+            "path": "$.Items[2].pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.Items[2].sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          },
+          {
+            "path": "$.LastEvaluatedKey.pk.S",
+            "policy": "shape:regex:^(a|b)$"
+          },
+          {
+            "path": "$.LastEvaluatedKey.sk.N",
+            "policy": "shape:regex:^(1|2|3|4|5)$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT pk, sk FROM \"{{t}}\"",
+          "Limit": 3,
+          "ConsistentRead": true,
+          "NextToken": "{{scan_page_2}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "b"
+              },
+              "sk": {
+                "N": "1"
+              }
+            },
+            {
+              "pk": {
+                "S": "b"
+              },
+              "sk": {
+                "N": "2"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "1"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "2"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "3"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "4"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "5"
+              }
+            }
+          ],
+          "LastEvaluatedKey": null,
+          "NextToken": null
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Items",
+            "policy": "shape:pages-exact:15,16"
+          },
+          {
+            "path": "$.NextToken",
+            "policy": "expect_absent"
+          },
+          {
+            "path": "$.LastEvaluatedKey",
+            "policy": "expect_absent"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a' AND c = 'green'",
+          "Limit": 2,
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "sk": {
+              "N": "2"
+            },
+            "pk": {
+              "S": "a"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a' AND c = 'green'",
+          "Limit": 2,
+          "ConsistentRead": true,
+          "NextToken": "{{tok7}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "sk": {
+              "N": "4"
+            },
+            "pk": {
+              "S": "a"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 20,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a' ORDER BY sk DESC",
+          "Limit": 2,
+          "ConsistentRead": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Items": [
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "5"
+              },
+              "c": {
+                "S": "red"
+              }
+            },
+            {
+              "pk": {
+                "S": "a"
+              },
+              "sk": {
+                "N": "4"
+              },
+              "c": {
+                "S": "blue"
+              }
+            }
+          ],
+          "NextToken": "<shaped-not-asserted>",
+          "LastEvaluatedKey": {
+            "sk": {
+              "N": "4"
+            },
+            "pk": {
+              "S": "a"
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$.NextToken",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 21,
+      "phase": "task",
+      "service": "dynamodb",
+      "operation": "ExecuteStatement",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.ExecuteStatement",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "Statement": "SELECT * FROM \"{{t}}\" WHERE pk = 'a'",
+          "Limit": 2,
+          "ConsistentRead": true,
+          "NextToken": "not-a-token"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.validate#ValidationException",
+          "message": "Invalid NextToken"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Table.TableStatus",
+        "until": [
+          "ACTIVE"
+        ],
+        "delay": 2,
+        "max_attempts": 60
+      },
+      "optional": true
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "dynamodb",
+      "operation": "DescribeTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "DynamoDB_20120810.DescribeTable",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "TableName": "{{t}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "delay": 3,
+        "max_attempts": 60
+      },
+      "expect_status": 400
+    }
+  ]
+}

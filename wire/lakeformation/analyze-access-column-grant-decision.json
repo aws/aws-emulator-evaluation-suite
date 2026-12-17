@@ -1,0 +1,620 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lakeformation-analyze-access-column-grant-decision",
+  "scenario": "analyze-access-column-grant-decision",
+  "task": "Grant an IAM role SELECT on one column of a two-column Glue table whose database sets no default table permissions, then analyze that role's access to the table: the decision names SELECT as the only authorized action, limits it to the granted column and lists the explicit column grant as the contributing permission. After the grant is revoked the same analysis authorizes nothing and lists no contributing grant, and analyzing a table name that was never created is refused with InvalidInputException and the message Table not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "lakeformation",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lakeformation"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c7",
+    "concern:negative-classes",
+    "concern:representation",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "analyzed_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lfaa-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "catalog_db",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_lfaa_db_",
+      "suffix_length": 8
+    },
+    {
+      "name": "orders_table",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_lfaa_tbl_",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_table",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_probe_lfaa_none_",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{analyzed_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"glue.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+          "Description": "role whose catalog access is analyzed"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseInput": {
+            "Name": "{{catalog_db}}",
+            "Description": "database for access analysis",
+            "CreateTableDefaultPermissions": []
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "glue",
+      "operation": "CreateTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.CreateTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{catalog_db}}",
+          "TableInput": {
+            "Name": "{{orders_table}}",
+            "TableType": "EXTERNAL_TABLE",
+            "Parameters": {
+              "classification": "json"
+            },
+            "StorageDescriptor": {
+              "Columns": [
+                {
+                  "Name": "region",
+                  "Type": "string"
+                },
+                {
+                  "Name": "amount",
+                  "Type": "int"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "lakeformation",
+      "operation": "ListPermissions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/ListPermissions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Principal": {
+            "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+          },
+          "Resource": {
+            "Table": {
+              "DatabaseName": "{{catalog_db}}",
+              "Name": "{{orders_table}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "GrantPermissions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/GrantPermissions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Principal": {
+            "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+          },
+          "Resource": {
+            "TableWithColumns": {
+              "DatabaseName": "{{catalog_db}}",
+              "Name": "{{orders_table}}",
+              "ColumnNames": [
+                "region"
+              ]
+            }
+          },
+          "Permissions": [
+            "SELECT"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "AnalyzeAccess",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/AnalyzeAccess",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Principal": {
+            "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+          },
+          "Resource": {
+            "Table": {
+              "DatabaseName": "{{catalog_db}}",
+              "Name": "{{orders_table}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccessDecision": {
+            "AuthorizedActions": [
+              "SELECT"
+            ],
+            "ContributingGrants": [
+              {
+                "Actions": [
+                  "SELECT"
+                ],
+                "Condition": null,
+                "IssuingSource": "EXPLICITLY_GRANTED",
+                "MetadataMap": {
+                  "contribution": "ALLOW_PARTIALLY",
+                  "issuingReason": "Explicitly Granted : Partial column grant on a table",
+                  "issuer": "{{account}}",
+                  "policyType": "Allow"
+                },
+                "Principal": {
+                  "AttributeCondition": null,
+                  "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+                },
+                "Resource": {
+                  "AnyResource": null,
+                  "Catalog": null,
+                  "DataCellsFilter": null,
+                  "DataLocation": null,
+                  "Database": null,
+                  "LFTag": null,
+                  "LFTagExpression": null,
+                  "LFTagPolicy": null,
+                  "MaskingPolicy": null,
+                  "RLSPolicy": null,
+                  "Table": null,
+                  "TableWithColumns": {
+                    "CatalogId": "{{account}}",
+                    "ColumnNames": [
+                      "region"
+                    ],
+                    "ColumnWildcard": null,
+                    "DatabaseName": "{{catalog_db}}",
+                    "Name": "{{orders_table}}"
+                  },
+                  "UserDefinedFunction": null
+                }
+              }
+            ],
+            "ContributingRLS": null,
+            "MetadataMap": null,
+            "Principal": {
+              "AttributeCondition": null,
+              "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+            },
+            "SelectActionDetails": {
+              "AuthorizedColumns": [
+                "region"
+              ],
+              "CellFilters": null,
+              "IsCellFiltering": false,
+              "IsColumnFiltering": true,
+              "IsPartialAccess": true,
+              "IsRowFiltering": false,
+              "RowFilter": null
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "RevokePermissions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/RevokePermissions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Principal": {
+            "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+          },
+          "Resource": {
+            "TableWithColumns": {
+              "DatabaseName": "{{catalog_db}}",
+              "Name": "{{orders_table}}",
+              "ColumnNames": [
+                "region"
+              ]
+            }
+          },
+          "Permissions": [
+            "SELECT"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "AnalyzeAccess",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/AnalyzeAccess",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Principal": {
+            "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+          },
+          "Resource": {
+            "Table": {
+              "DatabaseName": "{{catalog_db}}",
+              "Name": "{{orders_table}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AccessDecision": {
+            "AuthorizedActions": [],
+            "ContributingGrants": null,
+            "ContributingRLS": null,
+            "MetadataMap": null,
+            "Principal": {
+              "AttributeCondition": null,
+              "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+            },
+            "SelectActionDetails": null
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "lakeformation",
+      "operation": "AnalyzeAccess",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/AnalyzeAccess",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Principal": {
+            "DataLakePrincipalIdentifier": "arn:aws:iam::{{account}}:role/{{analyzed_role}}"
+          },
+          "Resource": {
+            "Table": {
+              "DatabaseName": "{{catalog_db}}",
+              "Name": "{{absent_table}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Message": "Table not found."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidInputException(:.*)?$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteTable",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteTable",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "DatabaseName": "{{catalog_db}}",
+          "Name": "{{orders_table}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "glue",
+      "operation": "DeleteDatabase",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSGlue.DeleteDatabase",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{catalog_db}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{analyzed_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

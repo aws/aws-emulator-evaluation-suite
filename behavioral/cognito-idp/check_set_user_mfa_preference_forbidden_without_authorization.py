@@ -57,7 +57,7 @@ def run(ctx) -> None:
     m2m_client_secret = m2m_client["ClientSecret"]
 
     m2m_token = _get_client_credentials_token(
-        ctx, domain, m2m_client_id, m2m_client_secret, f"{resource_server_id}/read"
+        ctx, pool_id, domain, m2m_client_id, m2m_client_secret, f"{resource_server_id}/read"
     )
 
     code, message = _error(
@@ -115,22 +115,21 @@ def _error(fn):
 
 
 def _get_client_credentials_token(
-    ctx, domain: str, client_id: str, client_secret: str, scope: str
+    ctx, pool_id: str, domain: str, client_id: str, client_secret: str, scope: str
 ) -> str:
     """Even after the domain reports ACTIVE, its hosted endpoint may take minutes to answer
     over HTTPS, so poll the token endpoint itself until the check's budget (less 30 s for
     the rest of the check) runs out. A 404 (domain still propagating) and transport errors
     retry for that whole window; 5xx answers retry at most 10 times."""
-    token_url = f"https://{domain}.auth.{ctx.region}.amazoncognito.com/oauth2/token"
-    verify = ctx.http_verify
-    tls = ssl.create_default_context(cafile=verify if isinstance(verify, str) else None)
+    token_url = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token"})["token_endpoint"]
+    tls = _tls(ctx.http_verify)
     body = urlencode({"grant_type": "client_credentials", "scope": scope}).encode()
     basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-    deadline = time.monotonic() + ctx.time_left() - 30.0
+    deadline = time.monotonic() + (ctx.time_left() or 900.0) - 30.0
     server_errors = 0
     last_err: Exception | None = None
     while time.monotonic() < deadline:
-        req = urllib.request.Request(token_url, data=body, method="POST")  # customer-built AWS host
+        req = urllib.request.Request(token_url, data=body, method="POST")
         req.add_header("Authorization", f"Basic {basic}")
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
         try:
@@ -149,6 +148,31 @@ def _get_client_credentials_token(
             last_err = e
         time.sleep(5.0)
     raise AssertionError(f"token endpoint for {domain} never became reachable: {last_err}")
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

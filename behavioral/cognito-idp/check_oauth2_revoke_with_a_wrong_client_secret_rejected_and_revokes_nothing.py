@@ -63,7 +63,9 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix)
     ctx.on_cleanup(_drop(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                          "ResourceNotFoundException", "InvalidParameterException"))
-    base = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com"
+    hosted = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token",
+                                    "revocation_endpoint": "/oauth2/revoke"})
+    token_url, revoke_url = hosted["token_endpoint"], hosted["revocation_endpoint"]
 
     user = ctx.unique_name("sim2real-rvsecret-user-")
     password = f"Pw-{uuid.uuid4().hex}-bB2!"
@@ -86,14 +88,14 @@ def run(ctx) -> None:
     real, wrong = (client_id, secret), (client_id, forged)
 
     def refresh() -> tuple[int, dict, bytes]:
-        return _send(tls, f"{base}/oauth2/token",
+        return _send(tls, token_url,
                      {"grant_type": "refresh_token", "refresh_token": token}, real)
 
     # The refresh grant works before anything is revoked; it also waits for the hostname.
     status, _, raw = _await(ctx, refresh, 200)
     assert "access_token" in _json(raw), f"the refresh grant answered members {sorted(_json(raw))!r}"
 
-    status, headers, raw = _send(tls, f"{base}/oauth2/revoke", {"token": token}, wrong)
+    status, headers, raw = _send(tls, revoke_url, {"token": token}, wrong)
     seen = (status, _media(headers), _safe(_json(raw)))
     want = (401, "application/json", {"error": "invalid_client",
                                       "error_description": "Invalid client credentials in request"})
@@ -104,7 +106,7 @@ def run(ctx) -> None:
         f"after the refused revoke the refresh grant answered HTTP {status} {_safe(_json(raw))!r}"
     )
 
-    status, _, raw = _send(tls, f"{base}/oauth2/revoke", {"token": token}, real)
+    status, _, raw = _send(tls, revoke_url, {"token": token}, real)
     assert (status, raw) == (200, b""), (
         f"revoke with the real secret answered HTTP {status} with a {len(raw)}-byte body {raw[:80]!r}"
     )
@@ -124,7 +126,7 @@ def run(ctx) -> None:
 def _send(tls: ssl.SSLContext, url: str, form: dict, basic: tuple[str, str]):
     """One form POST with Basic client authentication: (status, lowercased headers, raw body)."""
     auth = base64.b64encode(":".join(basic).encode()).decode()
-    req = urllib.request.Request(  # customer-built AWS host
+    req = urllib.request.Request(
         url, data=urllib.parse.urlencode(form).encode(), method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded",
                  "Authorization": f"Basic {auth}"})
@@ -197,6 +199,22 @@ def _drop(delete, *gone: str):
                 raise
 
     return call
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
 
 
 if __name__ == "__main__":

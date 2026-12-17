@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -42,7 +43,10 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix)
     ctx.on_cleanup(_teardown(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                              "ResourceNotFoundException", "InvalidParameterException"))
-    origin = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com"
+    hosted = _hosted(ctx, pool_id, {"token_endpoint": "/oauth2/token",
+                                    "revocation_endpoint": "/oauth2/revoke"})
+    token_url, revoke_url = hosted["token_endpoint"], hosted["revocation_endpoint"]
+    tls = _tls(ctx.http_verify)
 
     user = ctx.unique_name("sim2real-revoke-user-")
     idp.admin_create_user(UserPoolId=pool_id, Username=user, MessageAction="SUPPRESS")
@@ -59,7 +63,7 @@ def run(ctx) -> None:
     doomed, kept = sign_in(), sign_in()
 
     def refresh(token: str) -> tuple[int, bytes]:
-        return _form(f"{origin}/oauth2/token",
+        return _form(tls, token_url,
                      {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": token})
 
     # Positive control before the revoke, which also waits until the new hostname serves.
@@ -70,7 +74,7 @@ def run(ctx) -> None:
     )
 
     revoke = {"token": doomed, "client_id": client_id}
-    status, raw = _form(f"{origin}/oauth2/revoke", revoke)
+    status, raw = _form(tls, revoke_url, revoke)
     assert (status, raw) == (200, b""), f"revoking the refresh token returned HTTP {status!r} {raw[:200]!r}"
 
     status, raw = refresh(doomed)
@@ -90,19 +94,19 @@ def run(ctx) -> None:
         "GetUser refused the unrevoked session's fresh access token"
     )
 
-    status, raw = _form(f"{origin}/oauth2/revoke", revoke)
+    status, raw = _form(tls, revoke_url, revoke)
     assert (status, raw) == (200, b""), (
         f"revoking an already revoked token returned HTTP {status!r} {raw[:200]!r}, expected 200 empty"
     )
 
 
-def _form(url: str, fields: dict) -> tuple[int, bytes]:
+def _form(tls, url: str, fields: dict) -> tuple[int, bytes]:
     """POST url-encoded ``fields``; returns the status and the raw body."""
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(),  # customer-built AWS host
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(),
                                  method="POST",
                                  headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=tls) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as err:
         return err.code, err.read()
@@ -157,6 +161,31 @@ def _teardown(undo, *not_found: str):
             raise
 
     return run_undo
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
+
+
+def _tls(verify) -> ssl.SSLContext:
+    """The TLS context ``ctx.http_verify`` asks for: a CA bundle, unverified, or the default."""
+    if verify is False:
+        return ssl._create_unverified_context()
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
 
 
 if __name__ == "__main__":

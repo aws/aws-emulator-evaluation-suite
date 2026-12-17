@@ -1,6 +1,7 @@
 """oauth2-authorize-with-an-undefined-resource-server-scope-rejected."""
 from __future__ import annotations
 
+import json
 import re
 import socket
 import ssl
@@ -65,7 +66,9 @@ def run(ctx) -> None:
     idp.create_user_pool_domain(UserPoolId=pool_id, Domain=prefix, ManagedLoginVersion=1)
     ctx.on_cleanup(_forget(lambda: idp.delete_user_pool_domain(UserPoolId=pool_id, Domain=prefix),
                            "ResourceNotFoundException", "InvalidParameterException"))
-    origin = f"https://{prefix}.auth.{ctx.region}.amazoncognito.com"
+    authorize_url = _hosted(ctx, pool_id, {"authorization_endpoint": "/oauth2/authorize"})[
+        "authorization_endpoint"]
+    origin = authorize_url.removesuffix("/oauth2/authorize")
     opener = _opener(ctx.http_verify)
 
     def authorize(scope: str) -> tuple[int, urllib.parse.SplitResult]:
@@ -123,7 +126,7 @@ def _get(opener, url: str) -> tuple[int, str]:
     """GET ``url`` once: (status, Location header or '')."""
     for attempt in range(6):
         try:
-            with opener.open(url, timeout=30) as resp:  # customer-built AWS host
+            with opener.open(url, timeout=30) as resp:
                 return resp.status, resp.headers.get("Location") or ""
         except urllib.error.HTTPError as err:
             return err.code, err.headers.get("Location") or ""
@@ -168,6 +171,22 @@ def _forget(delete, *gone: str):
                 raise
 
     return call
+
+
+def _hosted(ctx, pool_id: str, paths: dict) -> dict:
+    """The pool's discovery-document endpoints, each ending in its ``paths`` value, to dial."""
+    issuer = ctx.service_url(f"https://cognito-idp.{ctx.region}.amazonaws.com") + f"/{pool_id}"
+    with urllib.request.urlopen(f"{issuer}/.well-known/openid-configuration", timeout=30,
+                                context=_tls(ctx.http_verify)) as resp:
+        doc = json.loads(resp.read().decode() or "{}")
+    urls = {}
+    for field, path in paths.items():
+        published = doc.get(field)
+        assert isinstance(published, str) and published.endswith(path), (
+            f"the pool's discovery document names {field} {published!r}"
+        )
+        urls[field] = ctx.endpoint_url(published)
+    return urls
 
 
 if __name__ == "__main__":

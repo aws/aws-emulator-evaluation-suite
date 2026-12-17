@@ -310,6 +310,13 @@ def _teardown(ctx, stack: str, staging: str, toolkit: str, qualifier: str,
             try:
                 kms.schedule_key_deletion(KeyId=state["key_id"], PendingWindowInDays=7)
             except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "KMSInvalidStateException":
+                    try:
+                        _key_state = kms.describe_key(KeyId=state["key_id"])["KeyMetadata"]["KeyState"]
+                    except Exception:
+                        raise exc
+                    if _key_state not in ("PendingDeletion", "PendingReplicaDeletion"):
+                        raise
                 if exc.response["Error"]["Code"] != "KMSInvalidStateException":
                     raise
     if errors:

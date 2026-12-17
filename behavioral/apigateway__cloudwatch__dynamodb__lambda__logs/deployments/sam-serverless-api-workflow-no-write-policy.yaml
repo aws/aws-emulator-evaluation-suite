@@ -1,0 +1,120 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  The failure-injection variant of sam-serverless-api-workflow.yaml. The DynamoDBCrudPolicy policy
+  template is replaced by a hand-written statement that permits dynamodb:DescribeTable on the same
+  table and nothing else.
+
+# The whole diff is the Writer's Policies block:
+#   - DynamoDBCrudPolicy: {TableName: !Ref TableName}      # expands to PutItem/GetItem/Query/...
+#   + Statement: [{Effect: Allow, Action: [dynamodb:DescribeTable], Resource: <the same table>}]
+#
+# So the transform still has to synthesize a role, a permission, a deployment and a stage - the
+# request still REACHES the function - and the only thing missing is the one action the handler needs.
+# That is what makes the pair of assertions necessary: the API answers a server-error status, the
+# function's log stream names `dynamodb:PutItem` as the denied action, and the table is asserted EMPTY
+# through DynamoDB's own API. An emulator that expands the transform but does not evaluate the
+# generated role writes the item anyway and returns 200.
+
+Parameters:
+  TableName:
+    Type: String
+  FunctionName:
+    Type: String
+  ApiName:
+    Type: String
+  StageName:
+    Type: String
+    Default: live
+  EnvMarker:
+    Type: String
+    Default: denied
+
+Resources:
+  Items:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      TableName: !Ref TableName
+      PrimaryKey:
+        Name: pk
+        Type: String
+
+  OrdersApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Ref ApiName
+      StageName: !Ref StageName
+      OpenApiVersion: '3.0.1'
+      EndpointConfiguration:
+        Type: REGIONAL
+
+  WriterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${FunctionName}'
+      RetentionInDays: 1
+
+  Writer:
+    Type: AWS::Serverless::Function
+    DependsOn:
+      - WriterLogGroup
+    Properties:
+      FunctionName: !Ref FunctionName
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TableName
+          ENV_MARKER: !Ref EnvMarker
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DescribeTable
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}'
+      Events:
+        PutOrder:
+          Type: Api
+          Properties:
+            RestApiId: !Ref OrdersApi
+            Path: /orders
+            Method: post
+      InlineCode: |
+        import json
+        import os
+
+        import boto3
+
+        ddb = boto3.client('dynamodb')
+
+
+        def handler(event, context):
+            table = os.environ['TABLE_NAME']
+            body = json.loads(event.get('body') or '{}')
+            order_id = body['orderId']
+            ddb.put_item(TableName=table, Item={
+                'pk': {'S': order_id},
+                'note': {'S': body.get('note', '')},
+                'marker': {'S': os.environ['ENV_MARKER']},
+            })
+            print(json.dumps({
+                'event': 'order.written',
+                'orderId': order_id,
+                'marker': os.environ['ENV_MARKER'],
+                'requestId': context.aws_request_id,
+            }))
+            return {'statusCode': 200, 'body': json.dumps({'orderId': order_id})}
+
+Outputs:
+  ApiId:
+    Value: !Ref OrdersApi
+  StageUrl:
+    Value: !Sub 'https://${OrdersApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+  WriterFunctionName:
+    Value: !Ref Writer
+  TableNameOut:
+    Value: !Ref Items
+  LogGroupName:
+    Value: !Ref WriterLogGroup

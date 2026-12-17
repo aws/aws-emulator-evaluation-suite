@@ -1,0 +1,299 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "acme-domain-validation-update-subdomains-scope-enum",
+  "scenario": "acme-domain-validation-update-subdomains-scope-enum",
+  "task": "UpdateAcmeDomainValidation refuses a DomainScope Subdomains value outside ENABLED and DISABLED as invalid input before it looks the validation up, while the same update with Subdomains ENABLED passes that check and is refused only because the endpoint holds no validation under that ARN.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "acm",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.acm"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "ep_label",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dvupd-ep-",
+      "suffix_length": 10
+    },
+    {
+      "name": "ep_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real_dvupd_",
+      "suffix_length": 16
+    },
+    {
+      "name": "dv_id",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-dvupd-",
+      "suffix_length": 10
+    },
+    {
+      "name": "ep_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.AcmeEndpointArn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "acm",
+      "operation": "CreateAcmeEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.CreateAcmeEndpoint",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "IdempotencyToken": "{{ep_token}}",
+          "AuthorizationBehavior": "PRE_APPROVED",
+          "Contact": "NOT_REQUIRED",
+          "CertificateAuthority": {
+            "PublicCertificateAuthority": {
+              "AllowedKeyAlgorithms": [
+                "RSA_2048"
+              ]
+            }
+          },
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "{{ep_label}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "AcmeEndpointArn": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$.AcmeEndpointArn",
+            "policy": "shape:regex:^arn:aws[a-z-]*:acm:{{region}}:{{account}}:acme-endpoint/[a-zA-Z0-9-]+$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "acm",
+      "operation": "DescribeAcmeEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.DescribeAcmeEndpoint",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AcmeEndpointArn": "{{ep_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.AcmeEndpoint.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "acm",
+      "operation": "UpdateAcmeDomainValidation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.UpdateAcmeDomainValidation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AcmeDomainValidationArn": "{{ep_arn}}/acme-domain-validation/{{dv_id}}",
+          "PrevalidationOptions": {
+            "DnsPrevalidation": {
+              "DomainScope": {
+                "ExactDomain": "ENABLED",
+                "Subdomains": "ALL",
+                "Wildcards": "DISABLED"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value 'ALL' at 'prevalidationOptions.dnsPrevalidation.domainScope.subdomains' failed to satisfy constraint: Member must satisfy enum value set: [ENABLED, DISABLED]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "acm",
+      "operation": "UpdateAcmeDomainValidation",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.UpdateAcmeDomainValidation",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AcmeDomainValidationArn": "{{ep_arn}}/acme-domain-validation/{{dv_id}}",
+          "PrevalidationOptions": {
+            "DnsPrevalidation": {
+              "DomainScope": {
+                "ExactDomain": "ENABLED",
+                "Subdomains": "ENABLED",
+                "Wildcards": "DISABLED"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Could not find ACME domain validation {{ep_arn}}/acme-domain-validation/{{dv_id}}."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "ignore": [
+          "$.ResponseMetadata"
+        ],
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "teardown",
+      "service": "acm",
+      "operation": "DeleteAcmeEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "CertificateManager.DeleteAcmeEndpoint",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "AcmeEndpointArn": "{{ep_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}
