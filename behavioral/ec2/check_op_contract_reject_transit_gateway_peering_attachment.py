@@ -12,7 +12,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """RejectTransitGatewayPeeringAttachment with DryRun fails with DryRunOperation and its exact message;
     without DryRun it moves a same-account pendingAcceptance peering attachment to "rejecting" and then

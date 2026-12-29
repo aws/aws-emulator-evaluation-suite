@@ -42,13 +42,13 @@ def run(ctx) -> None:
         }
     )
 
+    locked = {"job": None, "rp": None}
     cfn.create_stack(
         StackName=stack_name,
         TemplateBody=template,
         Parameters=[{"ParameterKey": "VaultName", "ParameterValue": locked_vault_name}],
         Tags=[{"Key": "sim2real:managed", "Value": "true"}, {"Key": "sim2real:prefix", "Value": "sim2real-backup"}],
     )
-    locked = {"job": None, "rp": None}
     ctx.on_cleanup(lambda: _teardown_locked_stack(backup, cfn, stack_name, locked_vault_name, locked))
     cfn.get_waiter("stack_create_complete").wait(StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 1800})
 
@@ -62,16 +62,17 @@ def run(ctx) -> None:
     _table_name, table_arn = _create_dynamodb_table(ctx)
 
     # Locked vault: back up the table with a lifecycle that satisfies MinRetentionDays.
-    started_locked = _start_backup_job_retrying(
+    def _track(started):
+        locked["job"], locked["rp"] = started["BackupJobId"], started.get("RecoveryPointArn")
+
+    locked_job = _backup_job_completed(
         backup,
+        _track,
         BackupVaultName=locked_vault_name,
         ResourceArn=table_arn,
         IamRoleArn=role_arn,
         Lifecycle={"DeleteAfterDays": 1},
-        timeout_s=90.0,
     )
-    locked["job"], locked["rp"] = started_locked["BackupJobId"], started_locked.get("RecoveryPointArn")
-    locked_job = _wait_backup_job_completed(backup, started_locked["BackupJobId"])
     locked_rp_arn = locked_job["RecoveryPointArn"]
     locked["rp"] = locked_rp_arn
 
@@ -101,14 +102,13 @@ def run(ctx) -> None:
     )
     ctx.on_cleanup(lambda: backup.delete_backup_vault(BackupVaultName=plain_vault_name))
 
-    started_plain = _start_backup_job_retrying(
+    plain_job = _backup_job_completed(
         backup,
+        lambda _started: None,
         BackupVaultName=plain_vault_name,
         ResourceArn=table_arn,
         IamRoleArn=role_arn,
-        timeout_s=90.0,
     )
-    plain_job = _wait_backup_job_completed(backup, started_plain["BackupJobId"])
     plain_rp_arn = plain_job["RecoveryPointArn"]
 
     backup.delete_recovery_point(BackupVaultName=plain_vault_name, RecoveryPointArn=plain_rp_arn)
@@ -128,33 +128,48 @@ def _teardown_locked_stack(backup, cfn, stack_name, vault_name, locked) -> None:
     """Teardown inside the lock's ChangeableForDays grace window: drop the lock, delete the
     retained recovery point and wait until it is gone, then delete the stack and wait for it, so a
     vault that still holds a recovery point never leaves the stack in DELETE_FAILED."""
-    _best_effort(lambda: backup.delete_backup_vault_lock_configuration(BackupVaultName=vault_name))
-    if locked["job"]:
-        _best_effort(lambda: backup.stop_backup_job(BackupJobId=locked["job"]))
-        _poll_until(
-            lambda: backup.describe_backup_job(BackupJobId=locked["job"])["State"],
-            lambda state: state in ("COMPLETED", "FAILED", "ABORTED", "EXPIRED", "PARTIAL"),
-            timeout_s=600.0,
-            interval_s=10.0,
-        )
-    rp_arn = locked["rp"]
-    if rp_arn:
-        _best_effort(lambda: backup.delete_recovery_point(BackupVaultName=vault_name, RecoveryPointArn=rp_arn))
-        _poll_until(
-            lambda: _describe_rp_error(backup, vault_name, rp_arn)[0],
-            lambda code_: code_ == "ResourceNotFoundException",
-            timeout_s=120.0,
-            interval_s=5.0,
-        )
-    cfn.delete_stack(StackName=stack_name)
-    cfn.get_waiter("stack_delete_complete").wait(StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 150})
+    try:
+        _unless(lambda: backup.delete_backup_vault_lock_configuration(BackupVaultName=vault_name),
+                "ResourceNotFoundException")
+        if locked["job"]:
+            if backup.describe_backup_job(BackupJobId=locked["job"])["State"] not in _JOB_TERMINAL:
+                # A job that ends between the read and the stop refuses it; the poll below settles it.
+                _unless(lambda: backup.stop_backup_job(BackupJobId=locked["job"]), "InvalidRequestException")
+            _poll_until(
+                lambda: backup.describe_backup_job(BackupJobId=locked["job"])["State"],
+                lambda state: state in ("COMPLETED", "FAILED", "ABORTED", "EXPIRED", "PARTIAL"),
+                timeout_s=600.0,
+                interval_s=10.0,
+            )
+        rp_arn = locked["rp"]
+        if rp_arn:
+            _unless(lambda: backup.delete_recovery_point(BackupVaultName=vault_name, RecoveryPointArn=rp_arn),
+                    "ResourceNotFoundException")
+            _poll_until(
+                lambda: _describe_rp_error(backup, vault_name, rp_arn)[0],
+                lambda code_: code_ == "ResourceNotFoundException",
+                timeout_s=120.0,
+                interval_s=5.0,
+            )
+    finally:
+        # Runs even when a step above raised, so the stack never outlives a failed teardown step.
+        cfn.delete_stack(StackName=stack_name)
+        cfn.get_waiter("stack_delete_complete").wait(StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 150})
 
 
-def _best_effort(fn) -> None:
+#: The states a backup job ends in.
+_JOB_TERMINAL = ("COMPLETED", "FAILED", "ABORTED", "EXPIRED", "PARTIAL")
+
+
+def _unless(fn, code: str) -> None:
+    """Call fn(); a ClientError with this one code is the outcome already reached, any other raises."""
+    from botocore.exceptions import ClientError
+
     try:
         fn()
-    except Exception:  # noqa: BLE001 - best-effort teardown only
-        pass
+    except ClientError as e:
+        if e.response["Error"]["Code"] != code:
+            raise
 
 
 def _error(fn):
@@ -245,15 +260,35 @@ def _start_backup_job_retrying(backup, *, timeout_s: float, **kwargs):
     raise AssertionError(f"StartBackupJob never succeeded within {timeout_s}s: {last_exc}")
 
 
-def _wait_backup_job_completed(backup, job_id: str, timeout_s: float = 1800.0):
-    resp = _poll_until(
-        lambda: backup.describe_backup_job(BackupJobId=job_id),
-        lambda r: r["State"] in ("COMPLETED", "FAILED", "ABORTED", "EXPIRED", "PARTIAL"),
-        timeout_s=timeout_s,
-        interval_s=5.0,
-    )
-    assert resp["State"] == "COMPLETED", f"backup job ended in {resp['State']}: {resp.get('StatusMessage')}"
-    return resp
+#: Backup job failures of a just-created table or role, which a new job outlives.
+_RETRYABLE_JOB_FAILURES = (
+    "Please retry later",
+    "The security token included in the request is invalid",
+)
+
+
+def _backup_job_completed(backup, on_start, *, timeout_s: float = 1800.0, **kwargs):
+    """Start a backup job and wait for it to end; start it again while it fails only because the
+    table or role is still new. ``on_start`` sees every StartBackupJob response."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        started = _start_backup_job_retrying(backup, timeout_s=90.0, **kwargs)
+        on_start(started)
+        resp = _poll_until(
+            lambda: backup.describe_backup_job(BackupJobId=started["BackupJobId"]),
+            lambda r: r["State"] in ("COMPLETED", "FAILED", "ABORTED", "EXPIRED", "PARTIAL"),
+            timeout_s=max(deadline - time.monotonic(), 5.0),
+            interval_s=5.0,
+        )
+        message = resp.get("StatusMessage") or ""
+        if (
+            resp["State"] == "FAILED"
+            and any(t in message for t in _RETRYABLE_JOB_FAILURES)
+            and time.monotonic() < deadline
+        ):
+            continue
+        assert resp["State"] == "COMPLETED", f"backup job ended in {resp['State']}: {message}"
+        return resp
 
 
 if __name__ == "__main__":

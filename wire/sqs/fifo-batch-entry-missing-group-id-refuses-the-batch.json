@@ -1,0 +1,434 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sqs-fifo-batch-entry-missing-group-id-refuses-the-batch",
+  "scenario": "fifo-batch-entry-missing-group-id-refuses-the-batch",
+  "task": "Setup: a FIFO queue without content-based deduplication is created. Graded task: a SendMessageBatch whose second entry carries a deduplication id but no MessageGroupId is answered as AWS answers it, and so is a batch whose only entry has an empty MessageGroupId; a receive then finds the queue empty, so no entry of either batch was stored; the same two entries resent with a group id are both accepted, and a receive returns both bodies in send order with their group and deduplication ids. Teardown: the queue is deleted.",
+  "metadata": {
+    "source": "recorded",
+    "service": "sqs",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.sqs"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "fifo_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sqs-grp-",
+      "suffix_length": 8
+    },
+    {
+      "name": "fifo_url",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.QueueUrl"
+      }
+    },
+    {
+      "name": "first_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.Successful[0].MessageId"
+      }
+    },
+    {
+      "name": "second_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.Successful[1].MessageId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sqs",
+      "operation": "CreateQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.CreateQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueName": "{{fifo_name}}.fifo",
+          "Attributes": {
+            "FifoQueue": "true",
+            "ContentBasedDeduplication": "false",
+            "VisibilityTimeout": "300"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessageBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessageBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{fifo_url}}",
+          "Entries": [
+            {
+              "Id": "first",
+              "MessageBody": "order-line-one",
+              "MessageGroupId": "orders",
+              "MessageDeduplicationId": "line-one"
+            },
+            {
+              "Id": "second",
+              "MessageBody": "order-line-two",
+              "MessageDeduplicationId": "line-two"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "The request must contain the parameter MessageGroupId."
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessageBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessageBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{fifo_url}}",
+          "Entries": [
+            {
+              "Id": "blank",
+              "MessageBody": "order-line-blank",
+              "MessageGroupId": "",
+              "MessageDeduplicationId": "line-blank"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "com.amazon.coral.service#InvalidParameterValueException",
+          "message": "The request must contain the parameter MessageGroupId."
+        },
+        "headers": {
+          "x-amzn-query-error": "InvalidParameterValue;Sender",
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{fifo_url}}",
+          "MaxNumberOfMessages": 10,
+          "WaitTimeSeconds": 2
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "SendMessageBatch",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.SendMessageBatch",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{fifo_url}}",
+          "Entries": [
+            {
+              "Id": "first",
+              "MessageBody": "order-line-one",
+              "MessageGroupId": "orders",
+              "MessageDeduplicationId": "line-one"
+            },
+            {
+              "Id": "second",
+              "MessageBody": "order-line-two",
+              "MessageGroupId": "orders",
+              "MessageDeduplicationId": "line-two"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Successful": [
+            {
+              "Id": "first",
+              "MD5OfMessageBody": "9a1a6d26fd714d7c54ea9bf70e8b161f",
+              "MessageId": "<shaped-not-asserted>",
+              "SequenceNumber": "<shaped-not-asserted>"
+            },
+            {
+              "Id": "second",
+              "MD5OfMessageBody": "a773ad24c4f51341fc9027325a566956",
+              "MessageId": "<shaped-not-asserted>",
+              "SequenceNumber": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Successful[0].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Successful[0].SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.Successful[1].MessageId",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$.Successful[1].SequenceNumber",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sqs",
+      "operation": "ReceiveMessage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.ReceiveMessage",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{fifo_url}}",
+          "MaxNumberOfMessages": 10,
+          "WaitTimeSeconds": 5,
+          "MessageSystemAttributeNames": [
+            "MessageGroupId",
+            "MessageDeduplicationId"
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Messages": [
+            {
+              "Attributes": {
+                "MessageGroupId": "orders",
+                "MessageDeduplicationId": "line-one"
+              },
+              "Body": "order-line-one",
+              "MD5OfBody": "9a1a6d26fd714d7c54ea9bf70e8b161f",
+              "MessageId": "{{first_id}}",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            },
+            {
+              "Attributes": {
+                "MessageGroupId": "orders",
+                "MessageDeduplicationId": "line-two"
+              },
+              "Body": "order-line-two",
+              "MD5OfBody": "a773ad24c4f51341fc9027325a566956",
+              "MessageId": "{{second_id}}",
+              "ReceiptHandle": "<shaped-not-asserted>"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.0",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[0].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Messages[1].ReceiptHandle",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "sqs",
+      "operation": "DeleteQueue",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonSQS.DeleteQueue",
+          "Content-Type": "application/x-amz-json-1.0"
+        },
+        "body": {
+          "QueueUrl": "{{fifo_url}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.0"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

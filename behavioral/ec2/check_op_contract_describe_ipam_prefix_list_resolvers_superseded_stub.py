@@ -8,7 +8,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeIpamPrefixListResolvers answers 200 with one unpaginated list of resolvers carrying an ID
     and State, and DryRun answers DryRunOperation with its exact message."""

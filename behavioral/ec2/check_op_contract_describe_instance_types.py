@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c5", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c5", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeInstanceTypes returns detailed specs for t3.micro and honors DryRun
     for its permission-check contract."""

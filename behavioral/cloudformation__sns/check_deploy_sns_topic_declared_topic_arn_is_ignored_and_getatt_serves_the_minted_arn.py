@@ -68,13 +68,14 @@ def run(ctx) -> None:
             "ViaRef": {"Value": {"Ref": "Notices"}},
         },
     })
+    # Runs after the stack delete, which leaves a topic created under a declared TopicArn behind.
+    ctx.on_cleanup(lambda: sns.delete_topic(
+        TopicArn=f"arn:{sns.meta.partition}:sns:{ctx.region}:{ctx.account}:{topic_name}"))
     stack = ctx.unique_name("sim2real-xsvc-arnro-stack-")
     stack_id = cfn.create_stack(StackName=stack, TemplateBody=template, Tags=_STACK_TAGS)["StackId"]
+    ctx.on_cleanup(lambda: _drop_stack(cfn, stack))
     partition = stack_id.split(":")[1]
     minted = f"arn:{partition}:sns:{ctx.region}:{ctx.account}:{topic_name}"
-    # Runs after the stack delete, which leaves a topic created under a declared TopicArn behind.
-    ctx.on_cleanup(lambda: sns.delete_topic(TopicArn=minted))
-    ctx.on_cleanup(lambda: _drop_stack(cfn, stack))
     status = _settle(cfn, stack)
     assert status == "CREATE_COMPLETE", f"stack ended {status!r}, expected CREATE_COMPLETE"
 

@@ -1,0 +1,302 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "get-clip-stream-name-length-bounds",
+  "scenario": "get-clip-stream-name-length-bounds",
+  "task": "GetClip addresses a stream by a StreamName of exactly 256 characters (the stream's own name, answered with the stream-level no-fragments refusal), while the same name plus one character (257) is refused by request validation before any stream lookup.",
+  "metadata": {
+    "source": "recorded",
+    "service": "kinesis-video-archived-media",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesisvideoarchivedmedia"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kvam-clipname-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "suffix_length": 8
+    },
+    {
+      "name": "ts_start",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": -60
+    },
+    {
+      "name": "ts_end",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": 0
+    },
+    {
+      "name": "stream_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.StreamARN"
+      }
+    },
+    {
+      "name": "data_endpoint",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.DataEndpoint"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "DataRetentionInHours": 1,
+          "MediaType": "video/x-matroska",
+          "Tags": {
+            "sim2real": "get-clip-stream-name-length-bounds"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.StreamInfo.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "GetDataEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/getDataEndpoint",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "APIName": "GET_CLIP"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesis-video-archived-media",
+      "operation": "GetClip",
+      "region": "us-west-2",
+      "endpoint": "{{data_endpoint}}",
+      "input": {
+        "method": "POST",
+        "path": "/getClip",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}",
+          "ClipFragmentSelector": {
+            "FragmentSelectorType": "SERVER_TIMESTAMP",
+            "TimestampRange": {
+              "StartTimestamp": "{{ts_start}}",
+              "EndTimestamp": "{{ts_end}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "No fragments found in the stream for the clip request."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesis-video-archived-media",
+      "operation": "GetClip",
+      "region": "us-west-2",
+      "endpoint": "{{data_endpoint}}",
+      "input": {
+        "method": "POST",
+        "path": "/getClip",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream_name}}x",
+          "ClipFragmentSelector": {
+            "FragmentSelectorType": "SERVER_TIMESTAMP",
+            "TimestampRange": {
+              "StartTimestamp": "{{ts_start}}",
+              "EndTimestamp": "{{ts_end}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'streamName' failed to satisfy constraint: Member must have length less than or equal to 256"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "kinesisvideo",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/deleteStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{stream_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

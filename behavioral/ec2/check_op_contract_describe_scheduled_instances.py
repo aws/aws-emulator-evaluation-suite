@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeScheduledInstances succeeds with no filters (returning whatever purchased
     Scheduled Instances exist, possibly none) and honors DryRun without side effects."""

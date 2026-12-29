@@ -18,7 +18,7 @@ _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 _PERIODS = {"five-minutes", "fifteen-minutes", "one-hour", "three-hours", "one-day", "one-week"}
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-network-performance-subscription")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-network-performance-subscription")
 def run(ctx) -> None:
     """DescribeAwsNetworkPerformanceMetricSubscriptions lists an enabled subscription with its exact
     Source, Destination, Metric, Statistic and Period and stops listing it once disabled; DryRun

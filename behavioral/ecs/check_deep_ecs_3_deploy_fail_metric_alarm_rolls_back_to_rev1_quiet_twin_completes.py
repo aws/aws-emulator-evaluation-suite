@@ -229,6 +229,17 @@ def _teardown_inline(ecs, cluster, services, own) -> None:
 _MANAGED_TAGS = {"sim2real:managed": "true", "sim2real:prefix": "sim2real-behav"}
 
 
+#: DeleteCluster refusals that clear once the cluster's services and tasks are gone.
+_CLUSTER_BUSY = ("ClusterContainsServicesException", "ClusterContainsTasksException", "UpdateInProgressException")
+
+
+def _deadline(ctx, cap_s: float) -> float:
+    """A teardown wait's deadline: cap_s, cut to the time the runner has left for this phase."""
+    left = ctx.time_left()
+    budget = cap_s if left is None else min(cap_s, max(0.0, left - 15.0))
+    return time.monotonic() + budget
+
+
 def _ecs_tags() -> list[dict[str, str]]:
     return [{"key": k, "value": v} for k, v in _MANAGED_TAGS.items()]
 
@@ -383,18 +394,23 @@ def _create_cluster(ctx, ecs, own) -> str:
     ecs.create_cluster(clusterName=name, tags=_ecs_tags())
 
     def _drop_cluster():
-        # Services registered LATER are deleted FIRST (LIFO); wait for them to go INACTIVE, because
-        # DeleteCluster refuses a cluster that still holds a DRAINING service.
-        deadline = time.monotonic() + 600
-        while time.monotonic() < deadline:
+        # Services registered LATER are deleted FIRST (LIFO); DeleteCluster refuses a cluster that
+        # still holds a DRAINING service or a task, so those refusals are retried until the deadline.
+        deadline = _deadline(ctx, 600.0)
+        while True:
+            found = ecs.describe_clusters(clusters=[name]).get("clusters") or [{}]
+            if found[0].get("status", "INACTIVE") == "INACTIVE":
+                return
             try:
                 ecs.delete_cluster(cluster=name)
                 return
             except ClientError as exc:
-                if exc.response.get("Error", {}).get("Code") == "ClusterNotFoundException":
+                code = exc.response.get("Error", {}).get("Code")
+                if code == "ClusterNotFoundException":
                     return
-                time.sleep(10)
-        print(f"ecs cluster {name} not deleted within the teardown deadline")
+                if code not in _CLUSTER_BUSY or time.monotonic() >= deadline:
+                    raise
+            time.sleep(10)
 
     _net(ctx, own, _drop_cluster)
     return name
@@ -417,19 +433,32 @@ def _create_service(ctx, ecs, cluster, td_arn, net, alarm, own) -> str:
         tags=_ecs_tags(),
     )
 
+    def _status():
+        try:
+            found = ecs.describe_services(cluster=cluster, services=[name]).get("services") or [{}]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ClusterNotFoundException":
+                return "INACTIVE"
+            raise
+        return found[0].get("status", "INACTIVE")
+
     def _drop():
-        _swallow(lambda: ecs.update_service(cluster=cluster, service=name, desiredCount=0))
-        _swallow(lambda: ecs.delete_service(cluster=cluster, service=name, force=True))
-        deadline = time.monotonic() + 420
-        while time.monotonic() < deadline:
-            try:
-                found = ecs.describe_services(cluster=cluster, services=[name]).get("services") or [{}]
-            except ClientError:
+        deadline = _deadline(ctx, 420.0)
+        if _status() == "INACTIVE":
+            return
+        try:
+            ecs.update_service(cluster=cluster, service=name, desiredCount=0)
+            ecs.delete_service(cluster=cluster, service=name, force=True)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") not in ("ServiceNotFoundException", "ServiceNotActiveException"):
+                raise
+        while True:
+            status = _status()
+            if status == "INACTIVE":
                 return
-            if found[0].get("status", "INACTIVE") == "INACTIVE":
-                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"ecs service {name} in {cluster} still {status} at the teardown deadline")
             time.sleep(10)
-        print(f"ecs service {name} in {cluster} not INACTIVE within the teardown deadline")
 
     _net(ctx, own, _drop)
     return name

@@ -17,7 +17,7 @@ _METRIC = "aggregate-latency"
 _STATISTIC = "p50"
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-network-performance-subscription")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-network-performance-subscription")
 def run(ctx) -> None:
     """DisableAwsNetworkPerformanceMetricSubscription with DryRun answers DryRunOperation and the enabled
     subscription stays listed; the real call reports Output true and the subscription no longer

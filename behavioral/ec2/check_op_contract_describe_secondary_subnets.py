@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeSecondarySubnets succeeds with no filters (an empty set is expected for
     accounts without RDMA secondary subnets provisioned) and honors DryRun."""

@@ -1,0 +1,479 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "identitystore-create-user-address-type-control-character-rejected",
+  "scenario": "create-user-address-type-control-character-rejected",
+  "task": "CreateUser refuses an Addresses[].Type holding a control character (U+0007) outside the documented character classes with a ValidationException and stores no user, while the same address typed 'home' is accepted and read back.",
+  "metadata": {
+    "source": "real-aws-capture",
+    "service": "identitystore",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.identitystore"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control",
+    "resource:account-singleton:identity-center-instance"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "idc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-idc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "instance_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.InstanceArn"
+      }
+    },
+    {
+      "name": "store_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.IdentityStoreId"
+      }
+    },
+    {
+      "name": "bad_user",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-addrbad-",
+      "suffix_length": 8
+    },
+    {
+      "name": "good_user",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-addrok-",
+      "suffix_length": 8
+    },
+    {
+      "name": "user_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.UserId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "sso-admin",
+      "operation": "CreateInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.CreateInstance",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{idc_name}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "identitystore-wire"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "sso-admin",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.DescribeInstance",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "identitystore",
+      "operation": "CreateUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSIdentityStore.CreateUser",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "IdentityStoreId": "{{store_id}}",
+          "UserName": "{{bad_user}}",
+          "DisplayName": "{{bad_user}}",
+          "Name": {
+            "GivenName": "Jane",
+            "FamilyName": "Doe"
+          },
+          "Addresses": [
+            {
+              "StreetAddress": "123 Any Street",
+              "Locality": "Any Town",
+              "Region": "WA",
+              "PostalCode": "98101",
+              "Country": "US",
+              "Primary": true,
+              "Type": "home\u0007"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "1 validation error detected: Value at 'addresses.1.member.type' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\p{L}\\p{M}\\p{S}\\p{N}\\p{P}\\p{Cf}\\t\\n\\r  　]+"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "identitystore",
+      "operation": "CreateUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSIdentityStore.CreateUser",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "IdentityStoreId": "{{store_id}}",
+          "UserName": "{{good_user}}",
+          "DisplayName": "{{good_user}}",
+          "Name": {
+            "GivenName": "Jane",
+            "FamilyName": "Doe"
+          },
+          "Addresses": [
+            {
+              "StreetAddress": "123 Any Street",
+              "Locality": "Any Town",
+              "Region": "WA",
+              "PostalCode": "98101",
+              "Country": "US",
+              "Primary": true,
+              "Type": "home"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "IdentityStoreId": "{{store_id}}",
+          "Revision": "<shaped-not-asserted>",
+          "UserArn": "<shaped-not-asserted>",
+          "UserId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Revision",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.UserId",
+            "policy": "shape:regex:^([0-9a-f]{10}-|)[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$"
+          },
+          {
+            "path": "$.UserArn",
+            "policy": "shape:regex:^arn:aws:identitystore:::user/([0-9a-f]{10}-|)[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "identitystore",
+      "operation": "DescribeUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSIdentityStore.DescribeUser",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "IdentityStoreId": "{{store_id}}",
+          "UserId": "{{user_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "Addresses": [
+            {
+              "Country": "US",
+              "Locality": "Any Town",
+              "PostalCode": "98101",
+              "Primary": true,
+              "Region": "WA",
+              "StreetAddress": "123 Any Street",
+              "Type": "home"
+            }
+          ],
+          "CreatedAt": "<shaped-not-asserted>",
+          "CreatedBy": "<shaped-not-asserted>",
+          "DisplayName": "{{good_user}}",
+          "IdentityStoreId": "{{store_id}}",
+          "Name": {
+            "FamilyName": "Doe",
+            "GivenName": "Jane"
+          },
+          "Revision": "<shaped-not-asserted>",
+          "UpdatedAt": "<shaped-not-asserted>",
+          "UpdatedBy": "<shaped-not-asserted>",
+          "UserArn": "arn:aws:identitystore:::user/{{user_id}}",
+          "UserId": "{{user_id}}",
+          "UserName": "{{good_user}}",
+          "UserStatus": "ENABLED"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedBy",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.UpdatedBy",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.Revision",
+            "policy": "shape:regex:^[0-9]+$"
+          },
+          {
+            "path": "$.UpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "identitystore",
+      "operation": "GetUserId",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSIdentityStore.GetUserId",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "IdentityStoreId": "{{store_id}}",
+          "AlternateIdentifier": {
+            "UniqueAttribute": {
+              "AttributePath": "userName",
+              "AttributeValue": "{{bad_user}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "Message": "USER not found.",
+          "RequestId": "<shaped-not-asserted>",
+          "ResourceType": "USER"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.RequestId",
+            "policy": "shape:uuid"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "identitystore",
+      "operation": "DeleteUser",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AWSIdentityStore.DeleteUser",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "IdentityStoreId": "{{store_id}}",
+          "UserId": "{{user_id}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "sso-admin",
+      "operation": "DeleteInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.DeleteInstance",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -128,3 +128,15 @@ def test_an_aws_endpoint_is_refused_as_real_aws(endpoint):
 def test_a_loopback_endpoint_is_accepted(endpoint):
     require_loopback(endpoint)
     assert Context(endpoint, creds=FIXED_CREDS).client("sqs")
+
+
+def test_partition_tables_come_from_botocore():
+    from fidelity_tests_runner.target import (
+        endpoint_prefixes,
+        partition_region_patterns,
+        partition_suffixes,
+    )
+
+    assert {"amazonaws.com", "api.aws", "amazonaws.com.cn"} <= set(partition_suffixes())
+    assert any(r.fullmatch("us-west-2") for r in partition_region_patterns())
+    assert {"sqs", "s3", "dynamodb"} <= endpoint_prefixes()

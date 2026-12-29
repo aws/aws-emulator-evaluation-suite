@@ -1,0 +1,555 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "s3-restore-object-request-body-digests-on-a-standard-object",
+  "scenario": "restore-object-request-body-digests-on-a-standard-object",
+  "task": "An own bucket holds a STANDARD object. RestoreObject (Days 1, Standard tier) is sent with a CRC32, SHA256, XXHASH64, XXHASH3 or XXHASH128 request-body checksum, and on a missing key with a CRC32C or XXHASH128 checksum. No restore can start on a STANDARD object; HeadObject reads the object afterwards. The object and the bucket are deleted. Every bucket the fixture creates is emptied and deleted in teardown.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_namespace": "com.amazonaws.s3",
+    "smithy_model": "present"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "b",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3fixtu-rod-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{b}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "HeadBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-bucket-region": "{{region}}",
+          "x-amz-access-point-alias": "false",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{b}}",
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_status": [
+          200
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutPublicAccessBlock",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}?publicAccessBlock",
+        "headers": {},
+        "body": "<PublicAccessBlockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>"
+      },
+      "output": {
+        "status": 200
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{b}}/o.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "standard object"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "oznPlA==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/o.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "CRC32",
+          "x-amz-checksum-crc32": "D0YeaA=="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "InvalidObjectState",
+            "Message": "Restore is not allowed for the object's current storage class",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/o.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "SHA256",
+          "x-amz-checksum-sha256": "0ASLGB+uo+54PphUUYy33BSCEPW3f6paUoS0Wk8pSVc="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "InvalidObjectState",
+            "Message": "Restore is not allowed for the object's current storage class",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/o.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "XXHASH64",
+          "x-amz-checksum-xxhash64": "S0IDP/sDzY0="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "InvalidObjectState",
+            "Message": "Restore is not allowed for the object's current storage class",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/o.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "XXHASH3",
+          "x-amz-checksum-xxhash3": "J208k1cLBC0="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "InvalidObjectState",
+            "Message": "Restore is not allowed for the object's current storage class",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/o.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "XXHASH128",
+          "x-amz-checksum-xxhash128": "k14WhYkWf94TpMfn+qMzzw=="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Error": {
+            "Code": "InvalidObjectState",
+            "Message": "Restore is not allowed for the object's current storage class",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/missing.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "CRC32C",
+          "x-amz-checksum-crc32c": "4dtBlQ=="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "missing.txt",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "s3",
+      "operation": "RestoreObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{b}}/missing.txt?restore",
+        "headers": {
+          "x-amz-sdk-checksum-algorithm": "XXHASH128",
+          "x-amz-checksum-xxhash128": "k14WhYkWf94TpMfn+qMzzw=="
+        },
+        "body": "<RestoreRequest xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Days>1</Days><GlacierJobParameters><Tier>Standard</Tier></GlacierJobParameters></RestoreRequest>"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Error": {
+            "Code": "NoSuchKey",
+            "Message": "The specified key does not exist.",
+            "Key": "missing.txt",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "s3",
+      "operation": "HeadObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "HEAD",
+        "path": "/{{b}}/o.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "last-modified": "<shaped-not-asserted>",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "accept-ranges": "bytes",
+          "content-length": "<shaped-not-asserted>",
+          "content-type": "text/plain"
+        }
+      },
+      "match": {
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ],
+        "mode": "golden"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}/o.txt",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{b}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    }
+  ]
+}

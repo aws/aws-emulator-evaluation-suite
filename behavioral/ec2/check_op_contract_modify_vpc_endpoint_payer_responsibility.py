@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """ModifyVpcEndpointPayerResponsibility: success moves the billing
     responsibility for an interface endpoint's usage to the service owner account

@@ -14,7 +14,7 @@ SERVICES = ["ec2"]
 _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-capacity-manager")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-capacity-manager")
 def run(ctx) -> None:
     """UpdateCapacityManagerMonitoredTagKeys, with Capacity Manager enabled, returns the activated tag key
     in CapacityManagerTagKeys with status activating or activated; with DryRun it fails with

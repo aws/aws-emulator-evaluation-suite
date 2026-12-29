@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeServiceLinkVirtualInterfaces succeeds with no filters (an account without
     Outposts has no service link virtual interfaces) and honors DryRun."""

@@ -8,7 +8,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeVpcBlockPublicAccessOptions returns the caller's account and region with a documented
     State, InternetGatewayBlockMode and ExclusionsAllowed, and DryRun answers DryRunOperation with its

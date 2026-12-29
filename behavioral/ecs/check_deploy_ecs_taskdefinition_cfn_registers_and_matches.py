@@ -108,8 +108,8 @@ def _deploy_cfn(ctx, template_body, parameters=None, capabilities=None):
             if exc.response["Error"]["Code"] != "StackNotFoundException":
                 raise
 
-    cfn.create_stack(**kwargs)
     _record_stack_id = _task_definition_teardown(ctx, stack_name)
+    cfn.create_stack(**kwargs)
     ctx.on_cleanup(_cleanup)
     ctx.on_cleanup(_record_stack_id)
     cfn.get_waiter("stack_create_complete").wait(

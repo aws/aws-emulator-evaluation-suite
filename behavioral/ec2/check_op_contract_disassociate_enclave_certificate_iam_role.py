@@ -16,7 +16,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DisassociateEnclaveCertificateIamRole with DryRun answers DryRunOperation and the role stays
     associated with the ACM certificate; the real call returns true and the role no longer appears in

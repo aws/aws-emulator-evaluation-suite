@@ -11,7 +11,7 @@ SERVICES = ["ec2"]
 DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-allowed-images-settings")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-allowed-images-settings")
 def run(ctx) -> None:
     """EnableAllowedImagesSettings flips the account's Allowed AMIs state to audit-mode and
     the change is observable via GetAllowedImagesSettings; a DryRun call is rejected with

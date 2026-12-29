@@ -12,7 +12,7 @@ GROUP = "overly-permissive"
 SERVICES = ["ec2"]
 
 
-@tags("axis:rejection", "cap:c1", "cap:c4", "concern:negative-classes", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "plane:control")
 def run(ctx) -> None:
     """DeleteTransitGateway with DryRun answers DryRunOperation and its exact message and leaves the gateway
     available, while the same call without DryRun takes it to deleted.

@@ -62,11 +62,34 @@ LOOPBACK_HOST_NAMES = frozenset({"localhost"})
 
 
 @functools.cache
+def _botocore_data(name: str) -> dict:
+    return json.loads((Path(botocore.__file__).parent / "data" / name).read_text())
+
+
+@functools.cache
 def partition_suffixes() -> tuple[str, ...]:
-    """Every partition's DNS suffixes in botocore's ``partitions.json``."""
-    data = json.loads((Path(botocore.__file__).parent / "data" / "partitions.json").read_text())
-    outputs = [p["outputs"] for p in data["partitions"]]
+    """Every partition's DNS suffixes in botocore's ``partitions.json``: the real AWS apexes.
+
+    ``amazonaws.com``, its dual-stack ``api.aws``, ``amazonaws.com.cn`` and the other partitions'.
+    """
+    outputs = [p["outputs"] for p in _botocore_data("partitions.json")["partitions"]]
     return tuple(dict.fromkeys(o[k] for o in outputs for k in ("dnsSuffix", "dualStackDnsSuffix")))
+
+
+@functools.cache
+def partition_region_patterns() -> tuple[re.Pattern[str], ...]:
+    """Every partition's region-name pattern in botocore's ``partitions.json``."""
+    return tuple(
+        re.compile(p["regionRegex"]) for p in _botocore_data("partitions.json")["partitions"]
+    )
+
+
+@functools.cache
+def endpoint_prefixes() -> frozenset[str]:
+    """Every service endpoint prefix botocore's ``endpoints.json`` lists, in any partition."""
+    return frozenset(
+        k for p in _botocore_data("endpoints.json")["partitions"] for k in p["services"]
+    )
 
 
 #: Apexes of the hosts AWS serves, matched on whole labels: every partition's service endpoints

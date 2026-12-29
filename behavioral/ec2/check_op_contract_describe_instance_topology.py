@@ -12,7 +12,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeInstanceTopology omits a running t3.micro, which is not topology-eligible, and a
     well-formed never-issued instance ID, returning an empty list instead of an error; DryRun answers

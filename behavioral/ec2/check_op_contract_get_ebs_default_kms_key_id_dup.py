@@ -12,7 +12,7 @@ SERVICES = ["ec2"]
 DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ebs-default-encryption")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ebs-default-encryption")
 def run(ctx) -> None:
     """GetEbsDefaultKmsKeyId returns the KMS key the account/Region default was set to,
     stably across reads, and honors DryRun as a distinct permission-check error boundary."""

@@ -8,7 +8,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeStoreImageTasks: listing without ImageIds succeeds with the documented
     shape; DryRun is the distinct error boundary."""

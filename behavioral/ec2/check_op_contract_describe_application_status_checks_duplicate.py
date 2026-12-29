@@ -12,7 +12,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeApplicationStatusChecks filtered by ID returns a created check's protocol, port and path;
     after delete it is absent from the default view but listed with DeletionTime under

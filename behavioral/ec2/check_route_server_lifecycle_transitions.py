@@ -11,7 +11,7 @@ GROUP = "state-machine"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """CreateRouteServer with DryRun fails with DryRunOperation and creates nothing; the real call reaches
     "available", AssociateRouteServer reports "associated", and after disassociate and delete the route

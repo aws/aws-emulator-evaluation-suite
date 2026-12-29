@@ -50,12 +50,11 @@ def run(ctx) -> None:
         logs.create_log_stream(logGroupName=g, logStreamName="unrelated")
 
     stack = ctx.unique_name("sim2real-behav-ls-move-stack-")
-    cfn.create_stack(
+    stack_id = cfn.create_stack(
         StackName=stack, TemplateBody=_template(),
         Parameters=[{"ParameterKey": "GroupName", "ParameterValue": first_group}],
         OnFailure="ROLLBACK", Tags=[{"Key": "sim2real", "Value": CHECK}],
-    )
-    stack_id = cfn.describe_stacks(StackName=stack)["Stacks"][0]["StackId"]
+    )["StackId"]
     ctx.on_cleanup(lambda: _delete_stack(cfn, stack_id))
     status = _wait_stack(cfn, stack_id, _budget_s(ctx, 300.0), ctx=ctx)
     assert status == "CREATE_COMPLETE", f"create ended {status!r}, expected CREATE_COMPLETE"

@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c5", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c5", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeRegions: the target region itself is always present with a
     matching endpoint and opt-in status; DryRun=True rejects with

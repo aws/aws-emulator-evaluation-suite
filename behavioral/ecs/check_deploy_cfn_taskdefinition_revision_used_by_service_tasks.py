@@ -101,9 +101,6 @@ def run(ctx) -> None:
             "SecurityGroupId": net["sg_id"],
         },
     )
-    _record_stack_id = _task_definition_teardown(ctx, stack_name)
-    ctx.on_cleanup(lambda: _destroy_cfn(ctx, stack_name))
-    ctx.on_cleanup(_record_stack_id)
 
     td_arn = outputs["TaskDefArnOut"]
     assert ":" in td_arn and td_arn.rsplit(":", 1)[-1].isdigit(), f"expected a revisioned ARN, got {td_arn}"
@@ -178,12 +175,15 @@ def _default_network(ctx):
 
 def _deploy_cfn(ctx, stack_name, template_body, parameters):
     cfn = ctx.client("cloudformation")
+    _record_stack_id = _task_definition_teardown(ctx, stack_name)
     cfn.create_stack(
         StackName=stack_name,
         TemplateBody=template_body,
         Parameters=[{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()],
         Capabilities=["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"],
     )
+    ctx.on_cleanup(lambda: _destroy_cfn(ctx, stack_name))
+    ctx.on_cleanup(_record_stack_id)
     waiter = cfn.get_waiter("stack_create_complete")
     waiter.wait(StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 450})
     stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]

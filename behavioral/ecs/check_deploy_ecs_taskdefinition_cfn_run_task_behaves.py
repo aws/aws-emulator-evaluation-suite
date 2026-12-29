@@ -162,6 +162,7 @@ def _deploy_cfn(ctx: Any, stack_name: str, template_body: str, parameters: list)
             StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 420}
         )
 
+    _record_stack_id = _task_definition_teardown(ctx, stack_name)
     cfn.create_stack(
         StackName=stack_name,
         TemplateBody=template_body,
@@ -169,7 +170,6 @@ def _deploy_cfn(ctx: Any, stack_name: str, template_body: str, parameters: list)
         OnFailure="DELETE",
         Tags=_TAGS,
     )
-    _record_stack_id = _task_definition_teardown(ctx, stack_name)
     ctx.on_cleanup(_cleanup)
     ctx.on_cleanup(_record_stack_id)
     cfn.get_waiter("stack_create_complete").wait(

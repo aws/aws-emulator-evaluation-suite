@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeRouteTables filtered by a new VPC's ID returns exactly its main route table with one active
     local route for the VPC CIDR, and DryRun answers DryRunOperation with its exact message."""

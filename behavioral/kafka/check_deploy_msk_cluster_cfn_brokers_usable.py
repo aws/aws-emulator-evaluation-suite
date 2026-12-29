@@ -143,12 +143,6 @@ Outputs:
 def _deploy_cfn(ctx, template_body, parameters, timeout_s=2400):
     cfn = ctx.client("cloudformation")
     stack_name = ctx.unique_name("sim2real-behav-kafka-")
-    cfn.create_stack(
-        StackName=stack_name,
-        TemplateBody=template_body,
-        Parameters=[{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()],
-        Capabilities=["CAPABILITY_IAM"],
-    )
 
     def _delete_stack():
         # The waiter raises on DELETE_FAILED; 2 s x 870 fits the suite's 1800 s cleanup budget.
@@ -156,6 +150,12 @@ def _deploy_cfn(ctx, template_body, parameters, timeout_s=2400):
         cfn.get_waiter("stack_delete_complete").wait(
             StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 870})
 
+    cfn.create_stack(
+        StackName=stack_name,
+        TemplateBody=template_body,
+        Parameters=[{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()],
+        Capabilities=["CAPABILITY_IAM"],
+    )
     ctx.on_cleanup(_delete_stack)
     deadline = time.monotonic() + timeout_s
     status = None

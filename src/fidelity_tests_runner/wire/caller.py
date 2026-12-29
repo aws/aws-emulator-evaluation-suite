@@ -39,7 +39,7 @@ from fidelity_tests_runner.target import (
 )
 from fidelity_tests_runner.trust import emulator_tls
 
-from .auth import QUERY_AUTH_PARAMS, auth_defect, redact_query_auth, step_auth
+from .auth import PRESIGNED_MODES, auth_defect, query_auth_params, redact_query_auth, step_auth
 from .encoding import decode_content_encoding, encode_request_body, parse_response_body
 
 logger = logging.getLogger("fidelity_tests_runner.wire.caller")
@@ -217,6 +217,18 @@ def botocore_service(token: str, operation: str, path: str, headers: dict, body)
     return names[0]
 
 
+def client_for_step(step: dict) -> str:
+    """The botocore client name replay sends a wire step with; ``UnknownService`` if none."""
+    inp = step.get("input") or {}
+    return botocore_service(
+        step.get("service", ""),
+        step.get("operation", ""),
+        (inp.get("path") or "/").split("?")[0],
+        inp.get("headers") or {},
+        inp.get("body"),
+    )
+
+
 def _uri_matches(name: str, operation: str, path: str) -> bool:
     """Whether the operation's own URI template matches the recorded path (``/v2/…`` vs v1)."""
     template = _request_uri(name, operation)
@@ -265,11 +277,16 @@ def _endpoint_params(op_model, step: dict, body) -> dict:
         context |= set(re.findall(r"[A-Za-z_]\w*", spec.get("path", ""))) & set(shape.members)
     params: dict = {}
     declared = _declared_checksum(op_model, inp["checksum"]) if inp.get("checksum") else None
+    authored = checksums_as_authored(step)
     for member, member_shape in shape.members.items():
         ser = member_shape.serialization or {}
         where, name = ser.get("location"), ser.get("name", member)
         # A declared checksum is botocore's to compute, so no recorded value is passed through.
         caller_checksum = not declared and where == "header" and _is_checksum_header(name)
+        # An authored algorithm is a recorded header: as the member, botocore would compute it
+        # and refuse a value it does not list (MD4) before sending.
+        if caller_checksum and authored and name.lower() == "x-amz-sdk-checksum-algorithm":
+            caller_checksum = False
         if (
             where != "uri"
             and not ser.get("hostLabel")
@@ -293,6 +310,30 @@ def _endpoint_params(op_model, step: dict, body) -> dict:
         member, algorithm = declared
         params[member] = algorithm  # botocore resolves, validates and computes this algorithm
     return params
+
+
+def checksums_as_authored(step: dict) -> bool:
+    """Whether the step's checksum headers go out as authored, and none of botocore's.
+
+    ``input.checksum_headers`` ``authored`` says so, and a CORS preflight (``OPTIONS``) carries
+    no operation's checksums.
+    """
+    inp = step.get("input") or {}
+    return inp.get("checksum_headers") == "authored" or inp.get("method") == "OPTIONS"
+
+
+def _is_authored_checksum(name: str) -> bool:
+    """A request checksum, checksum algorithm or Content-MD5 header."""
+    low = name.lower()
+    return low in ("content-md5", "x-amz-sdk-checksum-algorithm") or low.startswith(
+        "x-amz-checksum-"
+    )
+
+
+def _requires_checksum(op_model) -> bool:
+    """Whether the operation's model requires a request checksum (or Content-MD5)."""
+    flexible = op_model.http_checksum or {}
+    return bool(op_model.http_checksum_required or flexible.get("requestChecksumRequired"))
 
 
 def _is_checksum_header(name: str) -> bool:
@@ -442,13 +483,16 @@ class BotocoreCaller:
     def _choose_signer(self, signing_name=None, signature_version=None, context=None, **_kw):
         """The signer for the step's ``input.auth``; a ``sigv4`` step keeps botocore's choice.
 
-        A presigned step takes botocore's operation signer in the query, never the SigV2 query
-        signature botocore defaults an S3 presign to.
+        A ``presigned-query`` step takes botocore's operation signer in the query, never the
+        SigV2 query signature botocore defaults an S3 presign to; ``presigned-query-sigv2`` takes
+        exactly that one.
         """
         substitution = getattr(self._current, "substitution", None)
         auth = step_auth(substitution.step) if substitution is not None else "sigv4"
         if auth == "unsigned":
             return botocore.UNSIGNED
+        if auth == "presigned-query-sigv2":
+            return "s3"  # presigned as "s3-query": SigV2 in the query (HmacV1QueryAuth)
         if auth == "presigned-query":
             chosen = set_operation_specific_signer(context or {}, signing_name)
             if isinstance(chosen, str) and chosen.startswith("v4-s3express"):
@@ -584,23 +628,48 @@ class _Substitution:
                 f"refusing recorded path {rec_path!r} -- a step path may not move the request off "
                 "the endpoint authority"
             )
-        presigned = step_auth(self.step) == "presigned-query"
+        if reason := auth_defect(self.step):
+            raise RefusedRequest(reason)
+        presigned = step_auth(self.step) in PRESIGNED_MODES
         if presigned:
-            if reason := auth_defect(self.step):
-                raise RefusedRequest(reason)
-            rec_query = _without_query_auth(rec_query)
+            rec_query = _without_query_auth(rec_query, query_auth_params(self.step))
         url = urlsplit(params["url"])
         path = url.path if _same_resource(url.path, rec_path, url.hostname or "") else rec_path
+        rec_query = sigv4_encoded_query(rec_query)
         params["url"] = urlunsplit((url.scheme, url.netloc, path, rec_query, ""))
         params["method"] = inp["method"]
         modelled = _modelled_headers(self.op_model)
         declared = inp.get("checksum")
+        as_authored = checksums_as_authored(self.step) and not declared
+        if inp["method"] == "OPTIONS" and self.body not in (None, "", {}):
+            raise RefusedRequest("an OPTIONS step is a CORS preflight, which sends no body")
         recorded = {
             k: v
             for k, v in (inp.get("headers") or {}).items()
-            if (k.lower() in modelled or not _BOTOCORE_OWNED.match(k))
+            if (
+                k.lower() in modelled
+                or not _BOTOCORE_OWNED.match(k)
+                or (as_authored and _is_authored_checksum(k))
+            )
             and not (declared and _is_flexible_checksum_header(self.op_model, k))
         }
+        if as_authored:
+            # Its own checksum and Content-MD5 headers, byte for byte, and none of botocore's: no
+            # default CRC32, no MD5 where the model requires a checksum, no aws-chunked trailer.
+            checksum_context = params.get("context", {}).get("checksum", {})
+            checksum_context.pop("request_algorithm", None)
+            checksum_context.pop("request_algorithm_header", None)
+            if (
+                _requires_checksum(self.op_model)
+                and self.step.get("phase", "task") != "task"
+                and not any(_is_authored_checksum(k) for k in recorded)
+            ):
+                # AWS refuses it, and the fixture would then run without the state it sets up.
+                raise RefusedRequest(
+                    f"a {self.step.get('phase')} {self.op_model.name} step whose checksum "
+                    "headers are authored has no checksum or Content-MD5 and declares no "
+                    "input.checksum; the operation requires one"
+                )
         if presigned:
             # Signed: what the operation models and what botocore sends itself, a recorded value
             # for one of those (Content-Type, X-Amz-Target) included; the rest is not.
@@ -636,26 +705,29 @@ class _Substitution:
             )
 
     def before_parameter_build(self, params, model, context, **_kw):
-        """Build a presigned step as botocore's presigner does: no checksum it would not send.
+        """No response checksum mode the step does not record, presigned or sent as authored.
 
-        The presigner adds no default request checksum and no response checksum mode; a mode
-        the step records is its own and stays.
+        botocore's presigner adds no default request checksum and no response checksum mode,
+        and neither does a step whose checksum headers are authored; a mode the step records is
+        its own and stays.
         """
-        if step_auth(self.step) != "presigned-query" or model.name != self.op_model.name:
+        presigned = step_auth(self.step) in PRESIGNED_MODES
+        if model.name != self.op_model.name or not (presigned or checksums_as_authored(self.step)):
             return
-        context["is_presign_request"] = True
+        if presigned:
+            context["is_presign_request"] = True
         mode = (model.http_checksum or {}).get("requestValidationModeMember")
         recorded = {k.lower() for k in self.step["input"].get("headers") or {}}
         if mode and _header_name(model, mode) not in recorded:
             params.pop(mode, None)
 
     def sign(self, sign, operation_name, request, *args, **kwargs):
-        """Sign as botocore does, or for ``presigned-query`` as its presigner does.
+        """Sign as botocore does, or for a presigned step as its presigner does.
 
         A presigned step's query signature covers the operation's modelled headers; its other
         recorded headers and its body are sent outside it, as a client sends a presigned URL.
         """
-        if step_auth(self.step) != "presigned-query" or args or kwargs:
+        if step_auth(self.step) not in PRESIGNED_MODES or args or kwargs:
             return sign(operation_name, request, *args, **kwargs)  # botocore's own presigning
         held = {k: v for k, v in request.headers.items() if k.lower() in self.unsigned_headers}
         for name in held:
@@ -762,10 +834,32 @@ def _latin1_values(headers: dict) -> dict[str, bytes]:
     return values
 
 
-def _without_query_auth(query: str) -> str:
-    """``query`` less its SigV4 query-signature parameters, the rest as recorded."""
+#: The query bytes sent as recorded: SigV4's unreserved characters, an escape's ``%`` and ``+``.
+_QUERY_KEPT = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~%+")
+
+
+def sigv4_encoded_query(query: str) -> str:
+    """The query with every other byte (``/``, ``:``, ``*``, non-ASCII UTF-8) as ``%XX``.
+
+    botocore signs a URL's query as it stands, the form its own serializer sends, while AWS
+    canonicalizes a raw ``/`` as ``%2F`` and rejects the signature. Each pair's first ``=`` and
+    the ``&`` between pairs stay; existing escapes and ``+`` are kept as recorded.
+    """
+
+    def enc(text: str) -> str:
+        return "".join(chr(b) if b in _QUERY_KEPT else f"%{b:02X}" for b in text.encode("utf-8"))
+
+    pairs = []
+    for pair in query.split("&"):
+        key, eq, value = pair.partition("=")
+        pairs.append(enc(key) + eq + enc(value))
+    return "&".join(pairs)
+
+
+def _without_query_auth(query: str, signature: frozenset[str]) -> str:
+    """``query`` less the query-signature parameters ``signature`` names, the rest as recorded."""
     return "&".join(
-        p for p in query.split("&") if p and unquote(p.partition("=")[0]) not in QUERY_AUTH_PARAMS
+        p for p in query.split("&") if p and unquote(p.partition("=")[0]) not in signature
     )
 
 
@@ -869,15 +963,8 @@ def _same_resource(botocore_path: str, recorded_path: str, host: str) -> bool:
 
 def addressed_region(step: dict, target_region: str) -> str:
     """The region a step is addressed and signed in, as ``fire`` resolves it; for bindings."""
-    inp = step.get("input") or {}
     try:
-        service = botocore_service(
-            step.get("service", ""),
-            step.get("operation", ""),
-            inp.get("path", "/").split("?")[0],
-            inp.get("headers") or {},
-            inp.get("body"),
-        )
+        service = client_for_step(step)
     except UnknownService:
         service = step.get("service", "")
     return effective_region(

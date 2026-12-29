@@ -11,7 +11,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ebs-snapshot-block-public-access")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ebs-snapshot-block-public-access")
 def run(ctx) -> None:
     """EnableSnapshotBlockPublicAccess: account-level setting contract + DryRun error
     boundary."""

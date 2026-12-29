@@ -25,9 +25,8 @@ _DETAILED_BUDGET_S = 720.0
 
 # timing:real-time — metric: 60 s https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/manage-detailed-monitoring.html
 @tags(
-    "axis:rejection",
+    "axis:happy-path",
     "concern:metrics",
-    "concern:negative-classes",
     "dp:api",
     "plane:control",
     "plane:data",

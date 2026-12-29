@@ -1,0 +1,1121 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "omics-get-reference-outside-a-live-reference-store-not-found",
+  "scenario": "get-reference-outside-a-live-reference-store-not-found",
+  "task": "GetReference resolves a reference only under the reference store that holds it: a reference imported into a live store is served there, while the same reference id requested under a sequence store's id or under a reference store id the account never created is refused as not found; after the reference and its store are deleted, the store and the reference under it read as not found.",
+  "metadata": {
+    "source": "aws",
+    "service": "omics",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.omics"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "seq_store_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-grs-seq-",
+      "suffix_length": 8
+    },
+    {
+      "name": "ref_store_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-grs-ref-",
+      "suffix_length": 8
+    },
+    {
+      "name": "import_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-grs-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "src_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-grs-src-",
+      "suffix_length": 8
+    },
+    {
+      "name": "reference_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-omics-grs-contig-",
+      "suffix_length": 8
+    },
+    {
+      "name": "import_token",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-grs-token-",
+      "suffix_length": 8
+    },
+    {
+      "name": "unknown_store",
+      "kind": "input",
+      "pinned": "8888888888"
+    },
+    {
+      "name": "seq_store_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 6,
+        "path": "$.sequenceStores[0].id"
+      }
+    },
+    {
+      "name": "ref_store_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 7,
+        "path": "$.id"
+      }
+    },
+    {
+      "name": "import_job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 8,
+        "path": "$.id"
+      }
+    },
+    {
+      "name": "reference_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 9,
+        "path": "$.sources[0].referenceId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{import_role}}",
+          "Description": "reads one FASTA source for a reference import",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"OmicsImportsReferences\", \"Effect\": \"Allow\", \"Principal\": {\"Service\": \"omics.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\", \"Condition\": {\"StringEquals\": {\"aws:SourceAccount\": \"{{account}}\"}}}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{import_role}}",
+          "PolicyName": "fasta-source-read",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"ReadFastaSource\", \"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:ListBucket\", \"s3:GetBucketLocation\"], \"Resource\": [\"arn:aws:s3:::{{src_bucket}}\", \"arn:aws:s3:::{{src_bucket}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{src_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{src_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{src_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{src_bucket}}/source/scope.fasta",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": ">chrScope single contig for store scoping\nGATGGCCAGAGACATTCTGGAACGTTCTGATCCCCGATTTATACGGAGATGTATCATGGC\nTGGCGATAGCTTGACTATACCCTCTGTAATCGAGGCTTTGCGTAACAAAGTTCTATGTAG\nCGAACGAGAGGTGGTATCCAGCAACCAACGTGCGTGAACGCGATTCATGTTCCATACGGT\nCCATTGTCAGATCCGAATACCCATTAAGCCCTCAGACCCCTCGTACGACGTGGGAGGACA\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "t0PZJQ==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "setup",
+      "service": "omics",
+      "operation": "CreateSequenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestore",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{seq_store_name}}",
+          "description": "holds no read sets",
+          "tags": {
+            "sim2real": "get-reference-store-scope"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 6,
+      "phase": "setup",
+      "service": "omics",
+      "operation": "ListSequenceStores",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/sequencestores",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "filter": {
+            "name": "{{seq_store_name}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "nextToken": null,
+          "sequenceStores": [
+            {
+              "arn": "<shaped-not-asserted>",
+              "creationTime": "<shaped-not-asserted>",
+              "description": "holds no read sets",
+              "eTagAlgorithmFamily": "MD5up",
+              "fallbackLocation": null,
+              "id": "<shaped-not-asserted>",
+              "name": "{{seq_store_name}}",
+              "sseConfig": null,
+              "status": "ACTIVE",
+              "statusMessage": null,
+              "updateTime": null
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.sequenceStores[0].id",
+            "policy": "shape:regex:^[0-9]{10,36}$"
+          },
+          {
+            "path": "$.sequenceStores[0].arn",
+            "policy": "shape:regex:^arn:aws:omics:{{region}}:{{account}}:sequenceStore/[0-9]{10,36}$"
+          },
+          {
+            "path": "$.sequenceStores[0].creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "grade_body": true,
+      "poll": {
+        "path": "$.sequenceStores[0].status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 60,
+        "delay": 3
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "omics",
+      "operation": "CreateReferenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/referencestore",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{ref_store_name}}",
+          "tags": {
+            "sim2real": "get-reference-store-scope"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "<shaped-not-asserted>",
+          "creationTime": "<shaped-not-asserted>",
+          "description": null,
+          "id": "<shaped-not-asserted>",
+          "name": "{{ref_store_name}}",
+          "sseConfig": null
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.arn",
+            "policy": "shape:regex:^arn:aws:omics:{{region}}:{{account}}:referenceStore/[0-9]{10,36}$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.id",
+            "policy": "shape:regex:^[0-9]{10,36}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "omics",
+      "operation": "StartReferenceImportJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/referencestore/{{ref_store_id}}/importjob",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "roleArn": "arn:aws:iam::{{account}}:role/{{import_role}}",
+          "clientToken": "{{import_token}}",
+          "sources": [
+            {
+              "sourceFile": "s3://{{src_bucket}}/source/scope.fasta",
+              "name": "{{reference_name}}"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationTime": "<shaped-not-asserted>",
+          "id": "<shaped-not-asserted>",
+          "referenceStoreId": "{{ref_store_id}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{import_role}}",
+          "status": "SUBMITTED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.id",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      },
+      "delay_before": 20
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReferenceImportJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{ref_store_id}}/importjob/{{import_job_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "completionTime": "<shaped-not-asserted>",
+          "creationTime": "<shaped-not-asserted>",
+          "id": "{{import_job_id}}",
+          "referenceStoreId": "{{ref_store_id}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{import_role}}",
+          "sources": [
+            {
+              "description": null,
+              "name": "{{reference_name}}",
+              "referenceId": "<shaped-not-asserted>",
+              "sourceFile": "s3://{{src_bucket}}/source/scope.fasta",
+              "status": "FINISHED",
+              "statusMessage": "The source job has completed successfully.",
+              "tags": null
+            }
+          ],
+          "status": "COMPLETED",
+          "statusMessage": "The job completed successfully."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.completionTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.sources[0].referenceId",
+            "policy": "shape:regex:^[0-9]+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "COMPLETED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED",
+          "COMPLETED_WITH_FAILURES"
+        ],
+        "max_attempts": 90,
+        "delay": 10
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReferenceMetadata",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{ref_store_id}}/reference/{{reference_id}}/metadata",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "arn:aws:omics:{{region}}:{{account}}:referenceStore/{{ref_store_id}}/reference/{{reference_id}}",
+          "creationJobId": "{{import_job_id}}",
+          "creationTime": "<shaped-not-asserted>",
+          "creationType": "IMPORT",
+          "description": null,
+          "files": {
+            "index": {
+              "contentLength": 22,
+              "md5": null,
+              "partSize": 104857600,
+              "s3Access": null,
+              "s3Etag": "<shaped-not-asserted>",
+              "totalParts": 1
+            },
+            "source": {
+              "contentLength": 286,
+              "md5": null,
+              "partSize": 104857600,
+              "s3Access": null,
+              "s3Etag": "<shaped-not-asserted>",
+              "totalParts": 1
+            }
+          },
+          "id": "{{reference_id}}",
+          "md5": "90c2fc76fbb2b3a071703527b5c869bc",
+          "name": "{{reference_name}}",
+          "referenceStoreId": "{{ref_store_id}}",
+          "status": "ACTIVE",
+          "updateTime": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.files.index.s3Etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.files.source.s3Etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.updateTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "DELETED",
+          "DELETING"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReference",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{ref_store_id}}/reference/{{reference_id}}?partNumber=1",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": ">chrScope single contig for store scoping\nGATGGCCAGAGACATTCTGGAACGTTCTGATCCCCGATTTATACGGAGATGTATCATGGC\nTGGCGATAGCTTGACTATACCCTCTGTAATCGAGGCTTTGCGTAACAAAGTTCTATGTAG\nCGAACGAGAGGTGGTATCCAGCAACCAACGTGCGTGAACGCGATTCATGTTCCATACGGT\nCCATTGTCAGATCCGAATACCCATTAAGCCCTCAGACCCCTCGTACGACGTGGGAGGACA\n",
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReference",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{seq_store_id}}/reference/{{reference_id}}?partNumber=1",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified reference does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReferenceMetadata",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{seq_store_id}}/reference/{{reference_id}}/metadata",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified reference does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 14,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReference",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{unknown_store}}/reference/{{reference_id}}?partNumber=1",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified reference does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 15,
+      "phase": "task",
+      "service": "omics",
+      "operation": "DeleteReference",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/referencestore/{{ref_store_id}}/reference/{{reference_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 16,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReferenceMetadata",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{ref_store_id}}/reference/{{reference_id}}/metadata",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified reference does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 17,
+      "phase": "task",
+      "service": "omics",
+      "operation": "DeleteReferenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/referencestore/{{ref_store_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {},
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$",
+            "policy": "shape:json-document"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 18,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReferenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{ref_store_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified reference store does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 19,
+      "phase": "task",
+      "service": "omics",
+      "operation": "GetReference",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/referencestore/{{ref_store_id}}/reference/{{reference_id}}?partNumber=1",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "The specified reference does not exist."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 20,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "DeleteReference",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/referencestore/{{ref_store_id}}/reference/{{reference_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 21,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "DeleteReferenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/referencestore/{{ref_store_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 22,
+      "phase": "teardown",
+      "service": "omics",
+      "operation": "DeleteSequenceStore",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/sequencestore/{{seq_store_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 23,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{src_bucket}}/source/scope.fasta",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 24,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{src_bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 25,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{import_role}}",
+          "PolicyName": "fasta-source-read"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 26,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{import_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

@@ -80,12 +80,25 @@ def run(ctx) -> None:
     )
 
     def _drop_cp():
-        for _ in range(10):
+        # Runs after the detach below. DeleteCapacityProvider answers a provider still detaching
+        # with ClientException, so that is retried within the time left; an INACTIVE or absent
+        # provider is gone. A Describe error raises: the client already retries throttling, and a
+        # teardown that cannot see the provider cannot say it is gone.
+        deadline = _teardown_deadline(ctx, 300.0)
+        while True:
+            found = ecs.describe_capacity_providers(capacityProviders=[cp_name])
+            found = found.get("capacityProviders") or [{}]
+            if found[0].get("status", "INACTIVE") == "INACTIVE":
+                return
             try:
                 ecs.delete_capacity_provider(capacityProvider=cp_name)
                 return
-            except Exception:  # noqa: BLE001 - still attached / draining
-                time.sleep(15)
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code")
+                busy = code in ("ClientException", "UpdateInProgressException")
+                if not busy or time.monotonic() >= deadline:
+                    raise
+            time.sleep(15)
 
     ctx.on_cleanup(_drop_cp)
 
@@ -96,16 +109,29 @@ def run(ctx) -> None:
             {"capacityProvider": cp_name, "weight": 1, "base": 0}
         ],
     )
+
+    def _detach_cp():
+        # The provider stays in use while the stopped task drains off it: retry only that refusal.
+        deadline = _teardown_deadline(ctx, 300.0)
+        while True:
+            try:
+                ecs.put_cluster_capacity_providers(
+                    cluster=cluster,
+                    capacityProviders=[],
+                    defaultCapacityProviderStrategy=[],
+                )
+                return
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code")
+                if code == "ClusterNotFoundException":
+                    return
+                busy = code in ("ResourceInUseException", "UpdateInProgressException")
+                if not busy or time.monotonic() >= deadline:
+                    raise
+            time.sleep(15)
+
     # Detach before the capacity provider itself is deleted (registered earlier => runs later).
-    ctx.on_cleanup(
-        lambda: _swallow(
-            lambda: ecs.put_cluster_capacity_providers(
-                cluster=cluster,
-                capacityProviders=[],
-                defaultCapacityProviderStrategy=[],
-            )
-        )
-    )
+    ctx.on_cleanup(_detach_cp)
     _poll_until(
         lambda: ecs.describe_clusters(clusters=[cluster], include=["ATTACHMENTS"])[
             "clusters"
@@ -245,6 +271,30 @@ def _swallow(fn):
         pass
 
 
+#: DeleteCluster refusals that clear once the cluster's services, tasks, instances and capacity
+#: providers are gone (their own teardowns run first).
+_CLUSTER_BUSY = (
+    "ClusterContainsServicesException", "ClusterContainsTasksException",
+    "ClusterContainsContainerInstancesException", "ClusterContainsCapacityProviderException",
+    "UpdateInProgressException",
+)
+
+
+def _teardown_deadline(ctx, cap_s: float) -> float:
+    """A teardown wait's monotonic deadline: cap_s, cut to the time the runner has left."""
+    left = ctx.time_left()
+    return time.monotonic() + (cap_s if left is None else min(cap_s, max(0.0, left - 10.0)))
+
+
+def _unless_gone(fn, gone: tuple[str, ...]) -> None:
+    """fn(); an error saying the resource is already gone passes, every other error raises."""
+    try:
+        fn()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in gone:
+            raise
+
+
 def _safe(fn):
     """Run fn() and return its result, or None if it raised (probe helper)."""
     try:
@@ -341,8 +391,10 @@ def _iam_role(ctx, kind, trust_service, statements):
     )["Role"]["Arn"]
 
     def _drop():
-        _swallow(lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"))
-        _swallow(lambda: iam.delete_role(RoleName=name))
+        _unless_gone(
+            lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"), ("NoSuchEntity",)
+        )
+        _unless_gone(lambda: iam.delete_role(RoleName=name), ("NoSuchEntity",))
 
     ctx.on_cleanup(_drop)
     iam.put_role_policy(
@@ -370,12 +422,15 @@ def _instance_profile(ctx, role_name: str) -> str:
     )
 
     def _drop():
-        _swallow(
+        _unless_gone(
             lambda: iam.remove_role_from_instance_profile(
                 InstanceProfileName=name, RoleName=role_name
-            )
+            ),
+            ("NoSuchEntity",),
         )
-        _swallow(lambda: iam.delete_instance_profile(InstanceProfileName=name))
+        _unless_gone(
+            lambda: iam.delete_instance_profile(InstanceProfileName=name), ("NoSuchEntity",)
+        )
 
     ctx.on_cleanup(_drop)
     iam.add_role_to_instance_profile(InstanceProfileName=name, RoleName=role_name)
@@ -432,12 +487,11 @@ def _launch_template(
     )
 
     def _drop():
-        for _ in range(6):
-            try:
-                ec2.delete_launch_template(LaunchTemplateName=name)
-                return
-            except Exception:  # noqa: BLE001 - still referenced by a deleting ASG
-                time.sleep(10)
+        # Runs after the group is gone (registered earlier => runs later).
+        _unless_gone(
+            lambda: ec2.delete_launch_template(LaunchTemplateName=name),
+            ("InvalidLaunchTemplateName.NotFoundException", "InvalidLaunchTemplateId.NotFound"),
+        )
 
     ctx.on_cleanup(_drop)
     return name
@@ -500,22 +554,30 @@ def _create_asg(
     )
 
     def _drop():
-        _swallow(
-            lambda: asg.update_auto_scaling_group(
-                AutoScalingGroupName=name, MinSize=0, DesiredCapacity=0
-            )
-        )
-        _swallow(
-            lambda: asg.delete_auto_scaling_group(
-                AutoScalingGroupName=name, ForceDelete=True
-            )
-        )
-        for _ in range(60):
-            found = _safe(
-                lambda: asg.describe_auto_scaling_groups(AutoScalingGroupNames=[name])
-            )
-            if not (found or {}).get("AutoScalingGroups"):
+        # ForceDelete terminates the group's instances with it; a group still scaling is retried.
+        # The group must be gone (its instances terminated) before the deadline, else this raises.
+        # A Describe error raises too: the client already retries throttling (standard mode), and
+        # a teardown that cannot see the group cannot say it is gone.
+        deadline = _teardown_deadline(ctx, 600.0)
+        deleted = False
+        while True:
+            groups = asg.describe_auto_scaling_groups(AutoScalingGroupNames=[name])
+            groups = groups.get("AutoScalingGroups")
+            if not groups:
                 return
+            if not deleted:
+                try:
+                    asg.delete_auto_scaling_group(AutoScalingGroupName=name, ForceDelete=True)
+                    deleted = True
+                except ClientError as exc:
+                    code = exc.response.get("Error", {}).get("Code")
+                    busy = code in ("ScalingActivityInProgress", "ResourceInUse")
+                    if not busy or time.monotonic() >= deadline:
+                        raise
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"auto scaling group {name} still exists at the teardown deadline"
+                )
             time.sleep(10)
 
     ctx.on_cleanup(_drop)
@@ -551,13 +613,20 @@ def _create_cluster(ctx, settings=None) -> str:
     ecs.create_cluster(**kwargs)
 
     def _drop():
-        # A DRAINING service / stopping task can block delete briefly; retry.
-        for _ in range(8):
+        # A DRAINING service or a stopping task blocks the delete for a while: retry only those
+        # refusals, within the time left; a cluster already gone passes; anything else raises.
+        deadline = _teardown_deadline(ctx, 300.0)
+        while True:
             try:
                 ecs.delete_cluster(cluster=name)
                 return
-            except Exception:  # noqa: BLE001
-                time.sleep(10)
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code")
+                if code == "ClusterNotFoundException":
+                    return
+                if code not in _CLUSTER_BUSY or time.monotonic() >= deadline:
+                    raise
+            time.sleep(10)
 
     ctx.on_cleanup(_drop)
     return name

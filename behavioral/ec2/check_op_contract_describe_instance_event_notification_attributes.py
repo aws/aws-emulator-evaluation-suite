@@ -11,7 +11,7 @@ SERVICES = ["ec2"]
 _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-instance-event-notification-attributes")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-instance-event-notification-attributes")
 def run(ctx) -> None:
     """DescribeInstanceEventNotificationAttributes reflects the real, current set of
     registered tag keys, and DryRun short-circuits with DryRunOperation."""

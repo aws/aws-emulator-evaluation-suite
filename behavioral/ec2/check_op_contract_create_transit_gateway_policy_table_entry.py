@@ -12,7 +12,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """CreateTransitGatewayPolicyTableEntry: success adds a rule that targets a route
     table; DryRun=True is honored (permission-checked, no mutation)."""

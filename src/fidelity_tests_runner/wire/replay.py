@@ -339,7 +339,7 @@ def _input_order(doc: dict) -> list[str]:
     return order
 
 
-def _initial_bindings(doc: dict, account: str, region: str) -> dict[str, str | int]:
+def initial_bindings(doc: dict, account: str, region: str) -> dict[str, str | int]:
     """Every binding known before a step is sent; a pinned value resolves the bindings it names."""
     bindings: dict[str, str | int] = {}
     pinned: dict[str, str] = {}
@@ -533,7 +533,7 @@ def _replay_steps(
     started = time.monotonic()
     deadline = None if budget_s is None else started + budget_s
     spent = False
-    bindings = _initial_bindings(doc, account, region)
+    bindings = initial_bindings(doc, account, region)
     mint_map = _mint_map(doc)
     minted_by = _minted_by(doc)
     declared_minted = frozenset().union(*minted_by.values())

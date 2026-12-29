@@ -12,7 +12,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-ipam")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control", "resource:account-singleton:ec2-ipam")
 def run(ctx) -> None:
     """DescribeIpamPoolAllocations returns an allocation carved from a provisioned IPAM pool with its ID and
     CIDR, and DryRun answers DryRunOperation with its exact message."""

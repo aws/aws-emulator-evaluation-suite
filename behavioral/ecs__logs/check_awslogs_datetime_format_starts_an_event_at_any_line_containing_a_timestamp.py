@@ -8,6 +8,8 @@ import pathlib
 import tarfile
 import time
 
+from botocore.exceptions import ClientError
+
 from behavioral_harness import tags
 
 CHECK = "awslogs-datetime-format-starts-an-event-at-any-line-containing-a-timestamp"
@@ -36,7 +38,6 @@ def run(ctx) -> None:
     included, folding the rest: five lines become three events. A sibling container in the same
     task printing the same bytes with no option is the control and delivers five events.
     """
-    ecs = ctx.client("ecs")
     nonce = ctx.unique_name("nonce-")
     net = _build_network(ctx, "dt")
     try:
@@ -109,6 +110,15 @@ def _swallow(fn):
         return fn()
     except Exception:  # noqa: BLE001 - best-effort teardown / probe
         return None
+
+
+def _unless_gone(fn, gone: tuple[str, ...]) -> None:
+    """fn(); an error saying the resource is already gone passes, every other error raises."""
+    try:
+        fn()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in gone:
+            raise
 
 
 def _budget_s(ctx, cap_s):
@@ -236,8 +246,10 @@ def _iam_role(ctx, kind: str, statements: list[dict]) -> str:
         Tags=[{"Key": k, "Value": v} for k, v in _MANAGED_TAGS.items()])["Role"]["Arn"]
 
     def _drop():
-        _swallow(lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"))
-        _swallow(lambda: iam.delete_role(RoleName=name))
+        _unless_gone(
+            lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"), ("NoSuchEntity",)
+        )
+        _unless_gone(lambda: iam.delete_role(RoleName=name), ("NoSuchEntity",))
 
     ctx.on_cleanup(_drop)
     iam.put_role_policy(RoleName=name, PolicyName="inline", PolicyDocument=json.dumps(

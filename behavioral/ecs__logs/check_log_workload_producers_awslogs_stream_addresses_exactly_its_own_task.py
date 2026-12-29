@@ -142,6 +142,15 @@ def _swallow(fn):
         pass
 
 
+def _unless_gone(fn, gone: tuple[str, ...]) -> None:
+    """fn(); an error saying the resource is already gone passes, every other error raises."""
+    try:
+        fn()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in gone:
+            raise
+
+
 def _poll_until(probe, predicate, *, timeout_s, interval_s=2.0, description="condition"):
     deadline = time.monotonic() + timeout_s
     last = None
@@ -246,8 +255,10 @@ def _exec_role(ctx, actions):
     )["Role"]["Arn"]
 
     def _drop():
-        _swallow(lambda: iam.delete_role_policy(RoleName=name, PolicyName="logs"))
-        _swallow(lambda: iam.delete_role(RoleName=name))
+        _unless_gone(
+            lambda: iam.delete_role_policy(RoleName=name, PolicyName="logs"), ("NoSuchEntity",)
+        )
+        _unless_gone(lambda: iam.delete_role(RoleName=name), ("NoSuchEntity",))
 
     ctx.on_cleanup(_drop)
     iam.put_role_policy(

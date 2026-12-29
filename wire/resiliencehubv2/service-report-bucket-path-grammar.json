@@ -1,0 +1,638 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "resiliencehubv2-service-report-bucket-path-grammar",
+  "scenario": "service-report-bucket-path-grammar",
+  "task": "A service whose report output path spells its scheme in uppercase, or ends its bucket name in an underscore, is refused, while the lowercase s3:// path to an existing bucket of the account creates the service with that report output; the service is gone after its delete.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "resiliencehubv2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.resiliencehubv2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rhv2-",
+      "suffix_length": 8
+    },
+    {
+      "name": "service_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rhv2-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rhv2-",
+      "suffix_length": 8
+    },
+    {
+      "name": "service_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.service.serviceArn"
+      }
+    },
+    {
+      "name": "service_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 6,
+        "path": "$.service.serviceArn"
+      },
+      "transform": {
+        "op": "after_last",
+        "sep": ":"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"resiliencehub.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "report-output",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\", \"s3:GetBucketLocation\"], \"Resource\": [\"arn:aws:s3:::{{bucket_name}}\", \"arn:aws:s3:::{{bucket_name}}/*\"]}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "CreateService",
+      "region": "us-west-2",
+      "delay_before": 10,
+      "input": {
+        "method": "POST",
+        "path": "/v2/create-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{service_name}}",
+          "regions": [
+            "{{region}}"
+          ],
+          "permissionModel": {
+            "invokerRoleName": "{{role_name}}"
+          },
+          "reportConfiguration": {
+            "reportOutputs": [
+              {
+                "s3": {
+                  "bucketPath": "S3://{{bucket_name}}/reports/",
+                  "bucketOwner": "{{account}}"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "[instance failed to match exactly one schema (matched 0 out of 1)]"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "CreateService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/create-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{service_name}}",
+          "regions": [
+            "{{region}}"
+          ],
+          "permissionModel": {
+            "invokerRoleName": "{{role_name}}"
+          },
+          "reportConfiguration": {
+            "reportOutputs": [
+              {
+                "s3": {
+                  "bucketPath": "s3://{{bucket_name}}_/reports/",
+                  "bucketOwner": "{{account}}"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "[instance failed to match exactly one schema (matched 0 out of 1)]"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "CreateService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/create-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{service_name}}",
+          "regions": [
+            "{{region}}"
+          ],
+          "permissionModel": {
+            "invokerRoleName": "{{role_name}}"
+          },
+          "reportConfiguration": {
+            "reportOutputs": [
+              {
+                "s3": {
+                  "bucketPath": "s3://{{bucket_name}}/reports/",
+                  "bucketOwner": "{{account}}"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "service": {
+            "accountId": "{{account}}",
+            "assessmentStatus": "NOT_STARTED",
+            "dependencyDiscovery": {
+              "message": "Enable dependency discovery to display dependencies.",
+              "status": "DISABLED",
+              "updatedAt": "<shaped-not-asserted>"
+            },
+            "effectivePolicyValues": {},
+            "name": "{{service_name}}",
+            "openFindingsCount": 0,
+            "permissionModel": {
+              "invokerRoleName": "{{role_name}}"
+            },
+            "regions": [
+              "{{region}}"
+            ],
+            "reportConfiguration": {
+              "reportOutputs": [
+                {
+                  "s3": {
+                    "bucketOwner": "{{account}}",
+                    "bucketPath": "s3://{{bucket_name}}/reports/"
+                  }
+                }
+              ]
+            },
+            "rerunAssessment": false,
+            "resolvedFindingsCount": 0,
+            "serviceArn": "arn:aws:resiliencehub:{{region}}:{{account}}:service/{{service_name}}:{{service_id}}",
+            "tags": {}
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.service.dependencyDiscovery.updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.service.serviceArn",
+            "policy": "shape:regex:^arn:aws:resiliencehub:[a-z0-9-]+:[0-9]{12}:service/sim2real-probe-rhv2-[0-9a-z]{8}:[0-9a-z]{6}$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "GetService",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v2/get-service?serviceArn={{service_arn}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "service": {
+            "accountId": "{{account}}",
+            "assessmentStatus": "NOT_STARTED",
+            "createdAt": "<shaped-not-asserted>",
+            "dependencyDiscovery": {
+              "message": "Enable dependency discovery to display dependencies.",
+              "status": "DISABLED",
+              "updatedAt": "<shaped-not-asserted>"
+            },
+            "effectivePolicyValues": {},
+            "name": "{{service_name}}",
+            "openFindingsCount": 0,
+            "permissionModel": {
+              "invokerRoleName": "{{role_name}}"
+            },
+            "regions": [
+              "{{region}}"
+            ],
+            "reportConfiguration": {
+              "reportOutputs": [
+                {
+                  "s3": {
+                    "bucketOwner": "{{account}}",
+                    "bucketPath": "s3://{{bucket_name}}/reports/"
+                  }
+                }
+              ]
+            },
+            "rerunAssessment": false,
+            "resolvedFindingsCount": 0,
+            "serviceArn": "{{service_arn}}",
+            "tags": {},
+            "updatedAt": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.service.createdAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.service.dependencyDiscovery.updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.service.updatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "DeleteService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/delete-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "serviceArn": "{{service_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "serviceArn": "{{service_arn}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "GetService",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v2/get-service?serviceArn={{service_arn}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Service not found: {{service_id}}",
+          "resourceId": "{{service_id}}",
+          "resourceType": "Service"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "resiliencehubv2",
+      "operation": "DeleteService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/delete-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "serviceArn": "{{service_arn}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "report-output"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

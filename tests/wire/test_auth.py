@@ -1,10 +1,11 @@
-"""A step's ``input.auth``: SigV4 in the Authorization header, none, or SigV4 in the query."""
+"""A step's ``input.auth``: SigV4 in the Authorization header, none, or a query signature."""
 
+import base64
 import hashlib
 import hmac
 import socket
 import threading
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import botocore.httpsession
 import pytest
@@ -12,7 +13,7 @@ from botocore.awsrequest import AWSResponse
 from botocore.credentials import Credentials
 
 from fidelity_tests_runner.wire.auth import AUTH_MODES, auth_defect, redact_query_auth
-from fidelity_tests_runner.wire.caller import BotocoreCaller, RefusedRequest
+from fidelity_tests_runner.wire.caller import BotocoreCaller, RefusedRequest, sigv4_encoded_query
 from fidelity_tests_runner.wire.replay import replayable_reason
 
 EMULATOR = "http://localhost:4566"
@@ -299,7 +300,7 @@ def test_presigned_query_signs_a_valid_query_signature(sent, operation, method, 
 def test_an_unknown_auth_mode_is_a_fixture_defect():
     assert auth_defect({"input": {}}) is None
     for mode in AUTH_MODES:
-        assert auth_defect({"input": {"auth": mode}}) is None
+        assert auth_defect({"service": "s3", "input": {"auth": mode}}) is None
     assert "input.auth" in auth_defect({"input": {"auth": "sigv4a"}})
     doc = {
         "schema": "sim2real-fixture/v3",
@@ -322,6 +323,152 @@ def test_an_unknown_auth_mode_is_a_fixture_defect():
     assert "repeats a key" in replayable_reason(doc)
     doc["steps"][0]["input"].update(path="/?x=1", checksum={"algorithm": "CRC32", "in": "header"})
     assert "checksum" in replayable_reason(doc)
+
+
+# --------------------------------------------------------------------------- SigV2 in the query
+
+
+def _sigv2(method, resource, expires, secret="secret"):
+    """S3's SigV2 query signature over a request with no Content-MD5, type or x-amz-* header."""
+    to_sign = f"{method}\n\n\n{expires}\n{resource}"
+    return base64.b64encode(hmac.new(secret.encode(), to_sign.encode(), hashlib.sha1).digest())
+
+
+@pytest.mark.parametrize(
+    "method, operation, path, resource",
+    [
+        ("GET", "GetObject", "/b/k", "/b/k"),
+        ("HEAD", "HeadObject", "/b/k?versionId=v1", "/b/k?versionId=v1"),
+    ],
+)
+def test_presigned_query_sigv2_signs_s3s_sigv2_query_signature(
+    sent, method, operation, path, resource
+):
+    step = _step("s3", operation, method, path, auth="presigned-query-sigv2")
+    _fire(step)
+    (request,) = sent
+    query = _query(request)
+    assert "Authorization" not in request.headers
+    assert not QUERY_AUTH & set(query) and "X-Amz-Signature" not in query
+    assert query["AWSAccessKeyId"] == "AKIDEXAMPLE"
+    assert query["Signature"].encode() == _sigv2(method, resource, query["Expires"])
+    for checksum in ("x-amz-checksum-crc32", "x-amz-checksum-mode"):
+        assert checksum not in {k.lower() for k in request.headers}
+
+
+def test_presigned_query_sigv2_replaces_a_recorded_signature_and_carries_the_token(sent):
+    path = "/b/k?AWSAccessKeyId=OLD&Expires=1&Signature=recorded&response-content-type=a%2Fb"
+    step = _step("s3", "GetObject", "GET", path, auth="presigned-query-sigv2")
+    _fire(step, creds=Credentials("AKIDEXAMPLE", "secret", "token"))
+    (request,) = sent
+    pairs = parse_qsl(urlsplit(request.url).query, keep_blank_values=True)
+    names = [k for k, _ in pairs]
+    assert len(names) == len(set(names))
+    query = dict(pairs)
+    assert query["AWSAccessKeyId"] == "AKIDEXAMPLE" and query["Signature"] != "recorded"
+    assert query["x-amz-security-token"] == "token" and query["Expires"] != "1"
+    assert query["response-content-type"] == "a/b"
+
+
+def test_presigned_query_sigv2_signs_s3_only_and_redacts_its_signature():
+    step = _step("sqs", "ListQueues", "GET", "/", auth="presigned-query-sigv2")
+    assert "S3" in auth_defect(step)
+    assert (
+        auth_defect(_step("s3", "GetObject", "GET", "/b/k", auth="presigned-query-sigv2")) is None
+    )
+    assert (
+        redact_query_auth("u?AWSAccessKeyId=AKID&Expires=9&Signature=abc%2B")
+        == "u?AWSAccessKeyId=REDACTED&Expires=9&Signature=REDACTED"
+    )
+
+
+# --------------------------------------------------------------------------- the query bytes
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("delimiter=/&prefix=a/b", "delimiter=%2F&prefix=a%2Fb"),
+        ("k=arn:aws:s3:::b&m=*", "k=arn%3Aaws%3As3%3A%3A%3Ab&m=%2A"),
+        ("prefix=résumé&n=日", "prefix=r%C3%A9sum%C3%A9&n=%E6%97%A5"),
+        ("prefix=a%2Fb&x=a+b&t=x==", "prefix=a%2Fb&x=a+b&t=x%3D%3D"),
+        ("acl&list-type=2&a.b_c~d-e=", "acl&list-type=2&a.b_c~d-e="),
+        ("", ""),
+    ],
+)
+def test_a_recorded_query_is_percent_encoded_as_sigv4_signs_it(query, expected):
+    assert sigv4_encoded_query(query) == expected
+
+
+def test_a_query_with_a_slash_colon_star_and_non_ascii_is_sent_encoded_and_validly_signed():
+    """The signature AWS computes over the decoded and re-encoded query is the one sent."""
+    server = _RawServer()
+    path = "/b?list-type=2&delimiter=/&prefix=a:b*c/r%C3%A9&start-after=é+x"
+    response = _fire(_step("s3", "ListObjectsV2", "GET", path), server.url)
+    server.thread.join(5)
+    assert response.status == 200
+    target = server.head.split(b"\r\n")[0].split(b" ")[1].decode("ascii")
+    assert target == (
+        "/b?list-type=2&delimiter=%2F&prefix=a%3Ab%2Ac%2Fr%C3%A9&start-after=%C3%A9+x"
+    )
+    received = _received(server)
+    signed = received["authorization"].split("SignedHeaders=")[1].split(",")[0].split(";")
+    # AWS reads "+" as itself in a SigV4 query; parse_qsl would read it as a space.
+    pairs = [
+        (unquote(k), unquote(v))
+        for k, _, v in (p.partition("=") for p in urlsplit(target).query.split("&"))
+    ]
+    signature = _signature(
+        "GET",
+        "/b",
+        pairs,
+        [(k, received[k]) for k in signed],
+        received["x-amz-content-sha256"],
+        received["x-amz-date"],
+        "s3",
+    )
+    assert received["authorization"].endswith(f"Signature={signature}")
+
+
+# --------------------------------------------------------------------------- CORS preflight
+
+
+def test_an_options_step_is_sent_as_an_unsigned_preflight_with_only_its_headers(sent):
+    headers = {
+        "Origin": "https://app.example.com",
+        "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "content-type,x-amz-meta-a",
+    }
+    step = _step("s3", "GetObject", "OPTIONS", "/b/k", auth="unsigned", headers=headers)
+    _fire(step, creds=Credentials("AKIDEXAMPLE", "secret", "token"))
+    (request,) = sent
+    assert request.method == "OPTIONS"
+    assert urlsplit(request.url).path == "/b/k"
+    names = {k.lower() for k in request.headers}
+    assert {"authorization", "x-amz-security-token", "x-amz-checksum-mode"}.isdisjoint(names)
+    assert not {n for n in names if n.startswith("x-amz-checksum")}
+    for name, value in headers.items():
+        assert _text(request.headers[name]) == value
+    assert not request.body
+
+
+def test_an_options_step_must_be_unsigned_and_send_no_body(sent):
+    signed = _step("s3", "GetObject", "OPTIONS", "/b/k", headers={"Origin": "https://a.example"})
+    assert "unsigned" in auth_defect(signed)
+    with pytest.raises(RefusedRequest, match="unsigned"):
+        _fire(signed)
+    with_body = _step("s3", "PutObject", "OPTIONS", "/b/k", auth="unsigned", body="x")
+    with pytest.raises(RefusedRequest, match="no body"):
+        _fire(with_body)
+    assert sent == []
+    doc = {
+        "schema": "sim2real-fixture/v3",
+        "id": "x",
+        "steps": [{**signed, "index": 1, "phase": "task", "output": {"status": 200}}],
+    }
+    assert "unsigned" in replayable_reason(doc)
+    doc["steps"][0]["input"]["auth"] = "unsigned"
+    assert replayable_reason(doc) is None
 
 
 def _signature(method, path, query, headers, payload, amz_date, service, encoding="latin-1"):

@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c5", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c5", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeSpotPriceHistory: real historical price data round-trips for a common
     instance type; DryRun is the distinct error boundary."""

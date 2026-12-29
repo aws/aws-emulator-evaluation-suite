@@ -8,20 +8,19 @@ wire fidelity test's answer it is a ``published_url`` difference.
 
 import functools
 import ipaddress
-import json
 import os
 import re
 import socket
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-import botocore
-
 from fidelity_tests_runner.target import (
+    endpoint_prefixes,
     is_private_address,
     is_strict_loopback_host,
+    partition_region_patterns,
+    partition_suffixes,
     under_partition,
     validate_endpoint,
 )
@@ -174,18 +173,8 @@ def _aws_service_host(host: str) -> bool:
 @functools.cache
 def _endpoint_data() -> tuple[frozenset[str], tuple[re.Pattern[str], ...], tuple[str, ...]]:
     """The endpoint prefixes, region patterns and DNS suffixes (longest first) botocore lists."""
-    data = Path(botocore.__file__).parent / "data"
-    endpoints = json.loads((data / "endpoints.json").read_text())
-    partitions = json.loads((data / "partitions.json").read_text())["partitions"]
-    prefixes = frozenset(k for p in endpoints["partitions"] for k in p["services"])
-    regions = tuple(re.compile(p["regionRegex"]) for p in partitions)
-    suffixes = {
-        o[k]
-        for p in partitions
-        for o in [p["outputs"]]
-        for k in ("dnsSuffix", "dualStackDnsSuffix")
-    }
-    return prefixes, regions, tuple(sorted(suffixes, key=len, reverse=True))
+    suffixes = tuple(sorted(partition_suffixes(), key=len, reverse=True))
+    return endpoint_prefixes(), partition_region_patterns(), suffixes
 
 
 def own_host_entries(values: Iterable[str] | str | None) -> tuple[str, ...]:

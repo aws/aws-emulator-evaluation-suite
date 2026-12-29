@@ -9,7 +9,7 @@ SERVICES = ["ec2"]
 DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-ipam")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control", "resource:account-singleton:ec2-ipam")
 def run(ctx) -> None:
     """GetIpamDiscoveredAccounts lists the calling account under the IPAM's default resource discovery
     (an IPAM monitors its home account); DryRun fails with DryRunOperation and the standard message."""

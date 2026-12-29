@@ -14,7 +14,7 @@ SERVICES = ["ec2"]
 _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """RegisterTransitGatewayMulticastGroupMembers registers a real ENI as a
     multicast group member on a real transit gateway multicast domain, and

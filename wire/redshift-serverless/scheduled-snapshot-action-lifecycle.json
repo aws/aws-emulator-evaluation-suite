@@ -1,0 +1,868 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "redshift-serverless-scheduled-snapshot-action-lifecycle",
+  "scenario": "scheduled-snapshot-action-lifecycle",
+  "task": "A disabled one-time snapshot schedule on a namespace is created, read back with its next invocation and DISABLED state, has its description changed and read again, is listed under its namespace and is gone after deletion; a cron schedule firing more often than once an hour is refused, as is a second action under a name already taken.",
+  "metadata": {
+    "source": "recorded",
+    "service": "redshift-serverless",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.redshiftserverless"
+  },
+  "tags": [
+    "axis:happy-path",
+    "cap:c1",
+    "cap:c4",
+    "concern:representation",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "ns_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rssa-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-rssa-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "sa_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sa-",
+      "suffix_length": 8
+    },
+    {
+      "name": "sa_cron",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sa-cron-",
+      "suffix_length": 8
+    },
+    {
+      "name": "at_epoch",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": 2592000
+    },
+    {
+      "name": "ns_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.namespace.namespaceArn"
+      }
+    },
+    {
+      "name": "sa_uuid",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.scheduledAction.scheduledActionUuid"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "redshift-serverless",
+      "operation": "CreateNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.CreateNamespace",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "namespaceName": "{{ns_name}}",
+          "dbName": "dev",
+          "tags": [
+            {
+              "key": "purpose",
+              "value": "snapshot-schedule"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"scheduler.redshift.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Description": "Scheduler role for a namespace snapshot schedule"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "PutRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "PutRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "namespace-snapshot",
+          "PolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"redshift-serverless:CreateSnapshot\", \"Resource\": \"{{ns_arn}}\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "CreateScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.CreateScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_cron}}",
+          "namespaceName": "{{ns_name}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+          "enabled": false,
+          "schedule": {
+            "cron": "(0/30 * * * ? *)"
+          },
+          "targetAction": {
+            "createSnapshot": {
+              "namespaceName": "{{ns_name}}",
+              "snapshotNamePrefix": "sched",
+              "retentionPeriod": 1
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "message": "The time interval between schedule times must be at least one hour."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "delay_before": 15,
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "CreateScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.CreateScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}",
+          "namespaceName": "{{ns_name}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+          "enabled": false,
+          "scheduledActionDescription": "first description",
+          "schedule": {
+            "at": "{{at_epoch}}"
+          },
+          "targetAction": {
+            "createSnapshot": {
+              "namespaceName": "{{ns_name}}",
+              "snapshotNamePrefix": "sched",
+              "retentionPeriod": 1
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledAction": {
+            "namespaceName": "{{ns_name}}",
+            "nextInvocations": [
+              "{{at_epoch}}"
+            ],
+            "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "schedule": {
+              "at": "{{at_epoch}}"
+            },
+            "scheduledActionDescription": "first description",
+            "scheduledActionName": "{{sa_name}}",
+            "scheduledActionUuid": "<shaped-not-asserted>",
+            "state": "DISABLED",
+            "targetAction": {
+              "createSnapshot": {
+                "namespaceName": "{{ns_name}}",
+                "retentionPeriod": 1,
+                "tags": []
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.scheduledAction.scheduledActionUuid",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "GetScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.GetScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledAction": {
+            "namespaceName": "{{ns_name}}",
+            "nextInvocations": [
+              "{{at_epoch}}"
+            ],
+            "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "schedule": {
+              "at": "{{at_epoch}}"
+            },
+            "scheduledActionDescription": "first description",
+            "scheduledActionName": "{{sa_name}}",
+            "scheduledActionUuid": "{{sa_uuid}}",
+            "state": "DISABLED",
+            "targetAction": {
+              "createSnapshot": {
+                "namespaceName": "{{ns_name}}",
+                "retentionPeriod": 1,
+                "tags": []
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "CreateScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.CreateScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}",
+          "namespaceName": "{{ns_name}}",
+          "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+          "enabled": false,
+          "schedule": {
+            "at": "{{at_epoch}}"
+          },
+          "targetAction": {
+            "createSnapshot": {
+              "namespaceName": "{{ns_name}}",
+              "snapshotNamePrefix": "sched",
+              "retentionPeriod": 1
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ConflictException",
+          "message": "The scheduled action {{sa_name}} already exists."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "UpdateScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.UpdateScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}",
+          "scheduledActionDescription": "second description"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledAction": {
+            "namespaceName": "{{ns_name}}",
+            "nextInvocations": [
+              "{{at_epoch}}"
+            ],
+            "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "schedule": {
+              "at": "{{at_epoch}}"
+            },
+            "scheduledActionDescription": "second description",
+            "scheduledActionName": "{{sa_name}}",
+            "scheduledActionUuid": "{{sa_uuid}}",
+            "state": "DISABLED",
+            "targetAction": {
+              "createSnapshot": {
+                "namespaceName": "{{ns_name}}",
+                "retentionPeriod": 1,
+                "tags": []
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "GetScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.GetScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledAction": {
+            "namespaceName": "{{ns_name}}",
+            "nextInvocations": [
+              "{{at_epoch}}"
+            ],
+            "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "schedule": {
+              "at": "{{at_epoch}}"
+            },
+            "scheduledActionDescription": "second description",
+            "scheduledActionName": "{{sa_name}}",
+            "scheduledActionUuid": "{{sa_uuid}}",
+            "state": "DISABLED",
+            "targetAction": {
+              "createSnapshot": {
+                "namespaceName": "{{ns_name}}",
+                "retentionPeriod": 1,
+                "tags": []
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "ListScheduledActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.ListScheduledActions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "namespaceName": "{{ns_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledActions": [
+            {
+              "namespaceName": "{{ns_name}}",
+              "scheduledActionName": "{{sa_name}}"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "DeleteScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.DeleteScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledAction": {
+            "namespaceName": "{{ns_name}}",
+            "nextInvocations": [
+              "{{at_epoch}}"
+            ],
+            "roleArn": "arn:aws:iam::{{account}}:role/{{role_name}}",
+            "schedule": {
+              "at": "{{at_epoch}}"
+            },
+            "scheduledActionDescription": "second description",
+            "scheduledActionName": "{{sa_name}}",
+            "scheduledActionUuid": "{{sa_uuid}}",
+            "state": "DISABLED",
+            "targetAction": {
+              "createSnapshot": {
+                "namespaceName": "{{ns_name}}",
+                "retentionPeriod": 1,
+                "tags": []
+              }
+            }
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 12,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "GetScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.GetScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ResourceNotFoundException",
+          "message": "Serverless scheduled action {{sa_name}} not found."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 13,
+      "phase": "task",
+      "service": "redshift-serverless",
+      "operation": "ListScheduledActions",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.ListScheduledActions",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "namespaceName": "{{ns_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "scheduledActions": []
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "redshift-serverless",
+      "operation": "DeleteScheduledAction",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.DeleteScheduledAction",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "scheduledActionName": "{{sa_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 15,
+      "phase": "teardown",
+      "service": "redshift-serverless",
+      "operation": "DeleteNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.DeleteNamespace",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "namespaceName": "{{ns_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 16,
+      "phase": "teardown",
+      "service": "redshift-serverless",
+      "operation": "GetNamespace",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "RedshiftServerless.GetNamespace",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "namespaceName": "{{ns_name}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 17,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRolePolicy",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRolePolicy",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}",
+          "PolicyName": "namespace-snapshot"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 18,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role_name}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

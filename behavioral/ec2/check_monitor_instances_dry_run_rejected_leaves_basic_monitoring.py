@@ -105,7 +105,7 @@ def _wait_for(ec2, iid, target, budget_s=300.0):
         time.sleep(2)
 
 
-@tags("axis:rejection", "cap:c2", "concern:negative-classes", "plane:control")
+@tags("axis:happy-path", "cap:c2", "plane:control")
 def run(ctx) -> None:
     """MonitorInstances with DryRun is refused DryRunOperation and leaves the instance on basic
     monitoring; the same request without DryRun then enables detailed monitoring.

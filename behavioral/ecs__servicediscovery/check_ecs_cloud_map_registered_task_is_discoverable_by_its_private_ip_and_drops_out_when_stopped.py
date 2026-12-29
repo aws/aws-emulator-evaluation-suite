@@ -9,6 +9,8 @@ import pathlib
 import tarfile
 import time
 
+from botocore.exceptions import ClientError
+
 from behavioral_harness import tags
 
 CHECK = "ecs-cloud-map-registered-task-is-discoverable-by-its-private-ip-and-drops-out-when-stopped"
@@ -150,6 +152,21 @@ def _swallow(fn):
         pass
 
 
+#: DeleteCluster refusals that clear once the cluster's services, tasks, instances and capacity
+#: providers are gone (their own teardowns run first).
+_CLUSTER_BUSY = (
+    "ClusterContainsServicesException", "ClusterContainsTasksException",
+    "ClusterContainsContainerInstancesException", "ClusterContainsCapacityProviderException",
+    "UpdateInProgressException",
+)
+
+
+def _teardown_deadline(ctx, cap_s: float) -> float:
+    """A teardown wait's monotonic deadline: cap_s, cut to the time the runner has left."""
+    left = ctx.time_left()
+    return time.monotonic() + (cap_s if left is None else min(cap_s, max(0.0, left - 10.0)))
+
+
 def _safe(fn):
     """Run fn() and return its result, or None if it raised (probe helper)."""
     try:
@@ -222,13 +239,20 @@ def _create_cluster(ctx, settings=None) -> str:
     ecs.create_cluster(**kwargs)
 
     def _drop():
-        # A DRAINING service / stopping task can block delete briefly; retry.
-        for _ in range(8):
+        # A DRAINING service or a stopping task blocks the delete for a while: retry only those
+        # refusals, within the time left; a cluster already gone passes; anything else raises.
+        deadline = _teardown_deadline(ctx, 300.0)
+        while True:
             try:
                 ecs.delete_cluster(cluster=name)
                 return
-            except Exception:  # noqa: BLE001
-                time.sleep(10)
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code")
+                if code == "ClusterNotFoundException":
+                    return
+                if code not in _CLUSTER_BUSY or time.monotonic() >= deadline:
+                    raise
+            time.sleep(10)
 
     ctx.on_cleanup(_drop)
     return name

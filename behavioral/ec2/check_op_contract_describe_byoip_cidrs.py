@@ -15,9 +15,8 @@ _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
 @tags(
-    "axis:rejection",
+    "axis:happy-path",
     "cap:c1",
-    "concern:negative-classes",
     "concern:representation",
     "plane:control",
 )

@@ -1,0 +1,406 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "sso-admin-create-account-assignment-principal-type-enum",
+  "scenario": "create-account-assignment-principal-type-enum",
+  "task": "CreateAccountAssignment refuses a PrincipalType outside USER and GROUP (ROLE, and the lower-case user) with ValidationException naming the enum; the allowed USER passes that validation and meets the account-instance restriction instead.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "sso-admin",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.ssoadmin"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control",
+    "resource:account-singleton:identity-center-instance"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "idc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-sso-admin-idc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "instance_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.InstanceArn"
+      }
+    },
+    {
+      "name": "principal_id",
+      "kind": "generated",
+      "generator": "uuid"
+    },
+    {
+      "name": "instance_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.InstanceArn"
+      },
+      "transform": {
+        "op": "after_last"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "GetRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetRole",
+          "Version": "2010-05-08",
+          "RoleName": "AWSServiceRoleForSSO"
+        }
+      },
+      "output": {
+        "status": 404
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "NoSuchEntity"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "sso-admin",
+      "operation": "CreateInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.CreateInstance",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{idc_name}}",
+          "ClientToken": "{{$generated_uuid}}",
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "wire"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "sso-admin",
+      "operation": "DescribeInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.DescribeInstance",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "fail_on": [
+          "CREATE_FAILED"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "sso-admin",
+      "operation": "CreateAccountAssignment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.CreateAccountAssignment",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}",
+          "TargetId": "{{account}}",
+          "TargetType": "AWS_ACCOUNT",
+          "PermissionSetArn": "arn:aws:sso:::permissionSet/{{instance_id}}/ps-0000000000000000",
+          "PrincipalType": "ROLE",
+          "PrincipalId": "{{principal_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Value of input 'principalType' failed to satisfy constraint: Member must satisfy enum value set: [USER, GROUP]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "sso-admin",
+      "operation": "CreateAccountAssignment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.CreateAccountAssignment",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}",
+          "TargetId": "{{account}}",
+          "TargetType": "AWS_ACCOUNT",
+          "PermissionSetArn": "arn:aws:sso:::permissionSet/{{instance_id}}/ps-0000000000000000",
+          "PrincipalType": "user",
+          "PrincipalId": "{{principal_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "Value of input 'principalType' failed to satisfy constraint: Member must satisfy enum value set: [USER, GROUP]"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "sso-admin",
+      "operation": "CreateAccountAssignment",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.CreateAccountAssignment",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}",
+          "TargetId": "{{account}}",
+          "TargetType": "AWS_ACCOUNT",
+          "PermissionSetArn": "arn:aws:sso:::permissionSet/{{instance_id}}/ps-0000000000000000",
+          "PrincipalType": "USER",
+          "PrincipalId": "{{principal_id}}"
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "ValidationException",
+          "Message": "This operation is not supported for account instances of IAM Identity Center."
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "sso-admin",
+      "operation": "DeleteInstance",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.DeleteInstance",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "InstanceArn": "{{instance_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "skip_if_unminted": true
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "sso-admin",
+      "operation": "ListInstances",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "SWBExternalService.ListInstances",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.Instances",
+        "until_count": 0,
+        "max_attempts": 60,
+        "delay": 5
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "GetRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "GetRole",
+          "Version": "2010-05-08",
+          "RoleName": "AWSServiceRoleForSSO"
+        }
+      },
+      "output": {
+        "status": 404
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "until_error": [
+          "NoSuchEntity"
+        ],
+        "max_attempts": 60,
+        "delay": 5
+      }
+    }
+  ]
+}

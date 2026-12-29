@@ -8,7 +8,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """ModifyManagedResourceVisibility: DryRun surfaces the authorization contract, and a
     real toggle is reflected by GetManagedResourceVisibility (restored on cleanup since

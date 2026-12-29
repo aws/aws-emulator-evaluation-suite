@@ -346,6 +346,7 @@ def _start_stack_raw(ctx, template, *, parameters) -> str:
     ctx.verify_account_safety()
     cfn = ctx.client("cloudformation")
     name = _xname(ctx, "stk")
+    _record_stack_id_2 = _task_definition_teardown(ctx, name)
     cfn.create_stack(
         StackName=name,
         TemplateBody=template,
@@ -353,7 +354,6 @@ def _start_stack_raw(ctx, template, *, parameters) -> str:
         Capabilities=["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"],
         Parameters=[{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()],
     )
-    _record_stack_id_2 = _task_definition_teardown(ctx, name)
     ctx.on_cleanup(lambda: _delete_stack_deadline(ctx, name, timeout_s=900.0))
     ctx.on_cleanup(_record_stack_id_2)
     return name

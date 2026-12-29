@@ -22,7 +22,7 @@ _TERMINAL_TIERING_STATUSES = {
 }
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeSnapshotTierStatus surfaces a snapshot once it has been registered with the
     tiering-status tracker (via ModifySnapshotTier), reports it on the archive storage tier once

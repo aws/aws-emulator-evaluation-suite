@@ -1,0 +1,573 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "lambda-invoke-request-id-header-must-be-a-uuid",
+  "scenario": "invoke-request-id-header-must-be-a-uuid",
+  "task": "A synchronous or dry-run Invoke, and an InvokeWithResponseStream, that carries an x-amzn-RequestId header is refused as invalid request content unless the header is a UUID string, while a hyphenated UUID there is accepted by each of them and a synchronous handler runs the event sent under exactly that UUID as its request id.",
+  "metadata": {
+    "source": "recorded",
+    "service": "lambda",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.lambda"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c3",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "fn",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lambda-rid-",
+      "suffix_length": 8
+    },
+    {
+      "name": "role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-lambda-ridrole-",
+      "suffix_length": 8
+    },
+    {
+      "name": "rid_sync",
+      "kind": "generated",
+      "generator": "uuid"
+    },
+    {
+      "name": "rid_dry",
+      "kind": "generated",
+      "generator": "uuid"
+    },
+    {
+      "name": "rid_stream",
+      "kind": "generated",
+      "generator": "uuid"
+    },
+    {
+      "name": "role_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.CreateRoleResponse.CreateRoleResult.Role.Arn"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"lambda.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+          "Tags.member.1.Key": "sim2real",
+          "Tags.member.1.Value": "invoke-request-id"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "lambda",
+      "operation": "CreateFunction",
+      "region": "us-west-2",
+      "delay_before": 12.0,
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "FunctionName": "{{fn}}",
+          "Runtime": "python3.13",
+          "Role": "{{role_arn}}",
+          "Handler": "rid_app.handler",
+          "Code": {
+            "ZipFile": "UEsDBBQAAAAAAAAAIVDhsUTpXgAAAF4AAAAKAAAAcmlkX2FwcC5weWRlZiBoYW5kbGVyKGV2ZW50LCBjb250ZXh0KToKICAgIHJldHVybiB7InNlZW4iOiBldmVudCwgInJlcXVlc3RfaWQiOiBjb250ZXh0LmF3c19yZXF1ZXN0X2lkfQpQSwECFAMUAAAAAAAAACFQ4bFE6V4AAABeAAAACgAAAAAAAAAAAAAApAEAAAAAcmlkX2FwcC5weVBLBQYAAAAAAQABADgAAACGAAAAAAA="
+          },
+          "Timeout": 5,
+          "MemorySize": 128,
+          "Tags": {
+            "sim2real": "invoke-request-id"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "lambda",
+      "operation": "GetFunctionConfiguration",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{{fn}}/configuration"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.State",
+        "until": [
+          "Active"
+        ],
+        "fail_on": [
+          "Failed"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Invocation-Type": "RequestResponse",
+          "x-amzn-RequestId": "not-a-uuid"
+        },
+        "body": {
+          "probe": 4
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Type": "User",
+          "message": "Invalid Request ID: The 'x-amzn-RequestId' header must be a valid UUID format string."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestContentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Invocation-Type": "RequestResponse",
+          "x-amzn-RequestId": "0123456789abcdef0123456789abcdef"
+        },
+        "body": {
+          "probe": 5
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Type": "User",
+          "message": "Invalid Request ID: The 'x-amzn-RequestId' header must be a valid UUID format string."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestContentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Invocation-Type": "RequestResponse",
+          "x-amzn-RequestId": "{{rid_sync}}"
+        },
+        "body": {
+          "probe": 6
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "seen": {
+            "probe": 6
+          },
+          "request_id": "{{rid_sync}}"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Invocation-Type": "RequestResponse"
+        },
+        "body": {
+          "probe": 7
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "seen": {
+            "probe": 7
+          },
+          "request_id": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.request_id",
+            "policy": "shape:uuid"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Invocation-Type": "DryRun",
+          "x-amzn-RequestId": "not-a-uuid"
+        },
+        "body": {
+          "probe": 8
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Type": "User",
+          "message": "Invalid Request ID: The 'x-amzn-RequestId' header must be a valid UUID format string."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestContentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "Invoke",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{{fn}}/invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Amz-Invocation-Type": "DryRun",
+          "x-amzn-RequestId": "{{rid_dry}}"
+        },
+        "body": {
+          "probe": "dry-valid"
+        }
+      },
+      "output": {
+        "status": 204,
+        "body": {}
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": []
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "InvokeWithResponseStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-11-15/functions/{{fn}}/response-streaming-invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-amzn-RequestId": "not-a-uuid"
+        },
+        "body": {
+          "probe": 9
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Type": "User",
+          "message": "Invalid Request ID: The 'x-amzn-RequestId' header must be a valid UUID format string."
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>",
+          "x-amzn-errortype": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^InvalidRequestContentException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "task",
+      "service": "lambda",
+      "operation": "InvokeWithResponseStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2021-11-15/functions/{{fn}}/response-streaming-invocations",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-amzn-RequestId": "{{rid_stream}}"
+        },
+        "body": {
+          "probe": "stream-valid"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "__wire_eventstream__": [
+            {
+              "type": "PayloadChunk",
+              "keys": [
+                "request_id",
+                "seen"
+              ]
+            },
+            {
+              "type": "InvokeComplete",
+              "keys": []
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/vnd.amazon.eventstream",
+          "x-amz-executed-version": "$LATEST"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": []
+      }
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "lambda",
+      "operation": "DeleteFunction",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-03-31/functions/{{fn}}"
+      },
+      "output": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

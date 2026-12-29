@@ -1,0 +1,433 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "object-annotation-content-md5-mismatch-refused-and-prior-payload-kept",
+  "scenario": "object-annotation-content-md5",
+  "task": "PutObjectAnnotation checks the Content-MD5 header against the annotation payload: a matching digest is stored, a digest of other bytes is refused with BadDigest and leaves the stored payload in place, a digest that is not a valid MD5 is refused as invalid, and a matching rewrite then replaces the payload.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "s3",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.s3"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-s3-annmd5-",
+      "suffix_length": 8
+    },
+    {
+      "name": "obj_key",
+      "kind": "input",
+      "pinned": "reports/q3-summary.txt"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/{{obj_key}}",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "quarter three totals: 1204 units\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "39hfyA==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state",
+        "headers": {
+          "Content-MD5": "JsRYGAxoH2IqGKvejAU+wg=="
+        },
+        "body": "{\"reviewer\": \"qa-team\", \"status\": \"approved\"}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PutObjectAnnotationOutput": {
+            "Key": "{{obj_key}}",
+            "AnnotationName": "review-state"
+          }
+        },
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "u1tKLg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state",
+        "headers": {
+          "Content-MD5": "JsRYGAxoH2IqGKvejAU+wg=="
+        },
+        "body": "{\"reviewer\": \"qa-team\", \"status\": \"revoked\"}"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "BadDigest",
+            "Message": "The Content-MD5 you specified did not match what we received.",
+            "CalculatedDigest": "1IFODk5ldWNgUlgxrAMIWA==",
+            "ExpectedDigest": "26c458180c681f622a18abde8c053ec2",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state&x-id=GetObjectAnnotation",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "reviewer": "qa-team",
+          "status": "approved"
+        },
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "last-modified": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-checksum-crc32": "u1tKLg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state",
+        "headers": {
+          "Content-MD5": "Zm9v"
+        },
+        "body": "{\"reviewer\": \"qa-team\", \"status\": \"revoked\"}"
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "Error": {
+            "Code": "InvalidDigest",
+            "Message": "The Content-MD5 you specified was invalid.",
+            "Content-MD5": "Zm9v",
+            "RequestId": "<shaped-not-asserted>",
+            "HostId": "<shaped-not-asserted>"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.Error.RequestId",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.Error.HostId",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "s3",
+      "operation": "PutObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state",
+        "headers": {
+          "Content-MD5": "1IFODk5ldWNgUlgxrAMIWA=="
+        },
+        "body": "{\"reviewer\": \"qa-team\", \"status\": \"revoked\"}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PutObjectAnnotationOutput": {
+            "Key": "{{obj_key}}",
+            "AnnotationName": "review-state"
+          }
+        },
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "yfCoCg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "x-amz-server-side-encryption": "AES256"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "s3",
+      "operation": "GetObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state&x-id=GetObjectAnnotation",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "reviewer": "qa-team",
+          "status": "revoked"
+        },
+        "headers": {
+          "etag": "<shaped-not-asserted>",
+          "last-modified": "<shaped-not-asserted>",
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-checksum-crc32": "yfCoCg==",
+          "x-amz-checksum-type": "FULL_OBJECT",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$headers.last-modified",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObjectAnnotation",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{obj_key}}?annotation&annotationName=review-state",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "optional": true,
+      "expect_status": 204
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/{{obj_key}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

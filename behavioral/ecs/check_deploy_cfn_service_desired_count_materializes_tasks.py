@@ -95,10 +95,8 @@ def run(ctx) -> None:
             "SecurityGroupId": net["sg_id"],
             "DesiredCount": "2",
         },
+        teardown=lambda: _destroy_cfn_and_verify_gone(ctx, stack_name, cluster_name, service_name),
     )
-    _record_stack_id = _task_definition_teardown(ctx, stack_name)
-    ctx.on_cleanup(lambda: _destroy_cfn_and_verify_gone(ctx, stack_name, cluster_name, service_name))
-    ctx.on_cleanup(_record_stack_id)
 
     def _running_arns():
         return ecs.list_tasks(cluster=cluster_name, serviceName=service_name, desiredStatus="RUNNING")["taskArns"]
@@ -164,14 +162,17 @@ def _default_network(ctx):
     return {"vpc_id": vpc_id, "subnet_ids": subnet_ids, "sg_id": sgs[0]["GroupId"]}
 
 
-def _deploy_cfn(ctx, stack_name, template_body, parameters):
+def _deploy_cfn(ctx, stack_name, template_body, parameters, *, teardown):
     cfn = ctx.client("cloudformation")
+    _record_stack_id = _task_definition_teardown(ctx, stack_name)
     cfn.create_stack(
         StackName=stack_name,
         TemplateBody=template_body,
         Parameters=[{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()],
         Capabilities=["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"],
     )
+    ctx.on_cleanup(teardown)
+    ctx.on_cleanup(_record_stack_id)
     waiter = cfn.get_waiter("stack_create_complete")
     waiter.wait(StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 450})
     stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]

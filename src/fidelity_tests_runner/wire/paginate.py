@@ -14,7 +14,7 @@ import botocore.exceptions
 
 from fidelity_tests_runner.botocore_sessions import MODELS
 
-from .caller import StepResponse, UnknownService, _service_model, botocore_service
+from .caller import StepResponse, UnknownService, _service_model, client_for_step
 from .diff import bare_error_code
 from .placeholders import JSONPATH_RE, jsonpath_get
 
@@ -71,17 +71,6 @@ def spec_defect(step: dict) -> str | None:
     return None
 
 
-def _botocore_name(step: dict) -> str:
-    inp = step.get("input") or {}
-    return botocore_service(
-        step.get("service", ""),
-        step.get("operation", ""),
-        inp.get("path", "/").split("?")[0],
-        inp.get("headers") or {},
-        inp.get("body"),
-    )
-
-
 def page_token_names(step: dict) -> frozenset[str]:
     """The output member paths botocore's paginator for the step's operation reads as its token.
 
@@ -89,7 +78,7 @@ def page_token_names(step: dict) -> frozenset[str]:
     ``Contents[-1].Key``) is not one; nor is anything for an operation with no paginator.
     """
     try:
-        service = _botocore_name(step)
+        service = client_for_step(step)
     except UnknownService:
         return frozenset()
     return _page_tokens(service, step.get("operation", ""))
@@ -101,7 +90,7 @@ def xml_protocol(step: dict) -> bool:
     True for a query, ec2 or rest-xml service, and for a step that sends a query form.
     """
     try:
-        model = _service_model(_botocore_name(step))
+        model = _service_model(client_for_step(step))
     except UnknownService:
         return False
     return model.protocol in XML_PROTOCOLS or _sends_form(step)
@@ -117,7 +106,7 @@ def message_case_free(step: dict, golden, golden_headers, body, headers) -> bool
     if not _json_protocol(step):
         return False
     keys = {"message", "Message"}.intersection(golden) if isinstance(golden, dict) else set()
-    model = _service_model(_botocore_name(step))
+    model = _service_model(client_for_step(step))
     for code in (_error_code(golden, golden_headers), _error_code(body, headers)):
         shape = model.shape_for_error_code(code) if code else None
         if shape is not None and keys & {
@@ -141,7 +130,7 @@ def _json_protocol(step: dict) -> bool:
     A model may list json beside its first protocol (``metadata.protocols``).
     """
     try:
-        model = _service_model(_botocore_name(step))
+        model = _service_model(client_for_step(step))
     except UnknownService:
         return False
     protocols = {model.protocol, *model.metadata.get("protocols", ())}
@@ -175,7 +164,7 @@ def _token_slot(step: dict, member: str) -> tuple[str, str]:
     Read from the operation's model, as botocore would serialize the member; a member it would
     put in the URI or inside an XML body has no slot a recorded request can take.
     """
-    service = _botocore_name(step)
+    service = client_for_step(step)
     model = _service_model(service)
     op = model.operation_model(step["operation"])
     shape = op.input_shape.members.get(member) if op.input_shape else None

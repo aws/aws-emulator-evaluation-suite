@@ -38,12 +38,12 @@ def run(ctx) -> None:
     log_group = f"/aws/lambda/{fn_name}"
 
     template = _template(stack, fn_name, role_name)
+    logs = ctx.client("logs")
+    ctx.on_cleanup(lambda: _reap_log_group(logs, log_group))
     cfn.create_stack(
         StackName=stack, TemplateBody=json.dumps(template), Capabilities=["CAPABILITY_NAMED_IAM"],
         Tags=[{"Key": "sim2real", "Value": CHECK[:200]}],
     )
-    logs = ctx.client("logs")
-    ctx.on_cleanup(lambda: _reap_log_group(logs, log_group))
     ctx.on_cleanup(lambda: _delete_stack_and_wait(ctx, stack, timeout_s=_DELETE_TIMEOUT_S))
 
     _wait_stack(ctx, stack, "CREATE_COMPLETE", timeout_s=_CREATE_TIMEOUT_S)
@@ -342,10 +342,15 @@ def _sigv4_headers(ctx, url: str, headers: dict) -> dict:
     """``headers`` plus SigV4 execute-api headers for a GET of ``url``, with this run's credentials."""
     from botocore.auth import SigV4Auth
     from botocore.awsrequest import AWSRequest
+    from botocore.credentials import Credentials
 
-    frozen = ctx.client("apigatewayv2")._request_signer._credentials.get_frozen_credentials()
+    env = ctx.subprocess_env()
+    key, secret = env.get("AWS_ACCESS_KEY_ID"), env.get("AWS_SECRET_ACCESS_KEY")
+    if not (key and secret):
+        raise RuntimeError("the run's environment carried no key pair to sign with")
+    creds = Credentials(key, secret, env.get("AWS_SESSION_TOKEN"))
     request = AWSRequest(method="GET", url=url, headers=dict(headers))
-    SigV4Auth(frozen, "execute-api", ctx.region).add_auth(request)
+    SigV4Auth(creds, "execute-api", ctx.region).add_auth(request)
     return dict(request.headers.items())
 
 

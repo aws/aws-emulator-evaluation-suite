@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-allowed-images-settings")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-allowed-images-settings")
 def run(ctx) -> None:
     """DisableAllowedImagesSettings returns an enabled Allowed AMIs setting to disabled, as
     GetAllowedImagesSettings confirms; DryRun answers DryRunOperation with its exact message and

@@ -12,7 +12,7 @@ SERVICES = ["ec2"]
 
 # sweep:never — AWS withdrew the subject: the capability is withdrawn or closed to new accounts, so the check asserts AWS's refusal.
 # An emulator that implements the API fails it, so it is not scored.
-@tags("axis:happy-path", "cap:c5", "concern:negative-classes", "concern:representation", "plane:control", "sweep:never")
+@tags("axis:happy-path", "cap:c5", "concern:representation", "plane:control", "sweep:never")
 def run(ctx) -> None:
     """DescribeReservedInstancesOfferings filtered by a1.large, standard and Linux/UNIX returns only
     matching offerings, the same query for m5.large returns none, and DryRun answers DryRunOperation

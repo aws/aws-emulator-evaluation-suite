@@ -72,16 +72,18 @@ _IDENTITY_FIELDS = (
 #: One step of a diff path: ``.key``, ``[index]``, or ``[field=<json value>]`` naming an element.
 _PATH_STEP_RE = re.compile(r'\.([^.\[]+)|\[(\d+)\]|\[([^=\]]+)=("(?:[^"\\]|\\.)*"|-?\d+)\]')
 
-_UUID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
-_ARN_RE = re.compile(r"arn:[^:]*:[^:]+:[^:]*:[^:]*:.+")
+#: ``shape:uuid``: an RFC 9562 UUID in its 8-4-4-4-12 hex form.
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+#: ``shape:arn``: ``arn:<partition>:<service>:<region>:<account>:<resource>``; region and account
+#: may be empty.
+ARN_RE = re.compile(r"arn:[^:]*:[^:]+:[^:]*:[^:]*:.+")
 #: ``shape:hostname``: RFC 1123 labels, at most 253 characters, no trailing dot.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOSTNAME_RE = re.compile(rf"(?i)(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*")
 #: Identifier policies: compared by shape alone, never graded as a published address.
 IDENTIFIER_POLICIES = frozenset({"shape:arn", "shape:hostname", "shape:url"})
-_ISO8601_RE = re.compile(r"\d{4}-\d{2}-\d{2}[ Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:?\d{2})?")
+#: ``shape:timestamp-iso8601``: date, time, optional fraction and offset.
+ISO8601_RE = re.compile(r"\d{4}-\d{2}-\d{2}[ Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:?\d{2})?")
 
 #: Error-type headers whose value may carry a shape-id suffix after ``:``.
 _ERROR_TYPE_HEADERS = ("x-amzn-errortype", "x-amzn-query-error")
@@ -1701,15 +1703,15 @@ def _empty_collection_kind(value) -> str | None:
 def _shape_validates(policy: str, actual) -> bool:
     """Whether ``actual`` satisfies a scalar shape policy; an unknown policy raises."""
     if policy == "shape:arn":
-        return isinstance(actual, str) and bool(_ARN_RE.fullmatch(actual))
+        return isinstance(actual, str) and bool(ARN_RE.fullmatch(actual))
     if policy == "shape:hostname":
         return isinstance(actual, str) and bool(_HOSTNAME_RE.fullmatch(actual))
     if policy == "shape:url":
         return isinstance(actual, str) and _is_url(actual)
     if policy == "shape:uuid":
-        return isinstance(actual, str) and bool(_UUID_RE.fullmatch(actual))
+        return isinstance(actual, str) and bool(UUID_RE.fullmatch(actual))
     if policy == "shape:timestamp-iso8601":
-        return isinstance(actual, str) and bool(_ISO8601_RE.fullmatch(actual))
+        return isinstance(actual, str) and bool(ISO8601_RE.fullmatch(actual))
     if policy == "shape:timestamp-epoch":
         return _is_epoch(actual)
     if policy == "shape:timestamp-epoch-ms":

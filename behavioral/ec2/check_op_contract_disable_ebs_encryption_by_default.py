@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ebs-default-encryption")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ebs-default-encryption")
 def run(ctx) -> None:
     """DisableEbsEncryptionByDefault: flips the account/Region default-encryption
     setting to False and asserts it sticks via GetEbsEncryptionByDefault, restoring the

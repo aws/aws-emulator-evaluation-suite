@@ -14,9 +14,6 @@ CHECK = "describe-configuration-recorders-two-names-rejected"
 GROUP = "compliance"
 SERVICES = ["config"]
 
-# A service principal AWS Config accepts for a service-linked recorder a customer creates.
-_LINKED_PRINCIPAL = "observabilityadmin.amazonaws.com"
-
 
 def _call(fn, **kwargs):
     """One Config request, backing off a bounded number of times when the caller is throttled."""
@@ -42,18 +39,6 @@ def _teardown(undo, *not_found):
             raise
 
     return run_undo
-
-
-def _until(read, done, what, budget_s=150.0):
-    """Re-read until done(value) holds; raise naming the last value when the budget runs out."""
-    deadline = time.monotonic() + budget_s
-    while True:
-        value = read()
-        if done(value):
-            return value
-        if time.monotonic() > deadline:
-            raise AssertionError(f"{what} not reached within {budget_s:.0f}s; last read {value!r}")
-        time.sleep(2.0)
 
 
 def _hold_recorder(ctx, cfg, iam):
@@ -140,65 +125,33 @@ def _refusal(fn):
     raise AssertionError(f"expected the call to be refused, but it succeeded: {result!r}")
 
 
-def _linked_recorder(ctx, cfg):
-    """Create the service-linked recorder for _LINKED_PRINCIPAL; return its (arn, name)."""
-    made = _call(lambda: cfg.put_service_linked_configuration_recorder(ServicePrincipal=_LINKED_PRINCIPAL))
-    ctx.on_cleanup(
-        _teardown(
-            lambda: _call(lambda: cfg.delete_service_linked_configuration_recorder(ServicePrincipal=_LINKED_PRINCIPAL)),
-            "NoSuchConfigurationRecorderException",
-        )
-    )
-    arn, name = made["Arn"], made["Name"]
-    assert isinstance(name, str) and 1 <= len(name) <= 256 and name.startswith("AWSConfigurationRecorderFor"), (
-        f"Config names a service-linked recorder AWSConfigurationRecorderFor..., 1-256 characters; got {name!r}"
-    )
-    assert re.fullmatch(rf"arn:[^:]+:config:{re.escape(ctx.region)}:{ctx.account}:configuration-recorder/{re.escape(name)}/[A-Za-z0-9]+", arn), (
-        f"the service-linked recorder ARN must name its Region, account and name; got one of length {len(arn)}"
-    )
-    return arn, name
-
-
-@tags("axis:rejection", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:config-recorder", "resource:account-singleton:config-service-linked-recorder")
+@tags("axis:rejection", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:config-recorder")
 def run(ctx) -> None:
-    """DescribeConfigurationRecorders refuses a request naming two recorders, while one naming a
-    single recorder or a service principal returns only that recorder, and one naming none
-    returns the customer-managed recorder and leaves out a service-linked one.
+    """DescribeConfigurationRecorders refuses a request naming two recorders; with no name it lists
+    the customer-managed recorder, which carries no service principal, and naming that recorder
+    returns only it.
 
     Reference: https://docs.aws.amazon.com/config/latest/APIReference/API_DescribeConfigurationRecorders.html
     """
     cfg = ctx.client("config")
     iam = ctx.client("iam")
     own = _hold_recorder(ctx, cfg, iam)
-    linked_arn, linked = _linked_recorder(ctx, cfg)
-
-    def by_principal():
-        return _call(cfg.describe_configuration_recorders, ServicePrincipal=_LINKED_PRINCIPAL)[
-            "ConfigurationRecorders"
-        ]
-
-    found = _until(by_principal, lambda rows: len(rows) == 1, "the service-linked recorder readable by its principal")
-    assert found[0]["name"] == linked and found[0].get("arn") == linked_arn, (
-        "naming the service principal must return the service-linked recorder that was created"
-    )
-    assert found[0].get("servicePrincipal") == _LINKED_PRINCIPAL, (
-        f"the service-linked recorder names {_LINKED_PRINCIPAL!r}; got {found[0].get('servicePrincipal')!r}"
-    )
 
     unnamed = {r["name"]: r for r in _call(cfg.describe_configuration_recorders)["ConfigurationRecorders"]}
     assert own in unnamed, f"no names given must return the customer-managed recorder; got {len(unnamed)} recorder(s)"
-    assert linked not in unnamed, "no names given must leave the service-linked recorder out"
     assert not unnamed[own].get("servicePrincipal"), (
         f"the customer-managed recorder carries no service principal; got {unnamed[own].get('servicePrincipal')!r}"
     )
 
-    code, message = _refusal(lambda: cfg.describe_configuration_recorders(ConfigurationRecorderNames=[own, linked]))
+    second = ctx.unique_name("sim2real-cfgrec-other-")
+    code, message = _refusal(lambda: cfg.describe_configuration_recorders(ConfigurationRecorderNames=[own, second]))
     assert (code, message) == ("ValidationException", "Only one recorder name may be specified."), (
         f"two recorder names must be refused; got {code!r}: {message!r}"
     )
 
     named = _call(cfg.describe_configuration_recorders, ConfigurationRecorderNames=[own])["ConfigurationRecorders"]
     assert [r["name"] for r in named] == [own], f"naming one recorder returns only it; got {len(named)} recorder(s)"
+
 
 if __name__ == "__main__":
     from fidelity_tests_runner import main

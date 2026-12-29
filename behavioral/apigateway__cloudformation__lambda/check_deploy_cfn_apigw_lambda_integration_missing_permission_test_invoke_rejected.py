@@ -37,11 +37,11 @@ def run(ctx) -> None:
     allowed_marker = ctx.unique_name("allowed-")
 
     template = _template(stack, fn_name, role_name)
+    ctx.on_cleanup(lambda: _reap_log_group(logs, log_group))
     cfn.create_stack(
         StackName=stack, TemplateBody=json.dumps(template), Capabilities=["CAPABILITY_NAMED_IAM"],
         Tags=[{"Key": "sim2real", "Value": CHECK[:200]}],
     )
-    ctx.on_cleanup(lambda: _reap_log_group(logs, log_group))
     ctx.on_cleanup(lambda: _delete_stack_and_wait(ctx, stack, timeout_s=_DELETE_TIMEOUT_S))
 
     _wait_stack(ctx, stack, "CREATE_COMPLETE", timeout_s=_CREATE_TIMEOUT_S)

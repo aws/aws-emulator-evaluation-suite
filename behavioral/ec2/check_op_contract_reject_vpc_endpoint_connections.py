@@ -14,7 +14,7 @@ SERVICES = ["ec2"]
 _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """RejectVpcEndpointConnections with DryRun fails with DryRunOperation and leaves the connection
     pendingAcceptance; without DryRun it reports no Unsuccessful entries and the connection reaches

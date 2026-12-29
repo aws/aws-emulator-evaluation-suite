@@ -1,0 +1,699 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "athena-start-query-execution-result-reuse-max-age-range",
+  "scenario": "start-query-execution-result-reuse-max-age-range",
+  "task": "A query may reuse earlier results for at most 10080 minutes: a reuse age of 10080 and one of 0 are each accepted and run to completion carrying that age, while 10081 and -1 are refused by request validation.",
+  "metadata": {
+    "source": "aws",
+    "service": "athena",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.athena"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c3",
+    "concern:negative-classes",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "wg",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-reuse-",
+      "suffix_length": 8
+    },
+    {
+      "name": "bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-athena-reuse-",
+      "suffix_length": 8
+    },
+    {
+      "name": "q_top",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 3,
+        "path": "$.QueryExecutionId"
+      }
+    },
+    {
+      "name": "q_zero",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.QueryExecutionId"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "athena",
+      "operation": "CreateWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.CreateWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "Name": "{{wg}}",
+          "Description": "sim2real query boundary workgroup",
+          "Configuration": {
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bucket}}/results/"
+            },
+            "EnforceWorkGroupConfiguration": false,
+            "PublishCloudWatchMetricsEnabled": false
+          },
+          "Tags": [
+            {
+              "Key": "sim2real",
+              "Value": "athena-reuse-age"
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "SELECT 10080 AS max_age",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultReuseConfiguration": {
+            "ResultReuseByAgeConfiguration": {
+              "Enabled": true,
+              "MaxAgeInMinutes": 10080
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutionId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecutionId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "SELECT 0 AS min_age",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultReuseConfiguration": {
+            "ResultReuseByAgeConfiguration": {
+              "Enabled": true,
+              "MaxAgeInMinutes": 0
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecutionId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecutionId",
+            "policy": "shape:uuid"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "SELECT 10081 AS over_age",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultReuseConfiguration": {
+            "ResultReuseByAgeConfiguration": {
+              "Enabled": true,
+              "MaxAgeInMinutes": 10081
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "1 validation error detected: Value at 'resultReuseConfiguration.resultReuseByAgeConfiguration.maxAgeInMinutes' failed to satisfy constraint: Member must have value less than or equal to 10080"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "athena",
+      "operation": "StartQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.StartQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryString": "SELECT -1 AS under_age",
+          "WorkGroup": "{{wg}}",
+          "ClientRequestToken": "{{$generated_uuid}}",
+          "ResultReuseConfiguration": {
+            "ResultReuseByAgeConfiguration": {
+              "Enabled": true,
+              "MaxAgeInMinutes": -1
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "__type": "InvalidRequestException",
+          "AthenaErrorCode": "INVALID_INPUT",
+          "ErrorCode": "INVALID_INPUT",
+          "Message": "1 validation error detected: Value at 'resultReuseConfiguration.resultReuseByAgeConfiguration.maxAgeInMinutes' failed to satisfy constraint: Member must have value greater than or equal to 0"
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q_top}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecution": {
+            "EngineVersion": {
+              "EffectiveEngineVersion": "Athena engine version 3",
+              "SelectedEngineVersion": "AUTO"
+            },
+            "Query": "SELECT 10080 AS max_age",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q_top}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bucket}}/results/{{q_top}}.csv"
+            },
+            "ResultReuseConfiguration": {
+              "ResultReuseByAgeConfiguration": {
+                "Enabled": true,
+                "MaxAgeInMinutes": 10080
+              }
+            },
+            "StatementType": "DML",
+            "Statistics": {
+              "DataScannedInBytes": 0,
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "QueryQueueTimeInMillis": "<shaped-not-asserted>",
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              },
+              "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+              "ServiceProcessingTimeInMillis": 21,
+              "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+            },
+            "Status": {
+              "CompletionDateTime": "<shaped-not-asserted>",
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": "<shaped-not-asserted>"
+            },
+            "SubstatementType": "SELECT",
+            "WorkGroup": "{{wg}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.QueryExecution.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          }
+        ],
+        "ignore": [
+          "$.QueryExecutionDetail"
+        ]
+      },
+      "poll": {
+        "path": "$.QueryExecution.Status.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "athena",
+      "operation": "GetQueryExecution",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.GetQueryExecution",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "QueryExecutionId": "{{q_zero}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "QueryExecution": {
+            "EngineVersion": {
+              "EffectiveEngineVersion": "Athena engine version 3",
+              "SelectedEngineVersion": "AUTO"
+            },
+            "Query": "SELECT 0 AS min_age",
+            "QueryExecutionContext": {},
+            "QueryExecutionId": "{{q_zero}}",
+            "ResultConfiguration": {
+              "OutputLocation": "s3://{{bucket}}/results/{{q_zero}}.csv"
+            },
+            "ResultReuseConfiguration": {
+              "ResultReuseByAgeConfiguration": {
+                "Enabled": true,
+                "MaxAgeInMinutes": 0
+              }
+            },
+            "StatementType": "DML",
+            "Statistics": {
+              "DataScannedInBytes": 0,
+              "EngineExecutionTimeInMillis": "<shaped-not-asserted>",
+              "QueryQueueTimeInMillis": 35,
+              "ResultReuseInformation": {
+                "ReusedPreviousResult": false
+              },
+              "ServicePreProcessingTimeInMillis": "<shaped-not-asserted>",
+              "ServiceProcessingTimeInMillis": 20,
+              "TotalExecutionTimeInMillis": "<shaped-not-asserted>"
+            },
+            "Status": {
+              "CompletionDateTime": "<shaped-not-asserted>",
+              "State": "SUCCEEDED",
+              "SubmissionDateTime": "<shaped-not-asserted>"
+            },
+            "SubstatementType": "SELECT",
+            "WorkGroup": "{{wg}}"
+          }
+        },
+        "headers": {
+          "content-type": "application/x-amz-json-1.1",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.EngineExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServicePreProcessingTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.TotalExecutionTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Status.CompletionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.QueryExecution.Status.SubmissionDateTime",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.QueryQueueTimeInMillis",
+            "policy": "shape:integer"
+          },
+          {
+            "path": "$.QueryExecution.Statistics.ServiceProcessingTimeInMillis",
+            "policy": "shape:integer"
+          }
+        ],
+        "ignore": [
+          "$.QueryExecutionDetail"
+        ]
+      },
+      "poll": {
+        "path": "$.QueryExecution.Status.State",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED",
+          "CANCELLED"
+        ],
+        "max_attempts": 30,
+        "delay": 2
+      }
+    },
+    {
+      "index": 9,
+      "phase": "teardown",
+      "service": "athena",
+      "operation": "DeleteWorkGroup",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "X-Amz-Target": "AmazonAthena.DeleteWorkGroup",
+          "Content-Type": "application/x-amz-json-1.1"
+        },
+        "body": {
+          "WorkGroup": "{{wg}}",
+          "RecursiveDeleteOption": true
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/x-amz-json-1.1"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/results/{{q_top}}.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/results/{{q_top}}.csv.metadata",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/results/{{q_zero}}.csv",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}/results/{{q_zero}}.csv.metadata",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 14,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket}}",
+        "headers": {},
+        "body": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

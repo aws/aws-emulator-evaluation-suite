@@ -129,8 +129,8 @@ def _deploy_cfn(ctx, template, *, stack_name=None, parameters=None, capabilities
     }
     if parameters:
         kwargs["Parameters"] = [{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()]
-    stack_id = cfn.create_stack(**kwargs)["StackId"]
     _record_stack_id = _task_definition_teardown(ctx, name)
+    stack_id = cfn.create_stack(**kwargs)["StackId"]
     ctx.on_cleanup(lambda: _delete_stack_and_wait(ctx, name))
     ctx.on_cleanup(_record_stack_id)
     _poll_until(

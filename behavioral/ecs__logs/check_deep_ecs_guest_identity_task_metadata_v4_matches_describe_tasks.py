@@ -9,6 +9,8 @@ import pathlib
 import tarfile
 import time
 
+from botocore.exceptions import ClientError
+
 from behavioral_harness import tags
 
 CHECK = "deep-ecs-guest-identity-task-metadata-v4-matches-describe-tasks"
@@ -295,6 +297,15 @@ def _swallow(fn):
         return None
 
 
+def _unless_gone(fn, gone: tuple[str, ...]) -> None:
+    """fn(); an error saying the resource is already gone passes, every other error raises."""
+    try:
+        fn()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in gone:
+            raise
+
+
 def _poll(probe, predicate, timeout_s, interval_s=2.0, what="condition"):
     """Bounded retry that RAISES on timeout. Never a bare sleep standing in for a wait."""
     deadline = time.monotonic() + timeout_s
@@ -410,8 +421,10 @@ def _iam_role(ctx, kind: str, statements: list[dict]) -> str:
         Tags=[{"Key": k, "Value": v} for k, v in _MANAGED_TAGS.items()])["Role"]["Arn"]
 
     def _drop():
-        _swallow(lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"))
-        _swallow(lambda: iam.delete_role(RoleName=name))
+        _unless_gone(
+            lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"), ("NoSuchEntity",)
+        )
+        _unless_gone(lambda: iam.delete_role(RoleName=name), ("NoSuchEntity",))
 
     ctx.on_cleanup(_drop)
     iam.put_role_policy(RoleName=name, PolicyName="inline", PolicyDocument=json.dumps(

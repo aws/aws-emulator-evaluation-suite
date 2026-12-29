@@ -10,6 +10,8 @@ import re
 import tarfile
 import time
 
+from botocore.exceptions import ClientError
+
 from behavioral_harness import tags
 
 CHECK = "ecs-ulimit-nofile-override-is-visible-to-the-container-process"
@@ -167,6 +169,30 @@ def _swallow(fn):
         pass
 
 
+#: DeleteCluster refusals that clear once the cluster's services, tasks, instances and capacity
+#: providers are gone (their own teardowns run first).
+_CLUSTER_BUSY = (
+    "ClusterContainsServicesException", "ClusterContainsTasksException",
+    "ClusterContainsContainerInstancesException", "ClusterContainsCapacityProviderException",
+    "UpdateInProgressException",
+)
+
+
+def _teardown_deadline(ctx, cap_s: float) -> float:
+    """A teardown wait's monotonic deadline: cap_s, cut to the time the runner has left."""
+    left = ctx.time_left()
+    return time.monotonic() + (cap_s if left is None else min(cap_s, max(0.0, left - 10.0)))
+
+
+def _unless_gone(fn, gone: tuple[str, ...]) -> None:
+    """fn(); an error saying the resource is already gone passes, every other error raises."""
+    try:
+        fn()
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in gone:
+            raise
+
+
 def _safe(fn):
     """Run fn() and return its result, or None if it raised (probe helper)."""
     try:
@@ -241,8 +267,10 @@ def _iam_role(ctx, kind, trust_service, statements):
     )["Role"]["Arn"]
 
     def _drop():
-        _swallow(lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"))
-        _swallow(lambda: iam.delete_role(RoleName=name))
+        _unless_gone(
+            lambda: iam.delete_role_policy(RoleName=name, PolicyName="inline"), ("NoSuchEntity",)
+        )
+        _unless_gone(lambda: iam.delete_role(RoleName=name), ("NoSuchEntity",))
 
     ctx.on_cleanup(_drop)
     iam.put_role_policy(
@@ -300,13 +328,20 @@ def _create_cluster(ctx, settings=None) -> str:
     ecs.create_cluster(**kwargs)
 
     def _drop():
-        # A DRAINING service / stopping task can block delete briefly; retry.
-        for _ in range(8):
+        # A DRAINING service or a stopping task blocks the delete for a while: retry only those
+        # refusals, within the time left; a cluster already gone passes; anything else raises.
+        deadline = _teardown_deadline(ctx, 300.0)
+        while True:
             try:
                 ecs.delete_cluster(cluster=name)
                 return
-            except Exception:  # noqa: BLE001
-                time.sleep(10)
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code")
+                if code == "ClusterNotFoundException":
+                    return
+                if code not in _CLUSTER_BUSY or time.monotonic() >= deadline:
+                    raise
+            time.sleep(10)
 
     ctx.on_cleanup(_drop)
     return name

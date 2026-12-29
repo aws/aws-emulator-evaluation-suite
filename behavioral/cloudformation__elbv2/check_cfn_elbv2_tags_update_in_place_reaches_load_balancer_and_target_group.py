@@ -89,9 +89,6 @@ def run(ctx) -> None:
                 {"ParameterKey": "S2", "ParameterValue": subnet_ids[1]},
                 {"ParameterKey": "Env", "ParameterValue": env}]
 
-    cf.create_stack(StackName=name, TemplateBody=json.dumps(_TEMPLATE), Parameters=params("blue"),
-                    Tags=list(_TAGS))
-
     def _stack_status():
         try:
             return cf.describe_stacks(StackName=name)["Stacks"][0]["StackStatus"]
@@ -106,6 +103,8 @@ def run(ctx) -> None:
                              timeout_s=900, interval_s=5, description=f"stack {name} deleted")
         assert status == "DELETE_COMPLETE", f"stack {name} ended {status}"
 
+    cf.create_stack(StackName=name, TemplateBody=json.dumps(_TEMPLATE), Parameters=params("blue"),
+                    Tags=list(_TAGS))
     ctx.on_cleanup(_drop_stack)
     first = _wait_stack(cf, name, "CREATE_COMPLETE")
 

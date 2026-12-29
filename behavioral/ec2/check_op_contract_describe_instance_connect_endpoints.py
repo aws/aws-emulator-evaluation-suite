@@ -15,7 +15,7 @@ _DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 _NAME_PREFIX = "sim2real-behav-describe-eice-"
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeInstanceConnectEndpoints returns a well-formed endpoint set, a state filter
     actually discriminates a real endpoint (includes it under its own state, excludes it under

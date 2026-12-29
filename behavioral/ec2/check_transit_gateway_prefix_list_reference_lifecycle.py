@@ -11,7 +11,7 @@ GROUP = "state-machine"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """A DryRun CreateTransitGatewayPrefixListReference creates nothing; the real create makes a
     blackhole reference, which ModifyTransitGatewayPrefixListReference points at a VPC attachment

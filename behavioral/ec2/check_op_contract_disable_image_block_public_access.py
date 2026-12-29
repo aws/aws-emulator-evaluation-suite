@@ -12,7 +12,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-image-block-public-access")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control", "resource:account-singleton:ec2-image-block-public-access")
 def run(ctx) -> None:
     """DisableImageBlockPublicAccess returns unblocked and GetImageBlockPublicAccessState converges to
     unblocked, with the prior setting restored afterwards; DryRun answers DryRunOperation with its

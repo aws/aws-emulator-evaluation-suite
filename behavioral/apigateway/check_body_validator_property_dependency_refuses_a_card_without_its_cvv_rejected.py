@@ -1,0 +1,174 @@
+"""body-validator-property-dependency-refuses-a-card-without-its-cvv-rejected."""
+from __future__ import annotations
+
+import json
+import ssl
+import time
+import urllib.error
+import urllib.request
+
+from botocore.exceptions import ClientError
+
+from behavioral_harness import tags
+
+CHECK = "body-validator-property-dependency-refuses-a-card-without-its-cvv-rejected"
+GROUP = "request-validation"
+SERVICES = ["apigateway"]
+
+_STAGE = "live"
+_PATH = "payments"
+_JSON = "application/json"
+_SCHEMA = {
+    "$schema": "http://json-schema.org/draft-04/schema#",
+    "title": "Payment",
+    "type": "object",
+    "properties": {"card": {"type": "string"}, "cvv": {"type": "string"}},
+    "dependencies": {"card": ["cvv"]},
+}
+_ACCEPTED = {"card": "4111", "cvv": "123"}
+_NEITHER = {}
+_REFUSED = {"card": "4111"}
+_REASON = (
+    'property "card" of object has missing property dependencies '
+    '(schema requires ["cvv"]; missing: ["cvv"])'
+)
+_SERVED = {"accepted": True}
+# The refusal body names the validator's reason, so each schema keyword is told apart at the stage.
+_REFUSAL_TEMPLATE = '{"reason": "$context.error.validationErrorString"}'
+_LOG_REASON = "Request body does not match model schema for content type application/json: "
+_LOG_PASSED = "Request validation succeeded for content type application/json"
+
+
+def _tls(verify) -> ssl.SSLContext:
+    if verify is False:
+        return ssl._create_unverified_context()
+    return ssl.create_default_context(cafile=verify if isinstance(verify, str) else None)
+
+
+def _post(url: str, doc, verify) -> tuple[int, dict, str]:
+    """POST ``doc`` as JSON; the status, the lower-cased response headers and the body text."""
+    req = urllib.request.Request(
+        url, data=json.dumps(doc).encode(), method="POST", headers={"Content-Type": _JSON}
+    )
+    try:
+        with urllib.request.urlopen(req, context=_tls(verify), timeout=30) as resp:  # noqa: S310
+            headers = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, headers, resp.read().decode()
+    except urllib.error.HTTPError as err:
+        return err.code, {k.lower(): v for k, v in err.headers.items()}, err.read().decode()
+
+
+def _until_served(ctx, url: str, doc) -> tuple[int, dict, str]:
+    """Send the legal body until the fresh stage answers 200; a new deployment takes a moment."""
+    left = ctx.time_left()
+    cap = 120.0 if left is None else max(5.0, min(120.0, left - 60.0))
+    deadline = time.monotonic() + cap
+    while True:
+        answer = _post(url, doc, ctx.http_verify)
+        if answer[0] == 200 or time.monotonic() > deadline:
+            return answer
+        time.sleep(2)
+
+
+def _remove_api(apigw, api_id: str) -> None:
+    """Delete the REST API; DeleteRestApi is rate limited per account, so back off on 429."""
+    for attempt in range(8):
+        try:
+            apigw.delete_rest_api(restApiId=api_id)
+            return
+        except ClientError as exc:
+            code = exc.response["Error"]["Code"]
+            if code == "NotFoundException":
+                return
+            if code != "TooManyRequestsException" or attempt == 7:
+                raise
+        time.sleep(min(4 * 2**attempt, 32))
+
+
+@tags("axis:rejection", "cap:c7", "concern:data-plane", "concern:negative-classes",
+      "dp:endpoint", "plane:data")
+def run(ctx) -> None:
+    """A body validator enforces a model's property dependencies: card with cvv and a body with
+    neither are served, and card alone is answered 400 naming the missing dependency.
+
+    Reference: https://docs.aws.amazon.com/apigateway/latest/developerguide/models-mappings-models.html
+    Reference: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-method-request-validation.html
+    """
+    apigw = ctx.client("apigateway")
+    api_id = apigw.create_rest_api(
+        name=ctx.unique_name("sim2real-propdep-"),
+        description="sim2real request body validation",
+        endpointConfiguration={"types": ["REGIONAL"]},
+        tags={"sim2real": CHECK},
+    )["id"]
+    ctx.on_cleanup(lambda a=api_id: _remove_api(apigw, a))
+
+    apigw.create_model(
+        restApiId=api_id, name="Payment", contentType=_JSON, schema=json.dumps(_SCHEMA)
+    )
+    validator_id = apigw.create_request_validator(
+        restApiId=api_id, name="body-only", validateRequestBody=True,
+        validateRequestParameters=False,
+    )["id"]
+    root_id = next(
+        r["id"] for r in apigw.get_resources(restApiId=api_id)["items"] if r["path"] == "/"
+    )
+    leaf_id = apigw.create_resource(restApiId=api_id, parentId=root_id, pathPart=_PATH)["id"]
+    method = {"restApiId": api_id, "resourceId": leaf_id, "httpMethod": "POST"}
+    apigw.put_method(
+        **method, authorizationType="NONE", requestValidatorId=validator_id,
+        requestModels={_JSON: "Payment"},
+    )
+    apigw.put_integration(**method, type="MOCK", requestTemplates={_JSON: '{"statusCode": 200}'})
+    apigw.put_method_response(**method, statusCode="200")
+    apigw.put_integration_response(
+        **method, statusCode="200", responseTemplates={_JSON: json.dumps(_SERVED)}
+    )
+    apigw.put_gateway_response(
+        restApiId=api_id, responseType="BAD_REQUEST_BODY",
+        responseTemplates={_JSON: _REFUSAL_TEMPLATE},
+    )
+    apigw.create_deployment(restApiId=api_id, stageName=_STAGE)
+    url = f"{ctx.api_url(api_id, _STAGE)}/{_PATH}"
+
+
+    status, _, text = _until_served(ctx, url, _ACCEPTED)
+    assert (status, json.loads(text or "null")) == (200, _SERVED), (
+        f"card with cvv was answered {status} {text!r}, expected 200 with {_SERVED!r}"
+    )
+
+    status, _, text = _post(url, _NEITHER, ctx.http_verify)
+    assert (status, json.loads(text or "null")) == (200, _SERVED), (
+        f"a body with neither member was answered {status} {text!r}, expected 200 with {_SERVED!r}"
+    )
+
+    status, headers, text = _post(url, _REFUSED, ctx.http_verify)
+    assert status == 400, f"card without cvv was answered {status} {text!r}, expected 400"
+    assert headers.get("x-amzn-errortype") == "BadRequestException", (
+        f"card without cvv carried x-amzn-ErrorType {headers.get('x-amzn-errortype')!r}"
+    )
+    assert json.loads(text) == {"reason": f"[{_REASON}]"}, (
+        f"card without cvv was refused with {text!r}, expected the reason [{_REASON}]"
+    )
+
+    # The refused body never reaches the integration: the execution log stops at validation.
+    trace = apigw.test_invoke_method(
+        **method, body=json.dumps(_REFUSED), headers={"Content-Type": _JSON}
+    )
+    log = trace.get("log", "")
+    logged = [ln.split(_LOG_REASON, 1)[1].strip() for ln in log.splitlines() if _LOG_REASON in ln]
+    assert trace["status"] == 400, f"TestInvokeMethod answered the refused body {trace['status']}"
+    assert logged == [f"[{_REASON}]"], f"the execution log gave the reason(s) {logged!r}"
+    assert _LOG_PASSED not in log and "Method response body after transformations" not in log, (
+        f"the refused body passed validation in the execution log: {log[-400:]!r}"
+    )
+
+    # The legal body is still served after the refusal: only the broken member was refused.
+    again = _post(url, _ACCEPTED, ctx.http_verify)
+    assert (again[0], json.loads(again[2] or "null")) == (200, _SERVED), (
+        f"the legal body after the refusal was answered {again[0]} {again[2]!r}"
+    )
+
+if __name__ == "__main__":
+    from fidelity_tests_runner import main
+    main(run)

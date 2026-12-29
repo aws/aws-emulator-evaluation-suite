@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-vpc-encryption-control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-vpc-encryption-control")
 def run(ctx) -> None:
     """ModifyAccountVpcEncryptionControl updates the account-level mode; DryRun rejects first."""
     ec2 = ctx.client("ec2")

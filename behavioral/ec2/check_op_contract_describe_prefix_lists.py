@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c5", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c5", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribePrefixLists: returns the AWS-managed service prefix lists
     (e.g. the S3 prefix list for the region); DryRun=True rejects with

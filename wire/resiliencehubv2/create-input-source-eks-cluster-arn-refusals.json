@@ -1,0 +1,357 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "resiliencehubv2-create-input-source-eks-cluster-arn-refusals",
+  "scenario": "create-input-source-eks-cluster-arn-refusals",
+  "task": "CreateInputSource refuses an EKS cluster ARN with an empty resource part and a one-character service as a request that matches none of the resource configuration forms, while a well-formed ARN in the caller's account and Region passes that schema check and is refused with AccessDeniedException because the service's invoker role has no access to the cluster it names; neither request stores an input source.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "resiliencehubv2",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.resiliencehubv2"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "invoker_role",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-resil-role-",
+      "suffix_length": 8
+    },
+    {
+      "name": "svc_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-resil-svc-",
+      "suffix_length": 8
+    },
+    {
+      "name": "service_arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.service.serviceArn"
+      }
+    },
+    {
+      "name": "absent_cluster",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-resil-eks-",
+      "suffix_length": 8
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "iam",
+      "operation": "CreateRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "CreateRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{invoker_role}}",
+          "AssumeRolePolicyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"ResilienceHubInvoker\", \"Effect\": \"Allow\", \"Principal\": {\"Service\": \"resiliencehub.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "resiliencehubv2",
+      "operation": "CreateService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/create-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{svc_name}}",
+          "description": "Receives EKS input-source requests with malformed and absent cluster ARNs.",
+          "regions": [
+            "{{region}}"
+          ],
+          "permissionModel": {
+            "invokerRoleName": "{{invoker_role}}"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "delay_before": 25
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "CreateInputSource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/create-input-source",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "serviceArn": "{{service_arn}}",
+          "resourceConfiguration": {
+            "eks": {
+              "clusterArn": "arn:aws:e:aa-a-1:{{account}}:",
+              "namespaces": [
+                "orders"
+              ]
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "[instance failed to match exactly one schema (matched 0 out of 7)]"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "CreateInputSource",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/create-input-source",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "serviceArn": "{{service_arn}}",
+          "resourceConfiguration": {
+            "eks": {
+              "clusterArn": "arn:aws:eks:{{region}}:{{account}}:cluster/{{absent_cluster}}",
+              "namespaces": [
+                "orders"
+              ]
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "message": "The invoker role does not have access to the EKS cluster: arn:aws:eks:{{region}}:{{account}}:cluster/{{absent_cluster}}"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "resiliencehubv2",
+      "operation": "ListInputSources",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v2/list-input-sources?serviceArn={{service_arn}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "inputSourceSummaries": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "resiliencehubv2",
+      "operation": "DeleteService",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v2/delete-service",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "serviceArn": "{{service_arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 7,
+      "phase": "teardown",
+      "service": "resiliencehubv2",
+      "operation": "GetService",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/v2/get-service?serviceArn={{service_arn}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "poll": {
+        "until_error": [
+          "ResourceNotFoundException"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 8,
+      "phase": "teardown",
+      "service": "iam",
+      "operation": "DeleteRole",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"
+        },
+        "body": {
+          "Action": "DeleteRole",
+          "Version": "2010-05-08",
+          "RoleName": "{{invoker_role}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

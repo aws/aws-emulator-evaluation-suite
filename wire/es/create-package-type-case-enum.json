@@ -1,0 +1,558 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "es-create-package-type-case-enum",
+  "scenario": "create-package-type-case-enum",
+  "task": "CreatePackage checks PackageType against its enumeration (TXT-DICTIONARY) with the letter case significant: the lowercase spelling is refused as a validation error and stores no package, while the uppercase spelling over the same S3 object creates the package, which becomes available, lists under its name and is gone after deletion.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "es",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.elasticsearchservice"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:negative-classes",
+    "plane:control"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "dict_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-espt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "pkg_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-espt-",
+      "suffix_length": 8
+    },
+    {
+      "name": "pkg_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 5,
+        "path": "$.PackageDetails.PackageID"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{dict_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{dict_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{dict_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "PutObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{dict_bucket}}/dictionaries/stopwords.txt",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "a\nan\nthe\nof\n"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "x-amz-server-side-encryption": "AES256",
+          "etag": "<shaped-not-asserted>",
+          "x-amz-checksum-crc32": "Q99fSA==",
+          "x-amz-checksum-type": "FULL_OBJECT"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.etag",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "es",
+      "operation": "CreatePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PackageName": "{{pkg_name}}",
+          "PackageType": "txt-dictionary",
+          "PackageDescription": "stop words",
+          "PackageSource": {
+            "S3BucketName": "{{dict_bucket}}",
+            "S3Key": "dictionaries/stopwords.txt"
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value 'txt-dictionary' at 'packageType' failed to satisfy constraint: Member must satisfy enum value set: [TXT-DICTIONARY]"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "es",
+      "operation": "DescribePackages",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages/describe",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Filters": [
+            {
+              "Name": "PackageName",
+              "Value": [
+                "{{pkg_name}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "PackageDetailsList": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "es",
+      "operation": "CreatePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "PackageName": "{{pkg_name}}",
+          "PackageType": "TXT-DICTIONARY",
+          "PackageDescription": "stop words",
+          "PackageSource": {
+            "S3BucketName": "{{dict_bucket}}",
+            "S3Key": "dictionaries/stopwords.txt"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PackageDetails": {
+            "AvailablePackageVersion": null,
+            "CreatedAt": "<shaped-not-asserted>",
+            "ErrorDetails": null,
+            "LastUpdatedAt": "<shaped-not-asserted>",
+            "PackageDescription": "stop words",
+            "PackageID": "<shaped-not-asserted>",
+            "PackageName": "{{pkg_name}}",
+            "PackageStatus": "<shaped-not-asserted>",
+            "PackageType": "TXT-DICTIONARY"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.PackageDetails.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.PackageDetails.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.PackageDetails.PackageID",
+            "policy": "shape:regex:^F[0-9]+$"
+          },
+          {
+            "path": "$.PackageDetails.PackageStatus",
+            "policy": "shape:regex:^(COPYING|VALIDATING|AVAILABLE)$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "es",
+      "operation": "DescribePackages",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages/describe",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Filters": [
+            {
+              "Name": "PackageName",
+              "Value": [
+                "{{pkg_name}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "PackageDetailsList": [
+            {
+              "AvailablePackageVersion": "v1",
+              "CreatedAt": "<shaped-not-asserted>",
+              "ErrorDetails": null,
+              "LastUpdatedAt": "<shaped-not-asserted>",
+              "PackageDescription": "stop words",
+              "PackageID": "{{pkg_id}}",
+              "PackageName": "{{pkg_name}}",
+              "PackageStatus": "AVAILABLE",
+              "PackageType": "TXT-DICTIONARY"
+            }
+          ]
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.PackageDetailsList[0].CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.PackageDetailsList[0].LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.PackageDetailsList[0].PackageStatus",
+        "until": [
+          "AVAILABLE"
+        ],
+        "fail_on": [
+          "COPY_FAILED",
+          "VALIDATION_FAILED"
+        ],
+        "max_attempts": 30,
+        "delay": 5
+      }
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "es",
+      "operation": "DeletePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-01-01/packages/{{pkg_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "PackageDetails": {
+            "AvailablePackageVersion": null,
+            "CreatedAt": "<shaped-not-asserted>",
+            "ErrorDetails": null,
+            "LastUpdatedAt": "<shaped-not-asserted>",
+            "PackageDescription": "stop words",
+            "PackageID": "{{pkg_id}}",
+            "PackageName": "{{pkg_name}}",
+            "PackageStatus": "DELETED",
+            "PackageType": "TXT-DICTIONARY"
+          }
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.PackageDetails.CreatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$.PackageDetails.LastUpdatedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "es",
+      "operation": "DescribePackages",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/2015-01-01/packages/describe",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Filters": [
+            {
+              "Name": "PackageName",
+              "Value": [
+                "{{pkg_name}}"
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "NextToken": null,
+          "PackageDetailsList": []
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "es",
+      "operation": "DeletePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-01-01/packages/{{pkg_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "Package not found."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "es",
+      "operation": "DeletePackage",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/2015-01-01/packages/{{pkg_id}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 400,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 400
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObject",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{dict_bucket}}/dictionaries/stopwords.txt",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{dict_bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-ipam")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control", "resource:account-singleton:ec2-ipam")
 def run(ctx) -> None:
     """GetIpamDiscoveredPublicAddresses eventually reports a newly allocated Elastic IP, with its
     allocation id, under the IPAM's default resource discovery (discovery runs on a schedule, so

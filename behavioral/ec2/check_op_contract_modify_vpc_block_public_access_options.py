@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:vpc-block-public-access")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control", "resource:account-singleton:vpc-block-public-access")
 def run(ctx) -> None:
     """ModifyVpcBlockPublicAccessOptions with DryRun fails with DryRunOperation and the standard message
     and leaves the mode unchanged; without DryRun DescribeVpcBlockPublicAccessOptions reports the new

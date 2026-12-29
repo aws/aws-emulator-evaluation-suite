@@ -1,0 +1,547 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "connecthealth-medical-coding-job-scoped-to-owning-domain",
+  "scenario": "medical-coding-job-scoped-to-owning-domain",
+  "task": "Setup: an S3 bucket and two ConnectHealth domains. Graded task: StartMedicalCodingJob in the first domain answers 200 with a job id; GetMedicalCodingJob of that job in the first domain, polled to its terminal state, answers SUCCEEDED and names the job; the same job id read through the second domain answers 404 ResourceNotFoundException; a never-started job id in the first domain answers 404 ResourceNotFoundException; DeleteDomain of the first domain answers 200 with status DELETED, after which reading its job answers 403 AccessDeniedException, Domain cannot be found for this account. Teardown deletes the objects, the bucket and both domains.",
+  "metadata": {
+    "source": "aws",
+    "service": "connecthealth",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.connecthealth"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c2",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "bucket_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-conh-scope-",
+      "suffix_length": 8
+    },
+    {
+      "name": "owner_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-conh-own-",
+      "suffix_length": 8
+    },
+    {
+      "name": "other_name",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-conh-oth-",
+      "suffix_length": 8
+    },
+    {
+      "name": "owner_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 2,
+        "path": "$.domainId"
+      }
+    },
+    {
+      "name": "other_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.domainId"
+      }
+    },
+    {
+      "name": "job_id",
+      "kind": "minted",
+      "origin": {
+        "phase": "task",
+        "step": 4,
+        "path": "$.jobId"
+      }
+    },
+    {
+      "name": "missing_job",
+      "kind": "generated",
+      "generator": "uuid"
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{bucket_name}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{bucket_name}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{bucket_name}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "connecthealth",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domain",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{owner_name}}",
+          "tags": {
+            "sim2real": "coding-scope"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "connecthealth",
+      "operation": "CreateDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domain",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "name": "{{other_name}}",
+          "tags": {
+            "sim2real": "coding-scope"
+          }
+        }
+      },
+      "output": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 201
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "connecthealth",
+      "operation": "StartMedicalCodingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/domain/{{owner_id}}/medical-coding-job",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "text": "Telehealth visit for seasonal allergic rhinitis. Reports sneezing and nasal congestion for two weeks. No fever. Start loratadine 10 mg once daily and saline nasal spray. Follow up as needed.",
+          "encounterContext": {
+            "encounterType": "TELEHEALTH",
+            "encounterReason": "Allergy symptoms"
+          },
+          "patientContext": {
+            "sex": "UNKNOWN",
+            "status": "NEW"
+          },
+          "outputDataConfig": {
+            "s3OutputPath": "s3://{{bucket_name}}/scoped/"
+          },
+          "clientToken": "{{$generated_uuid}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationTime": "<shaped-not-asserted>",
+          "jobArn": "arn:aws:health-agent:{{region}}:{{account}}:domain/{{owner_id}}/medical-coding-job/20d03bab-cbf3-4489-9019-24f60de7601e",
+          "jobId": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.jobArn",
+            "policy": "shape:regex:^arn:aws:health-agent:{{region}}:{{account}}:domain/{{owner_id}}/medical-coding-job/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          {
+            "path": "$.jobId",
+            "policy": "shape:regex:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "connecthealth",
+      "operation": "GetMedicalCodingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domain/{{owner_id}}/medical-coding-job/{{job_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "creationTime": "<shaped-not-asserted>",
+          "encounterContext": {
+            "encounterReason": "Allergy symptoms",
+            "encounterType": "TELEHEALTH"
+          },
+          "jobArn": "arn:aws:health-agent:{{region}}:{{account}}:domain/{{owner_id}}/medical-coding-job/{{job_id}}",
+          "jobId": "{{job_id}}",
+          "jobStatus": "SUCCEEDED",
+          "medicalCodingOutput": {
+            "uri": "s3://{{bucket_name}}/scoped/{{job_id}}/medical-codes.json"
+          },
+          "outputDataConfig": {
+            "s3OutputPath": "s3://{{bucket_name}}/scoped/"
+          },
+          "patientContext": {
+            "sex": "UNKNOWN",
+            "status": "NEW"
+          },
+          "text": "Telehealth visit for seasonal allergic rhinitis. Reports sneezing and nasal congestion for two weeks. No fever. Start loratadine 10 mg once daily and saline nasal spray. Follow up as needed.",
+          "updatedTime": "<shaped-not-asserted>"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.creationTime",
+            "policy": "shape:timestamp-iso8601"
+          },
+          {
+            "path": "$.updatedTime",
+            "policy": "shape:timestamp-iso8601"
+          }
+        ]
+      },
+      "poll": {
+        "path": "$.jobStatus",
+        "until": [
+          "SUCCEEDED"
+        ],
+        "fail_on": [
+          "FAILED"
+        ],
+        "max_attempts": 90,
+        "delay": 2
+      }
+    },
+    {
+      "index": 6,
+      "phase": "task",
+      "service": "connecthealth",
+      "operation": "GetMedicalCodingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domain/{{other_id}}/medical-coding-job/{{job_id}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Job arn:aws:health-agent:{{region}}:{{account}}:domain/{{other_id}}/medical-coding-job/{{job_id}} does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 7,
+      "phase": "task",
+      "service": "connecthealth",
+      "operation": "GetMedicalCodingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domain/{{owner_id}}/medical-coding-job/{{missing_job}}"
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "Job arn:aws:health-agent:{{region}}:{{account}}:domain/{{owner_id}}/medical-coding-job/{{missing_job}} does not exist."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 8,
+      "phase": "task",
+      "service": "connecthealth",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domain/{{owner_id}}"
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "arn": "arn:aws:health-agent:{{region}}:{{account}}:domain/{{owner_id}}",
+          "deletedAt": 1797626566.49,
+          "domainId": "{{owner_id}}",
+          "status": "DELETED"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          },
+          {
+            "path": "$.deletedAt",
+            "policy": "shape:timestamp-epoch-ms"
+          }
+        ]
+      }
+    },
+    {
+      "index": 9,
+      "phase": "task",
+      "service": "connecthealth",
+      "operation": "GetMedicalCodingJob",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/domain/{{owner_id}}/medical-coding-job/{{job_id}}"
+      },
+      "output": {
+        "status": 403,
+        "body": {
+          "Message": "Domain cannot be found for this account."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^AccessDeniedException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 403
+    },
+    {
+      "index": 10,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteObjects",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/{{bucket_name}}?delete",
+        "headers": {},
+        "body": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Quiet>true</Quiet><Object><Key>.patient_summarization_s3_access_check</Key></Object><Object><Key>scoped/{{job_id}}/medical-codes.json</Key></Object><Object><Key>scoped/.patient_summarization_s3_access_check</Key></Object></Delete>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 11,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{bucket_name}}"
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    },
+    {
+      "index": 12,
+      "phase": "teardown",
+      "service": "connecthealth",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domain/{{other_id}}"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 13,
+      "phase": "teardown",
+      "service": "connecthealth",
+      "operation": "DeleteDomain",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/domain/{{owner_id}}"
+      },
+      "output": {
+        "status": 404,
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          }
+        ]
+      },
+      "optional": true,
+      "expect_status": 404
+    }
+  ]
+}

@@ -8,7 +8,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ebs-default-encryption")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ebs-default-encryption")
 def run(ctx) -> None:
     """ResetEbsDefaultKmsKeyId with DryRun fails with DryRunOperation and leaves the customized default
     key in place; without DryRun it returns the AWS managed alias/aws/ebs key ARN, which

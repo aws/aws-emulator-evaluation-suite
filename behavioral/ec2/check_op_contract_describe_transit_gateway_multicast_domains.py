@@ -13,7 +13,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "cap:c4", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DescribeTransitGatewayMulticastDomains returns a created domain's transit gateway, owner and
     available state by ID, finds it by transit-gateway-id filter while an unknown gateway ID finds

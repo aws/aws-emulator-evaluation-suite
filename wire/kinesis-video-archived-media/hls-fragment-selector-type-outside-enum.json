@@ -1,0 +1,304 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "kinesisvideoarchivedmedia-hls-fragment-selector-type-outside-enum",
+  "scenario": "hls-fragment-selector-type-outside-enum",
+  "task": "GetHLSStreamingSessionURL on demand with FragmentSelectorType PRODUCER_TIMESTAMP passes validation and is refused as finding no fragments in the past range of a stream with no media; a FragmentSelectorType outside PRODUCER_TIMESTAMP and SERVER_TIMESTAMP is refused by the enum constraint before the stream is read.",
+  "metadata": {
+    "source": "recorded",
+    "service": "kinesis-video-archived-media",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.kinesisvideoarchivedmedia"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:negative-classes",
+    "concern:data-plane",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "stream",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-kvam-hsel-",
+      "suffix_length": 8
+    },
+    {
+      "name": "arn",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 1,
+        "path": "$.StreamARN"
+      }
+    },
+    {
+      "name": "reader_host",
+      "kind": "minted",
+      "origin": {
+        "phase": "setup",
+        "step": 3,
+        "path": "$.DataEndpoint"
+      }
+    },
+    {
+      "name": "range_open",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": -1200
+    },
+    {
+      "name": "range_close",
+      "kind": "generated",
+      "generator": "epoch",
+      "offset_seconds": -600
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "CreateStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/createStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamName": "{{stream}}",
+          "DataRetentionInHours": 6,
+          "MediaType": "video/h264",
+          "Tags": {
+            "sim2real": "hls-fragment-selector-type-outside-enum"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "DescribeStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/describeStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "poll": {
+        "path": "$.StreamInfo.Status",
+        "until": [
+          "ACTIVE"
+        ],
+        "max_attempts": 40,
+        "delay": 3
+      }
+    },
+    {
+      "index": 3,
+      "phase": "setup",
+      "service": "kinesisvideo",
+      "operation": "GetDataEndpoint",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/getDataEndpoint",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{arn}}",
+          "APIName": "GET_HLS_STREAMING_SESSION_URL"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 4,
+      "phase": "task",
+      "service": "kinesis-video-archived-media",
+      "operation": "GetHLSStreamingSessionURL",
+      "region": "us-west-2",
+      "endpoint": "{{reader_host}}",
+      "input": {
+        "method": "POST",
+        "path": "/getHLSStreamingSessionURL",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{arn}}",
+          "PlaybackMode": "ON_DEMAND",
+          "HLSFragmentSelector": {
+            "FragmentSelectorType": "PRODUCER_TIMESTAMP",
+            "TimestampRange": {
+              "StartTimestamp": "{{range_open}}",
+              "EndTimestamp": "{{range_close}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "Message": "No fragments found in the stream for the streaming request."
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 5,
+      "phase": "task",
+      "service": "kinesis-video-archived-media",
+      "operation": "GetHLSStreamingSessionURL",
+      "region": "us-west-2",
+      "endpoint": "{{reader_host}}",
+      "input": {
+        "method": "POST",
+        "path": "/getHLSStreamingSessionURL",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{arn}}",
+          "PlaybackMode": "ON_DEMAND",
+          "HLSFragmentSelector": {
+            "FragmentSelectorType": "INGESTION_TIMESTAMP",
+            "TimestampRange": {
+              "StartTimestamp": "{{range_open}}",
+              "EndTimestamp": "{{range_close}}"
+            }
+          }
+        }
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "message": "1 validation error detected: Value at 'hLSFragmentSelector.fragmentSelectorType' failed to satisfy constraint: Member must satisfy enum value set: [PRODUCER_TIMESTAMP, SERVER_TIMESTAMP]"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ValidationException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 400
+    },
+    {
+      "index": 6,
+      "phase": "teardown",
+      "service": "kinesisvideo",
+      "operation": "DeleteStream",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/deleteStream",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "StreamARN": "{{arn}}"
+        }
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    }
+  ]
+}

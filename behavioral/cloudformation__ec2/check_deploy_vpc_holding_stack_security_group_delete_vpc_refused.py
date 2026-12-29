@@ -114,8 +114,8 @@ def run(ctx) -> None:
 
     stack_id = cf.create_stack(StackName=ctx.unique_name("sim2real-xsvc-fencednet-"),
                                TemplateBody=_TEMPLATE)["StackId"]
-    assert _STACK_ARN.match(stack_id), f"stack id {stack_id!r} is not a stack ARN"
     ctx.on_cleanup(lambda: _remove(ctx, cf, stack_id))
+    assert _STACK_ARN.match(stack_id), f"stack id {stack_id!r} is not a stack ARN"
     status = _wait_for(ctx, lambda: _stack_status(cf, stack_id), lambda s: s in _TERMINAL,
                        600.0, "stack creating")
     assert status == "CREATE_COMPLETE", f"stack ended {status!r}"

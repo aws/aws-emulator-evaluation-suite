@@ -1,0 +1,187 @@
+{
+  "schema": "sim2real-fixture/v3",
+  "id": "polly-synthesis-task-custom-voice-id-absent-refused",
+  "scenario": "synthesis-task-custom-voice-id-absent-refused",
+  "task": "StartSpeechSynthesisTask refuses a custom voice id of the documented vc- form that no voice in the account and Region carries, naming the voice as a resource that was not found, and the output bucket it named stays empty.",
+  "metadata": {
+    "source": "simparityprobe",
+    "service": "polly",
+    "capture_region": "us-west-2",
+    "smithy_model": "present",
+    "smithy_namespace": "com.amazonaws.polly"
+  },
+  "tags": [
+    "axis:rejection",
+    "cap:c1",
+    "concern:data-plane",
+    "concern:negative-classes",
+    "dp:api",
+    "plane:data"
+  ],
+  "bindings": [
+    {
+      "name": "account",
+      "kind": "env"
+    },
+    {
+      "name": "region",
+      "kind": "env"
+    },
+    {
+      "name": "audio_bucket",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "sim2real-probe-polly-vcout-",
+      "suffix_length": 8
+    },
+    {
+      "name": "absent_voice",
+      "kind": "generated",
+      "generator": "name",
+      "prefix": "vc-",
+      "suffix_length": 10
+    }
+  ],
+  "phases": [
+    {
+      "name": "setup",
+      "kind": "script"
+    },
+    {
+      "name": "task",
+      "kind": "script"
+    },
+    {
+      "name": "teardown",
+      "kind": "script"
+    }
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "phase": "setup",
+      "service": "s3",
+      "operation": "CreateBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "PUT",
+        "path": "/{{audio_bucket}}",
+        "headers": {},
+        "body": "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{{region}}</LocationConstraint></CreateBucketConfiguration>"
+      },
+      "output": {
+        "status": 200,
+        "headers": {
+          "location": "http://{{audio_bucket}}.s3.amazonaws.com/",
+          "x-amz-bucket-arn": "arn:aws:s3:::{{audio_bucket}}"
+        }
+      },
+      "match": {
+        "mode": "status-only"
+      }
+    },
+    {
+      "index": 2,
+      "phase": "task",
+      "service": "polly",
+      "operation": "StartSpeechSynthesisTask",
+      "region": "us-west-2",
+      "input": {
+        "method": "POST",
+        "path": "/v1/synthesisTasks",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "Engine": "standard",
+          "OutputFormat": "mp3",
+          "OutputS3BucketName": "{{audio_bucket}}",
+          "Text": "Three amber lanterns.",
+          "VoiceId": "{{absent_voice}}"
+        }
+      },
+      "output": {
+        "status": 404,
+        "body": {
+          "message": "Voice {{absent_voice}} does not exist",
+          "resourceId": "{{absent_voice}}",
+          "resourceType": "voice"
+        },
+        "headers": {
+          "x-amzn-errortype": "<shaped-not-asserted>",
+          "content-type": "application/json",
+          "content-length": "<shaped-not-asserted>"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$headers.x-amzn-errortype",
+            "policy": "shape:regex:^ResourceNotFoundException(:.*)?$"
+          },
+          {
+            "path": "$headers.content-length",
+            "policy": "shape:regex:^.+$"
+          }
+        ]
+      },
+      "expect_status": 404
+    },
+    {
+      "index": 3,
+      "phase": "task",
+      "service": "s3",
+      "operation": "ListObjectsV2",
+      "region": "us-west-2",
+      "input": {
+        "method": "GET",
+        "path": "/{{audio_bucket}}?list-type=2",
+        "headers": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ListBucketResult": {
+            "Name": "{{audio_bucket}}",
+            "Prefix": "",
+            "KeyCount": "0",
+            "MaxKeys": "1000",
+            "IsTruncated": "false"
+          }
+        },
+        "headers": {
+          "content-type": "application/xml"
+        }
+      },
+      "match": {
+        "mode": "golden",
+        "overrides": [
+          {
+            "path": "$.ListBucketResult.Contents",
+            "policy": "expect_absent"
+          }
+        ]
+      }
+    },
+    {
+      "index": 4,
+      "phase": "teardown",
+      "service": "s3",
+      "operation": "DeleteBucket",
+      "region": "us-west-2",
+      "input": {
+        "method": "DELETE",
+        "path": "/{{audio_bucket}}",
+        "headers": {}
+      },
+      "output": {
+        "status": 204
+      },
+      "match": {
+        "mode": "status-only"
+      },
+      "expect_status": 204
+    }
+  ]
+}

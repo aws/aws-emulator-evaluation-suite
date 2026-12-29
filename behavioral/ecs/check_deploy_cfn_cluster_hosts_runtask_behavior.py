@@ -40,7 +40,6 @@ def run(ctx) -> None:
     stack_name = ctx.unique_name("sim2real-ecs-cfn-cluster-")
     cluster_name = ctx.unique_name("sim2real-ecs-cfn-cluster-name-")
     outputs = _deploy_cfn(ctx, stack_name, _TEMPLATE, {"ClusterName": cluster_name})
-    ctx.on_cleanup(lambda: _destroy_cfn(ctx, stack_name))
 
     assert outputs["ClusterNameOut"] == cluster_name, (
         f"expected stack output ClusterNameOut={cluster_name!r}, got {outputs['ClusterNameOut']!r}"
@@ -157,6 +156,7 @@ def _deploy_cfn(ctx, stack_name, template_body, parameters):
         Parameters=[{"ParameterKey": k, "ParameterValue": v} for k, v in parameters.items()],
         Capabilities=["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"],
     )
+    ctx.on_cleanup(lambda: _destroy_cfn(ctx, stack_name))
     waiter = cfn.get_waiter("stack_create_complete")
     waiter.wait(StackName=stack_name, WaiterConfig={"Delay": 2, "MaxAttempts": 450})
     stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]

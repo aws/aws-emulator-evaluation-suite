@@ -10,7 +10,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-serial-console-access")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-serial-console-access")
 def run(ctx) -> None:
     """DisableSerialConsoleAccess turns the enabled setting off, as GetSerialConsoleAccessStatus
     confirms, with the prior setting restored afterwards; DryRun answers DryRunOperation with its

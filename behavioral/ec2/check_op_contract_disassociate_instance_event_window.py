@@ -9,7 +9,7 @@ GROUP = "error-semantics"
 SERVICES = ["ec2"]
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control")
 def run(ctx) -> None:
     """DisassociateInstanceEventWindow removes a tag-based association target
     from an event window; DryRun reports DryRunOperation without changing state."""

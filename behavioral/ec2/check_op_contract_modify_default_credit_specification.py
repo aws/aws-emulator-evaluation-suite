@@ -11,7 +11,7 @@ SERVICES = ["ec2"]
 DRY_RUN_MESSAGE = "Request would have succeeded, but DryRun flag is set."
 
 
-@tags("axis:happy-path", "cap:c1", "concern:negative-classes", "concern:representation", "plane:control", "resource:account-singleton:ec2-default-credit-specification")
+@tags("axis:happy-path", "cap:c1", "concern:representation", "plane:control", "resource:account-singleton:ec2-default-credit-specification")
 def run(ctx) -> None:
     """ModifyDefaultCreditSpecification changes the account-level T-family default; DryRun rejects first."""
     ec2 = ctx.client("ec2")
